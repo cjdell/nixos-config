@@ -1,7 +1,7 @@
 --- a/serve/server.py
 +++ b/serve/server.py
-@@ -2596,6 +2596,23 @@
-         return bool(getattr(self, "inkling_engine", False) and (getattr(self, "info", None) or {}).get("drafting") == "dspark")
+@@ -2675,6 +2675,23 @@ class StrataEngine:
+         return bool(getattr(self, "inkling_engine", False) and (getattr(self, "info", None) or {}).get("drafting") in ("dspark", "dflash2"))
  
      def pick_slot(self, prompt: list[int], patience_until: float | None = None) -> int | None:
 +        """The slot decision, and the state it was made from (STRATA_DEBUG).  Inkling kept landing in the slot that did

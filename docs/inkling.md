@@ -1,15 +1,24 @@
 > Archived from AGENTS.md (2026-11-24). The short version lives in AGENTS.md; this file holds the full backstory.
 
-## STATUS 2026-11-25: this lane now runs **strata-inkling**, not llama.cpp
+## STATUS 2026-11-28: this lane runs **strata-inkling 0.2.23** (engine 0.1.70) — bleeding-edge test deploy
 
 Strata 0.2.19 shipped a dedicated Inkling engine (`strata-inkling`, arch
 `inkling2_loop`, HIP with gfx1200/gfx1201), so the "Strata cannot run it"
 premise below is history. The lane is `hosts/zen3-nixos/ai/inkling.nix` on
-`strata-inkling-package.nix` (0.2.21, engine 0.1.67), port 8094, still the
-`inkling-2-mini-ud-q4_k_xl` swap-table entry. Model: Strata's native **SQ-20**
-pack (bit-exact vs the original; SQ-10 is the pack upstream's own R9700 numbers
-use — both fetched by `scripts/fetch-inkling-strata.sh`, which also fetches the
-vision pack and the DSpark drafter).
+`strata-inkling-package.nix` (**0.2.23**, engine **0.1.70**, bumped 2026-11-28
+from 0.2.21/0.1.67), port 8094, still the `inkling-2-mini-ud-q4_k_xl`
+swap-table entry. Model: Strata's native **SQv2-20** pack (the 16 KiB-aligned
+re-layout of the bit-exact SQ-20; SQ-10 is the pack upstream's own R9700
+numbers use — both fetched by `scripts/fetch-inkling-strata.sh`, which since
+this bump fetches **Vision-v2** and the **DFlash 2 sidecar**
+(`dflash2.safetensors`, Strata's pre-quantized "mix", found beside the model
+by serve; `drafting = "dflash2"`, beam 1 + `--draft-adapt` via
+`inkling_kind.drafter_args`). DSpark-era files stay on disk, unread. Why this
+bump: upstream's 0.2.23 R9700 row nearly **doubles decode** (72.6 →
+136.7–150.2 t/s) and adds shutdown-hang and `--parallel 2` slot fixes; fast
+mode is on by default for the R9700 too (answers can shift slightly —
+`STRATA_INK_SM120=0` is the documented off-switch, and the 2× table was
+measured with it ON).
 
 **It has a depth wedge, and that is the open problem:**
 `docs/inkling-depth-wedge-2026-11-24.md` — 81–122K prompts that must *replace* a
@@ -18,18 +27,25 @@ skipped), then produce no first token while the engine spins (gfx 100 %,
 119–145 W, two threads in `R`, 9.4 GiB VRAM still free). Reported upstream as
 **Niko1221/Strata#7096** — maintainer replied 2026-11-25 (HIP default chunk is
 512, so the wedging 2048 was hand-set; three tests requested — plan in
-`docs/inkling-7096-test-plan.md`, not yet run). `--chunk 512` completed the 82K
-cold read that wedged on `--chunk 2048` minutes earlier and then served ~1 h of
-real traffic (38–43 t/s, zero wedges). The llama.cpp run line below is the proven
-fallback (131K, 33–36 t/s, 99.9 % reuse, never wedged in a day of use).
+`docs/inkling-7096-test-plan.md`, run 2026-11-25, no reproduction at
+`--chunk 2048`). No maintainer activity since and no wedge fix named in the
+0.2.22/0.2.23 notes, so this deploy (0.1.70 + SQv2-20 + DFlash 2, `--chunk 512`
+**kept**) is the next wedge probe: `scripts/inkling-depth-check.py <tokens>
+[--salt X] [--warm]` is the deterministic cold/warm read probe. The llama.cpp
+run line below is the proven fallback (131K, 33–36 t/s, 99.9 % reuse, never
+wedged in a day of use).
 
-Five Python-only serve patches ride in front of it via
-`strata-inkling-serve.nix` (prefill progress + decode rate in `/metrics`;
-`does_not_fit` admission guard for the two-slot case; a `pick:` routing trace;
-"protect slot 0 only while the new prompt fits beside it"; and a phase label so
-a generating request stops printing "reading the prompt" — a tool call's
-argument body is buffered by `inkling_dialect`, which made 12K-token writes
-look like a stuck prefill).
+Three Python-only serve patches ride in front of it via
+`strata-inkling-serve.nix` (rebased chain-exact onto 0.2.23's `server.py`):
+per-slot/top-level prefill progress + the request table's decode rate in
+`/metrics`; a `pick:` routing trace; and a phase label so a generating request
+stops printing "reading the prompt" — a tool call's argument body is buffered
+by `inkling_dialect`, which made 12K-token writes look like a stuck prefill).
+Dropped at this bump (restore from `c3befbcf`): the C++
+`inkling-conversation-park.diff` (idle-slot K/V parking — inert at
+`parallel = 1`, it never fired) and the two multi-slot serve defences
+(`does_not_fit` admission + fit-protect) — upstream's own #7226 now owns
+multi-slot retention; revisit only together with a `parallel = 2` retest.
 
 ## Inkling-2-Mini on llama.cpp (`inkling-2-mini.service` — the third swap lane)
 

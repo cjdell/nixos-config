@@ -20,29 +20,32 @@
 # with native DSpark drafting (the thing llama.cpp still lacks — mainline PR
 # ggml-org/llama.cpp#32218 open), 1..64 continuous batching, and direct
 # GGUF_RAW loading of the Unsloth file already on disk (both GGUF layouts
-# accepted since 0.2.21). 0.2.21 (2026-11-24) is what we run: it fixes the
-# long-context/small-card decode collapses reported on the pack repo
-# ("RTX 5070 12 GB SQ-10: 68 instead of 12.5 tok/s"). Reference points:
-# upstream's own R9700 row (SQ-10): 99-106 t/s decode, 3,982 t/s prefill;
+# accepted since 0.2.21). 0.2.23 (2026-11-27, inkling engine 0.1.70) is what
+# we run since 2026-11-28: upstream's own R9700 table doubles decode on this
+# card (72.6-72.9 -> 136.7-150.2 tok/s, SQ-20 v2, DFlash 2 on by default for
+# RDNA2/3/4 + R9700, fast mode on by default for the R9700 — answers can
+# shift slightly, `STRATA_INK_SM120=0` off), plus the 16 KiB "v2" model
+# files, #7226 keeping slots under --parallel 2, and no shutdown hang.
+# Reference points: upstream's own R9700 row (SQ-10): 99-106 t/s decode, 3,982 t/s prefill;
 # the community RDNA4 benchmark bundled in that tree (RX 9070 XT 16 GB,
 # SQ-10, 0.2.20): 62 t/s short / 44 t/s at 16K depth, 2.3K t/s prefill,
 # 13.2 GiB VRAM — versus this card's llama.cpp lane at 33-36 t/s decode and
 # 551 t/s on a live 53.6K prefill (see git history of this file, the
 # 2026-11-23 measurements).
 #
-# WHY A SEPARATE 0.2.21 BUILD AND NOT A BUMP OF ./strata.nix: our own upstream
-# issue #6420 — the layers 18-22 prefill spin that forced the revert to
-# 0.2.13.1 (docs/strata-prefill-stall-2026-11-20.md) — is STILL OPEN
-# (2026-11-24, no maintainer reply). The Flash-Next engine on 0.1.67 would
-# re-expose every agent session here to it. strata-inkling is a separate
-# binary and a separate serve instance, so this lane runs the new tree and
-# ./strata.nix keeps running the proven one; flip ./strata.nix's pin to
-# 0.2.21 only after #6420 is fixed or a soak says otherwise.
+# WHY A SEPARATE BLEEDING-EDGE BUILD AND NOT A BUMP OF ./strata.nix: our own
+# upstream issue #6420 — the layers 18-22 prefill spin that forced the revert
+# to 0.2.13.1 (docs/strata-prefill-stall-2026-11-20.md) — was closed
+# 2026-11-26 by the FORMAT bot as housekeeping, NOT fixed (bring it back with
+# /reopen once the title/form passes). Nothing in the 0.2.18..0.2.23 notes
+# touches that class, so the Flash-Next engine stays pinned and only
+# strata-inkling moves: separate binary, separate serve instance. Flip
+# ./strata.nix's pin after a Flash-Next-on-0.1.7x retest of #6420 says so.
 #
 # HOW IT JOINS THE SWAP: unchanged from the llama era — ai.swapEngines entry,
 # id `inkling-2-mini-ud-q4_k_xl` on :8094, and strata-swap routes by `model`
 # (drain -> stop live -> wait VRAM -> start this unit -> wait /v1/status
-# loaded:true -> forward). kind now defaults to "strata": the 0.2.21 serve
+# loaded:true -> forward). kind now defaults to "strata": the 0.2.23 serve
 # layer answers /v1-status style exactly like the main lane (loaded,
 # activity.in_flight), so the shim needs nothing special and gpu-mode's
 # lease list (ai.strataEngineUnits) is unchanged — same unit name.
@@ -50,31 +53,33 @@
 # THE FILES: the GGUF stays where scripts/fetch-inkling-2-mini.sh put it
 # (Mainline_Support layout, = Strata's ALT_GGUF pin, so both engines read
 # the same bytes). scripts/fetch-inkling-strata.sh adds the strata-side
-# companions, all size+sha pinned: tokenizer.json + chat_template.jinja
-# (serve's chat dialect — the unit's ExecStartPre turns them into
-# tokenizer/vocab.json once via the package's tools/inkling_tokenizer.py),
-# Inkling-2-Mini-Vision.strata (the engine reads images ONLY from this
-# shard — the mmproj-F16.gguf beside the GGUF is llama.cpp's projector and
-# stays that way), mtp.safetensors (Thinking Machines' BF16 DSpark drafter,
-# which a dspark_f32_widen=1 engine drafts 3-7x/step from), and
-# dspark-Inkling-2-Mini-Q8_0.gguf (Unsloth's Q8_0 drafter at the pinned
-# pre-re-upload commit — serve/inkling_kind.py's fit_dspark() falls back to
-# it automatically if the engine cannot read the BF16 one). ConditionPath-
+# companions, size+sha pinned to v0.2.23's inkling_family.py: tokenizer.json
+# + chat_template.jinja (serve's chat dialect — the unit's ExecStartPre
+# turns them into tokenizer/vocab.json once via the package's
+# tools/inkling_tokenizer.py), Inkling-2-Mini-Vision-v2.strata (the engine
+# reads images ONLY from this shard — the mmproj-F16.gguf beside the GGUF is
+# llama.cpp's projector and stays that way), and dflash2.safetensors, the
+# DFlash 2 sidecar the engine finds BESIDE the model
+# (inkling_family.dflash2_sidecar; ours is Strata's pre-quantized "mix",
+# 551,600,700 B). The DSpark-era files (mtp.safetensors, Unsloth's Q8_0
+# dspark gguf) are recognised legacy: nothing on this lane reads them.
+# ConditionPath-
 # Exists keeps the unit down until the fetch ran, as everywhere here.
 #
 # RUN LINE = what `strata launch` writes for this build (adopt.py) + the
-# community RDNA4 bench's shape: --native <gguf> --max-context 131072 --kv
-# fp8 (HIP supports fp16/fp8 only; fp8 = 16 KiB/token on the 8 global
-# visits, ~2.2 GB at 128K) --vision <Vision.strata> --dspark <mtp>. With
-# UD-Q4_K_XL the fit table puts 15.80 GB expert bodies + a 2.45 GB BF16
-# trunk on the card — all 48 visits GPU-resident at ~21 GB + KV, comfortably
-# on the 32 GiB card; no --vram-experts-gb/--ram-experts-gb override, the
-# planner on a 32 GiB card has nothing to spill (the 9070 XT bench NEEDED
-# them on 16 GiB; we do not). Drafting is pinned "dspark" instead of the
-# "auto" default: "auto" runs a ~3 min measured probe (1.10x gain gate) at
-# the first start of a placement, and we want the deterministic thing here
-# (0.2.21 also added a startup drafter probe — every first start of a new
-# setup costs ~3 min extra; that is one-time).
+# community RDNA4 bench's shape: --native <SQv2-20 pack> --max-context
+# 163840 --kv fp8 (HIP supports fp16/fp8 only) --chunk 512 --vision
+# <Vision-v2>; serve itself adds `--draft dflash2 --draft-beam 1
+# --draft-adapt` when dflash2.safetensors sits beside the model
+# (inkling_kind.drafter_args; beam 1 = one linear chain, upstream's
+# measured equal-to-tree pick; --draft-adapt turns drafting off for 40
+# steps per request when its measured gain falls below 0.93). With the
+# SQ-20 pack the fit table puts all expert bodies + trunk on the card
+# (~18 GiB) — no --vram-experts-gb/--ram-experts-gb override, the planner on
+# a 32 GiB card has nothing to spill (the 9070 XT bench NEEDED them on
+# 16 GiB; we do not). Drafting is pinned "dflash2" instead of the "auto"
+# default: "auto" runs a ~3 min measured probe (1.10x gain gate) at the
+# first start of a placement, and we want the deterministic thing here.
 #
 # A/B against the old llama lane without reverting the unit (stop this unit
 # first — two ~17 GB models do not share 32 GB; and grep pgrep for a second
@@ -120,7 +125,10 @@ let
   # number is measured on.  SQ-20 (18.02 GiB) is upstream's "matched the
   # original exactly in every test" pick — 0.00000 KL, 100 % top-1 — and on a
   # 24 GiB card it already runs entirely in VRAM, so on this 32 GiB card it
-  # leaves ~12 GiB for K/V + scratch against the GGUF's ~4 GiB.  SQ-10
+  # leaves ~12 GiB for K/V + scratch against the GGUF's ~4 GiB.  Since
+  # 2026-11-28 we run the 0.2.23 RE-LAYOUT, SQv2-20 (same weights, 16 KiB
+  # aligned, 19,374,768,128 B; the 0.2.22-era Inkling-2-Mini-SQ-20.strata
+  # stays on disk as recognised legacy until deleted).  SQ-10
   # (9.75 GiB, 92.35 % top-1) is the pack upstream's own R9700 row was measured
   # with (99.0-106.5 t/s decode, 3,982 t/s prompt) and the fallback if SQ-20
   # still wedges: it maximises headroom at a real quality cost.  SQ-15
@@ -128,10 +136,15 @@ let
   #
   # REVERT to the GGUF in one line: "${models}/Inkling-2-Mini-UD-Q4_K_XL.gguf"
   # (still on disk; it is the llama.cpp lane's model too).
-  model = "${models}/Inkling-2-Mini-SQ-20.strata";
-  vision = "${models}/Inkling-2-Mini-Vision.strata";
-  drafter = "${models}/mtp.safetensors";
-  drafterAlt = "${models}/dspark-Inkling-2-Mini-Q8_0.gguf";
+  model = "${models}/Inkling-2-Mini-SQv2-20.strata";
+  vision = "${models}/Inkling-2-Mini-Vision-v2.strata";
+  # The DFlash 2 sidecar: NOT a run-config arg — serve finds it BESIDE the
+  # model (inkling_family.dflash2_sidecar) and adds `--draft dflash2` to the
+  # engine itself. It is in ConditionPathExists so a lane that is supposed to
+  # draft cannot silently start without its drafter. The DSpark-era files
+  # (mtp.safetensors, Unsloth's dspark Q8_0) are recognised legacy; the
+  # 0.2.23 lane reads neither.
+  dflash2 = "${models}/dflash2.safetensors";
   tokenizerDir = "${models}/tokenizer";
   share = "${serve}/share/strata";
   port = 8094; # engine slots: 8091 strata, 8092 coder, 8093 q36, 8094 inkling
@@ -203,8 +216,11 @@ let
         "512"
         "--vision"
         vision
-        "--dspark"
-        drafter
+        # NO drafter arg here: 0.2.23's serve adds `--draft dflash2
+        # --draft-beam 1 --draft-adapt` itself when the sidecar is beside the
+        # model (inkling_kind.drafter_args), and passes `--draft off` when it
+        # is not. An old `--dspark <file>` line still starts (fit_dspark), but
+        # the DSpark path is gone from the lineup.
       ];
       tokenizer = tokenizerDir;
       model_name = alias;
@@ -217,17 +233,19 @@ let
         "llama.ai.chrisdell.info"
         "llm.ai.chrisdell.info"
       ];
-      # DSpark OFF for now.  Measured on a CLEAN card 2026-11-24 with this line off, same engine build:
-      #   397-token prompt   prefill  765 t/s   decode 63.6 t/s
-      #   20,394-token prompt prefill 1380 t/s   decode 53.2 t/s   (64 tokens, 16.0 s)
-      # The 0.2-11 tok/s decodes measured earlier the same day were NOT the drafter: they were orphan
-      # engine processes holding 20+ GiB (a stop had left them behind, see ExecStopPost below), so the
-      # live engine's experts were being read from host RAM - the GPU then sat at 100 % "busy", ~120 W
-      # and 0 % memory activity, the docs/strata-hang.md spin signature.  DSpark was never A/B'd on a
-      # clean card with enough output tokens (the 69.7 vs 0.2 figures came from 4-token answers and a
-      # contaminated card).  Its documented upside is only +2-2.5 % decode, so it stays off until that
-      # A/B is run cleanly; `drafting = "dspark"` is the one-line revert.
-      drafting = "off";
+      # DRAFTING ON as dflash2, from 2026-11-28 (0.2.23): DFlash 2 replaced
+      # DSpark as the ONLY Inkling drafter (owner decision 2026-11-26), and
+      # the R9700 2x decode claim in the release notes IS this drafter on
+      # this card (72.6-72.9 -> 136.7-150.2 tok/s). The old DSpark-off
+      # rationale is kept in git history at c3befbcf: DSpark was never A/B'd
+      # cleanly (the 0.2-11 tok/s readings were ORPHAN ENGINES holding the
+      # card, see ExecStopPost, not the drafter) and its documented upside
+      # was only +2-2.5 % — a different drafter, a different story. If a
+      # wedge hunt needs drafting off, `drafting = "off"` is the one-line
+      # revert (or just move dflash2.safetensors away — serve then starts
+      # `--draft off`). Beam/adapt ride inkling_kind's defaults (chain +
+      # adaptive); cfg keys "draft_beam"/"draft_adapt" override per engine.
+      drafting = "dflash2";
       # ONE slot, from 2026-11-24 22:30: the second slot is the only thing that has produced every stall on this
       # lane, and this box runs ONE conversation.  The failures, all measured here in the last two hours, are one
       # shape: a second ~110-120K context resident beside the live one - 218-232K tokens of K/V against a 163,840
@@ -235,8 +253,10 @@ let
       # 118-166 W (0.2 tok/s decode, or a read that finishes and never emits a first token for 300 s).  The second
       # copy was never a second chat in any capture: the route trace showed the same conversation's PREVIOUS TURN
       # held in the other slot (e.g. `slots held [115931, 0], prefix per slot [115780, 0]`).  Engine-side parking
-      # (STRATA_INK_PARK=1, still set below) is what should hand that idle slot's K/V back, and in this build it
-      # never fires - zero `[ink-ckpt] parked slot` lines in a full evening - so the slot just sits on the pool.
+      # (our inkling-conversation-park.diff) was supposed to hand that idle slot's K/V back and never fired - zero
+      # `[ink-ckpt] parked slot` lines in a full evening - so the slot just sat on the pool.  The 0.2.23 bump
+      # DROPPED that patch (see strata-inkling-package.nix: inert at parallel=1, upstream now owns the problem -
+      # #7226 "with --parallel 2, two long Inkling chats keep their slots").
       #
       # What this costs: a title/probe call that continues nothing now overwrites the agent's cached conversation
       # (upstream's complaint: "a side request (20 tokens) replaced the cached chat (78361 tokens)"), so the turn
@@ -244,18 +264,18 @@ let
       # per side call is cheaper than a dead lane, and at this depth reuse of the main conversation is the only
       # thing that makes turns fast (`reused ≈ 122K`, prefill ~1 s, with fp8 K/V).
       #
-      # REVERT to 2 only together with a working idle-slot park or a pool that holds two contexts, or the stalls
-      # come straight back.  `parallel = 2` was chosen for cache separation, not throughput.
+      # REVERT to 2 only after a soak of 0.2.23 upstream-#7226 behaviour on this card (the park that used to be
+      # our defence is gone, see above), or the 2026-11-24 stalls come straight back.  `parallel = 2` was chosen
+      # for cache separation, not throughput.
       parallel = 1;
       env = {
         HIP_VISIBLE_DEVICES = "0"; # only the R9700 is HIP-visible (gfx803 is out of ROCm)
-        # Park an IDLE slot's K/V in pinned host RAM (engine-side `park_slot`) instead of leaving ~115K tokens of a
-        # finished conversation in the pool: measured on zen3 2026-11-24 21:45 (two ~115K conversations, one idle and
-        # one live) the live slot could not keep its prefix, so EVERY turn was a cold re-read - `reused: 0`,
-        # prompt_ms 127,967 for a 142 s turn - while the idle slot held 115,638 tokens of the 163,840 pool.  The
-        # 2026-11-24 reason it was turned off ("400-800 s reading the prompt") is void: those measurements were taken
-        # while orphan engines held the card (see ExecStopPost below), and parking itself restores in ~0.5 s for 16.7K.
-        STRATA_INK_PARK = "1";
+        # STRATA_INK_PARK is gone with the park patch it belonged to (see the
+        # parallel=1 note above and strata-inkling-package.nix; both restorable
+        # from c3befbcf). Nothing else here: fast mode is ON by default for the
+        # R9700 in 0.2.23 and upstream's 2x decode table was measured with it
+        # ON - `STRATA_INK_SM120 = "0"` is the documented switch if an answer
+        # comparison ever needs the exact-old path.
       };
       before_load = "${pkgs.systemd}/bin/systemctl stop sd-server";
     }
@@ -279,10 +299,10 @@ in
   ];
 
   systemd.services."inkling-2-mini" = {
-    description = "Strata strata-inkling 0.2.21 server (Inkling-2-Mini SQ-20 pack, DSpark) on the R9700 — strata-swap lane";
+    description = "Strata strata-inkling 0.2.23 server (Inkling-2-Mini SQv2-20 pack, DFlash 2) on the R9700 — strata-swap lane";
     documentation = [
       "https://huggingface.co/strata-engine/Inkling-2-Mini-Strata"
-      "https://github.com/Niko1221/Strata/releases/tag/v0.2.21"
+      "https://github.com/Niko1221/Strata/releases/tag/v0.2.23"
     ];
     after = [ "network.target" ];
     # The serve layer's own routing trace (`_inkling_route`: prompt length, each slot's held tokens, busy flags and the
@@ -298,10 +318,9 @@ in
     unitConfig.ConditionPathExists = [
       model
       vision
-      drafter
+      dflash2
       "${models}/tokenizer.json"
       "${models}/chat_template.jinja"
-      drafterAlt
     ];
 
     serviceConfig = {

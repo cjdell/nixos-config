@@ -1,6 +1,6 @@
 --- a/serve/server.py
 +++ b/serve/server.py
-@@ -2256,7 +2256,8 @@
+@@ -2356,7 +2356,8 @@ class StrataEngine:
                      head = (f"BGENI {slot} {left}{leg_keys()}{pf} {embeddings}" if embeddings
                              else f"BGEN {slot} {left}{leg_keys()}{pf}{sr}")
                      live = {"slot": slot, "request_id": getattr(cancel, "_strata_request_id", None),
@@ -10,7 +10,7 @@
                              "started": began, "first_token": None}
                      deadline = getattr(cancel, "_strata_queue_deadline", None)
                      if deadline is not None and time.monotonic() >= deadline:
-@@ -2291,6 +2292,7 @@
+@@ -2392,6 +2393,7 @@ class StrataEngine:
                          # the terminal layer's live prompt counter (the batch admission path)
                          if self.progress and live["state"] == "reading":
                              live["prompt_read"] = self.progress[0]
@@ -18,7 +18,7 @@
                      try:
                          for x in self._control(cancel, arrived, on_quiet=lambda: (ask(), note_progress()),
                                                 want_lp=want_lp, lines_q=lines_q):
-@@ -2664,6 +2666,7 @@
+@@ -2732,6 +2734,7 @@ class StrataEngine:
              ft = r.get("first_token")
              view.append({"slot": b, "state": r["state"], "prompt_tokens": r["prompt_tokens"],
                           "prompt_read": r.get("prompt_read") if r["state"] == "reading" else None,
@@ -26,7 +26,7 @@
                           "generated": r["generated"], "elapsed_s": round(now - r["started"], 1),
                           "tok_s": round(r["generated"] / max(1e-6, now - ft), 1) if ft else None})
          return view
-@@ -5355,6 +5358,13 @@
+@@ -5489,6 +5492,13 @@ class Service:
                          admitting=int(getattr(self.engine, "admitting", 0) or 0))
              if running and state == "idle":
                  live["state"] = "generating"
@@ -40,17 +40,18 @@
          if hasattr(self.engine, "replica_view"):        # opt-in replicas: each one's state and requests routed to it
              live["replicas"] = self.engine.replica_view()
          if hasattr(self.engine, "split_view"):          # opt-in split serving: the hand-overs so far (serve/split.py)
-@@ -6528,8 +6538,11 @@
+@@ -6699,8 +6709,12 @@ class Service:
                                  "reasoning_repeat_coverage": round(repeat_coverage, 3),
                                  "engine_generated": last.get("generated"),
-                                 "prompt_ms": round(pm, 1), "decode_ms": round(dm, 1) if dm > 0.0 else None,
--                                "decode_tok_s": round(last["generated"] / (dm / 1000), 1)
--                                if n and (last.get("generated") or 0) >= 2 and dm > 0.0 else None,
+                                 "prompt_ms": last.get("prompt_ms"), "decode_ms": last.get("decode_ms"),
+-                                "decode_tok_s": round(last["generated"] / (last["decode_ms"] / 1000), 1)
+-                                if n and (last.get("generated") or 0) >= 2 and last.get("decode_ms") else None,
 +                                # The batch admission's DONE carries no `generated` and request_stats() nulls the
 +                                # field for the whole request, so this row read "-" for every request on the inkling
 +                                # lane (2026-11-24). Count with this server's own tokens, exactly as the times above
 +                                # fall back to its own clocks.
-+                                "decode_tok_s": round(n / (dm / 1000), 1) if n >= 2 and dm > 0.0 else None,
++                                "decode_tok_s": round(n / (last["decode_ms"] / 1000), 1)
++                                if n >= 2 and (last.get("decode_ms") or 0) > 0.0 else None,
                                  "hit_rate": hit_rate, "pcie_share": pcie_share, "ram_blobs": last.get("ram_blobs"),
                                  "file_blobs": last.get("file_blobs"), "file_mb": last.get("file_mb"),
                                  # #457: the speculative drafts from the DONE line (None: the engine did not say)

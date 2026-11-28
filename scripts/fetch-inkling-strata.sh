@@ -1,76 +1,82 @@
 #!/usr/bin/env bash
-# Companion files for running Inkling-2-Mini ON STRATA (0.2.19+, lane
+# Companion files for running Inkling-2-Mini ON STRATA (lane
 # hosts/zen3-nixos/ai/inkling.nix, package strata-inkling-package.nix).
 #
-# WHAT THIS IS vs scripts/fetch-inkling-2-mini.sh: that one fetches the
-# llama.cpp lane's model file. The GGUF stays exactly where it is — Strata's
-# strata-inkling engine reads it in place ("direct GGUF_RAW execution",
-# 0.2.20; both Unsloth GGUF layouts accepted since 0.2.21, pins in
-# strata_control/inkling_family.py). This script adds the four things
-# strata-inkling needs that the llama.cpp lane never did:
+# 2026-11-28: repinned for Strata 0.2.23 (inkling engine 0.1.70), from the
+# pins in that tag's terminal/strata_control/inkling_family.py. What moved:
 #
-#   tokenizer.json + chat_template.jinja   26 MB + 6.7 KB, from
-#         strata-engine/Inkling-2-Mini-Strata. The serve layer builds its
-#         chat dialect from these (strata_cli/launch/adopt.py's
-#         _ensure_inkling_tokenizer; the unit's ExecStartPre runs
-#         tools/inkling_tokenizer.py on them once).
-#   Inkling-2-Mini-Vision.strata           0.64 GB lossless BF16 vision shard.
-#         strata-inkling reads images from THIS and only this: the mmproj-*.gguf
-#         beside the Unsloth GGUF is llama.cpp's projector, which the engine
-#         explicitly does not read (adopt.py's note). Without it: text-only.
-#   mtp.safetensors                        636 MB, the DSpark drafter from
-#         THINKING MACHINES' own repo (commit 1fb4134b, Apache, ungated). The
-#         0.1.6x engines that list `dspark_f32_widen=1` in `--info` draft
-#         3-7x per step from it (the BF16 file needs their F32 widen; older
-#         engines get 1.0 and are served the Q8_0 file below instead —
-#         serve/inkling_kind.py's fit_dspark() swaps automatically).
-#   dspark-Inkling-2-Mini-Q8_0.gguf        402 MB, Unsloth's Q8_0 drafter at
-#         the PINNED pre-re-upload commit 800c946d (the 2026-11-23 re-upload
-#         of this file is a dflash layout the engine cannot read —
-#         inkling_family.py drops it with a message, so fetch this commit,
-#         not main).
+#   * The pack base is now a PINNED HUGGING FACE COMMIT
+#     (strata-engine/Inkling-2-Mini-Strata@5623ceb4, 2026-11-26 19:24 UTC,
+#     "owner-approved uploads"), not main — like every other pin here, so a
+#     later upload to the repository never changes what an install fetches.
+#   * SQ-20 became SQv2-20 (Inkling-2-Mini-SQv2-20.strata): the same pack
+#     re-laid-out 16 KiB-aligned. The old Inkling-2-Mini-SQ-20.strata (v1,
+#     19,346,685,952 B) is LEGACY: 0.2.23 still reads it, setup just shows
+#     "update available". Delete it yourself once --check passes on v2.
+#   * Vision became Inkling-2-Mini-Vision-v2.strata (same weights, 16 KiB
+#     layout; v1 is legacy the same way).
+#   * DSpark is GONE as a drafter (owner decision 2026-11-26: "DFlash 2 is
+#     the only drafter"). The engine drafts from a file named
+#     dflash2.safetensors BESIDE the model, auto-discovered by serve
+#     (inkling_family.dflash2_sidecar); without it the model runs with no
+#     drafter. What lands here is Strata's own PRE-QUANTIZED copy
+#     (strata-engine/Inkling-2-Mini-DFlash2@04ecd36, the "mix" variant:
+#     attention Q8_ROW, FF SF4; 551,600,700 B vs the original 989,975,616 B
+#     BF16 at incoai/Inkling-2-Mini-DFlash2@4f9088ea; acceptance within ~2 %
+#     per phaseA-tests/rel0223/dflash2/RESULTS.md) — either file is accepted
+#     under the sidecar name, we fetch the smaller one.
+#   * Therefore mtp.safetensors (Thinking Machines BF16) and
+#     dspark-Inkling-2-Mini-Q8_0.gguf (Unsloth pre-re-upload commit 800c946d)
+#     are NO LONGER FETCHED. They are recognised-but-legacy (DRAFTER_FILES /
+#     UNSLOTH_GGUF_FILES pins); an old run config passing --dspark still
+#     starts, serve translates it. Leave them on disk or delete — nothing
+#     on the 0.2.23 lane reads either.
 #
-# --sq20 / --sq10 (opt-in) fetch Strata's native .strata v1.1 packs:
-#   SQ-20 (19.35 GB)  bit-exact lossless SF4+MX8 vs the original (0.00000 KL,
-#                     100% top-1) — the quality pick for this 32 GiB card.
-#   SQ-10 (10.47 GB)  what upstream's own R9700 speed table was measured with;
-#                     +0.32 WikiText-2 ppl — measure before believing.
-# The GGUF path needs NO extra download (file already on disk); SQ packs
-# replace --native and drop the GGUF drafter files (the .strata builds want
-# mtp.safetensors, which this script also fetches).
+# Unchanged: tokenizer.json + chat_template.jinja (serve's chat dialect; the
+# unit's ExecStartPre turns them into tokenizer/vocab.json once via the
+# package's tools/inkling_tokenizer.py), SQ-15, SQ-10.
+#
+# --sqv2 / --sq15 / --sq10 (opt-in) fetch Strata's native .strata v1.1 packs:
+#   SQv2-20 (19.37 GB) bit-exact lossless SF4+MX8 (0.00000 KL, 100 % top-1) —
+#              the quality pick for this 32 GiB card and what inkling.nix
+#              runs.
+#   SQ-15 (14.35 GB)  flagship quality (beats UD-Q4_K_XL); SQ-10 (10.47 GB)
+#              what upstream's own R9700 speed table was measured with.
+# The Unsloth GGUF path needs NO extra download (file already on disk, and
+# 0.2.23 accepts both re-uploaded layouts).
 #
 # Pins are the exact (bytes, sha256) tables in Strata's
-# terminal/strata_control/inkling_family.py (v0.2.21) + the HF LFS oids.
+# terminal/strata_control/inkling_family.py (v0.2.23) + the HF LFS oids.
 # Idempotent, resumable (wget -c), re-verified; --check verifies only.
 #
 # Usage:
-#   scripts/fetch-inkling-strata.sh              # the four strata-side files
-#   scripts/fetch-inkling-strata.sh --sq20       # ... plus SQ-20 (19.35 GB)
+#   scripts/fetch-inkling-strata.sh              # the four 0.2.23 companions
+#   scripts/fetch-inkling-strata.sh --sqv2       # ... plus SQv2-20 (19.37 GB)
+#   scripts/fetch-inkling-strata.sh --sq15       # ... plus SQ-15 (14.35 GB)
 #   scripts/fetch-inkling-strata.sh --sq10       # ... plus SQ-10 (10.47 GB)
 #   scripts/fetch-inkling-strata.sh --check      # verify on disk, no network
 set -euo pipefail
 
 OUT=/home/cjdell/Models/Inkling-2-Mini-GGUF
-PACK_BASE="https://huggingface.co/strata-engine/Inkling-2-Mini-Strata/resolve/main"
-UNSLOTH_BASE="https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/resolve/800c946d7b9c830c86290df49afbbe91db8455f5"
-TM_BASE="https://huggingface.co/thinkingmachines/Inkling-2-Mini/resolve/1fb4134b9a74f9681054f4ef82e4bf1f458a2337"
+PACK_BASE="https://huggingface.co/strata-engine/Inkling-2-Mini-Strata/resolve/5623ceb47d7a01db827460ce1c23e7818a75661b"
+DFLASH2_BASE="https://huggingface.co/strata-engine/Inkling-2-Mini-DFlash2/resolve/04ecd36faef74e696f0a7b6b3c119264442a6234"
 
 # dest name -> "bytes sha256|none url"
 FILES=(
   "tokenizer.json|26178678|7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6|$PACK_BASE/tokenizer.json"
   "chat_template.jinja|6868|none|$PACK_BASE/chat_template.jinja"
-  "Inkling-2-Mini-Vision.strata|636526592|6589eff47f9c20bc3a032faa3d449f10bf4f04a84cc6b2ee8a44d51d2b6fc677|$PACK_BASE/Inkling-2-Mini-Vision.strata"
-  "mtp.safetensors|635801416|7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2|$TM_BASE/mtp.safetensors"
-  "dspark-Inkling-2-Mini-Q8_0.gguf|402278560|2ec78510da837e8fc3be54a14757a0c5fbd2d8d9e85a0d92853fafdf674f3773|$UNSLOTH_BASE/dspark-Inkling-2-Mini-Q8_0.gguf"
+  "Inkling-2-Mini-Vision-v2.strata|636551168|34a176505276729b58744fc9ee40a5005bbff9a590d8e1f7dbe82baf33ef07d5|$PACK_BASE/Inkling-2-Mini-Vision-v2.strata"
+  "dflash2.safetensors|551600700|cf7dbb08560dfd99544af0cdbab2915406fc571f516b19aff0fe113b9458d387|$DFLASH2_BASE/Inkling-2-Mini-DFlash2-mix.safetensors"
 )
 EXTRA=()
 CHECK=0
 for a in "$@"; do
   case "$a" in
     --check) CHECK=1 ;;
-    --sq20) EXTRA+=("Inkling-2-Mini-SQ-20.strata|19346685952|0bbfd52344f0dd4779a7807b5f73554a812f24c035e6877b63cd0d499f7e1b97|$PACK_BASE/Inkling-2-Mini-SQ-20.strata") ;;
+    --sqv2) EXTRA+=("Inkling-2-Mini-SQv2-20.strata|19374768128|429671f8eb5b50e593856e6eb82ebb7da9d1f07e99b553438b196f72cc86a6d6|$PACK_BASE/Inkling-2-Mini-SQv2-20.strata") ;;
+    --sq15) EXTRA+=("Inkling-2-Mini-SQ-15.strata|14348316672|2ea32eed533afba257e2cbee7b073dc2c3da80fe55d1d2d794779b5498e30737|$PACK_BASE/Inkling-2-Mini-SQ-15.strata") ;;
     --sq10) EXTRA+=("Inkling-2-Mini-SQ-10.strata|10471526400|ac4d452ad03e4930abd9d46f9c5eec22b2f75a1da45a1e49bd24ccd58b065934|$PACK_BASE/Inkling-2-Mini-SQ-10.strata") ;;
-    *) echo "unknown option: $a (want --sq20, --sq10, --check)" >&2; exit 2 ;;
+    *) echo "unknown option: $a (want --sqv2, --sq15, --sq10, --check)" >&2; exit 2 ;;
   esac
 done
 FILES+=("${EXTRA[@]}")
