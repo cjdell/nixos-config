@@ -593,6 +593,47 @@ merges into one watch copy differently than a single-source tape:
   tracking wobbles and intentional excision cuts are expected — adjudicate
   with frame strips, don't chase them.
 
+## Digitally captured tapes (Pete DV MiniDV, 2026-11-29)
+
+DV is not the analog path: no timebase wobble, no colour drift, audio is
+already 48 kHz PCM, and BestSource decodes `dvvideo`-in-MOV happily — the
+whole kit pipeline works unchanged except two things DV teaches:
+
+* **Field order: DV PAL bobs with bff here, idet agrees.** An ffmpeg-made
+  `.mov` container carries no field flags, so `--deint auto` would fall
+  through to an idet coin-toss; measure with the README's PSNR field test
+  and pass `--field bff` explicitly. (Measured: `T1–B2` ≈ 20 ms baseline,
+  `B1–T2` clearly lower → bottom-first temporal order, all three tapes.)
+* **DV damage is intra-coded and intermittent — and the decoder itself is
+  the best damage detector.** Nothing propagates: a frame is either
+  concealed-clean or pixel-snow, and consecutive frames flip between them,
+  so a contact sheet at 12 cells/tape sees only luck. Counting
+  `dvvideo`'s own AV_LOG_ERROR complaints ("AC EOB marker is absent",
+  "Concealing bitstream errors" — driven by the DIF error flags the capture
+  card wrote) per frame gives a perfect damage map for free — but it
+  OVER-reports: dark scenes trip EOB detection with zero visible damage.
+  The pipeline that worked: decoder-complaint census (`dvdmg3b.sh`, decode
+  is ~6 min/tape; `-nostats -loglevel info` + `showinfo` every 10th frame
+  as position markers — note showinfo logs at INFO, `-v error` silently
+  kills the markers) → per-run pixel adjudication: down/up-rescale blend
+  residual (fast, scale=192:144) as fraction of frames over threshold 14 —
+  that number is the *visible* damage fraction → cut runs above ~35 %,
+  keep speckle (it's what the tape is), verify each cut edge with a
+  16-frame boundary sheet before committing. Frame-level gaps inside a cut
+  zone are NOT worth keeping: the flicker is unwatchable.
+* **`-v error` does not silence this spam** — those messages ARE error
+  level: a full-tape decode wrote a 337 MB stderr log. The census exists
+  because that spam is the signal, but every other pass (the kit render —
+  vspipe stderr goes to `$TMP/vs.log`) should run `-v quiet`.
+* **Watch the kit's `--from` fast path**: `--from 0 --to X --single-pass`
+  trims inside vspipe with no intermediate; `--from >0` pre-copies the kept
+  range with `-c copy` into `$TMPDIR` (tmpfs!) — point TMPDIR at disk
+  (18 G segment = 18 G of RAM otherwise; dv-render.sh sets
+  `TMPDIR=/home/cjdell/dvtmp`).
+* DV decodes ~200-400 fps, so the render runs at the kit's normal
+  ~1.6x realtime (8-thread kabylakeitx, F@H parked) and the census passes
+  are cheap; a 90-min tape ≈ 55 min render.
+
 ## Files
 
 | file                | role                                                          |
