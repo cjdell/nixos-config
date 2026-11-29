@@ -1,20 +1,25 @@
-{ config, lib, pkgs, modulesPath, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  modulesPath,
+  ...
+}:
 
 {
-  imports =
-    [
-      ./adguard.nix
-      ./bittorrent.nix
-      ./filebrowser.nix
-      ./frigate.nix
-      ./homeassistant.nix
-      ./immich.nix
-      ./jellyfin.nix
-      ./librespeed.nix
-      ./mosquitto.nix
-      ./postgres.nix
-      ./samba.nix
-      ./unifi.nix
-      ./whoogle.nix
-    ];
+  imports = [
+    ./adguard.nix
+    ./bittorrent.nix
+    ./filebrowser.nix
+    ./frigate.nix
+    ./homeassistant.nix
+    ./immich.nix
+    ./jellyfin.nix
+    ./librespeed.nix
+    ./mosquitto.nix
+    ./postgres.nix
+    ./samba.nix
+    ./unifi.nix
+    ./whoogle.nix
+  ];
 }

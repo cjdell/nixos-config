@@ -1,4 +1,10 @@
-{ config, lib, pkgs, modulesPath, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  modulesPath,
+  ...
+}:
 
 let
   constants = import ./constants.nix;
@@ -7,7 +13,11 @@ let
 in
 {
   imports = [
-    (r53DDNS { hostname = "server"; domain = "${constants.BASE_DOMAIN}"; zone = "Z09459613U5DJIXXHIEVL"; })
+    (r53DDNS {
+      hostname = "server";
+      domain = "${constants.BASE_DOMAIN}";
+      zone = "Z09459613U5DJIXXHIEVL";
+    })
   ];
 
   # Use DNS based challenge to acquire SSL certificates. Works even if NGINX is down.
@@ -105,4 +115,3 @@ in
     };
   };
 }
-

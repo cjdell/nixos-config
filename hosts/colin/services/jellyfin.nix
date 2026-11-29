@@ -1,4 +1,10 @@
-{ config, lib, pkgs, modulesPath, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  modulesPath,
+  ...
+}:
 
 let
   constants = import ../constants.nix;
@@ -48,4 +54,3 @@ in
     };
   };
 }
-

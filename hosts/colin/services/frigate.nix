@@ -63,7 +63,7 @@ in
 
       locations."/" = {
         proxyPass = "http://127.0.0.1:${toString FRIGATE_UID}";
-        recommendedProxySettings = true; 
+        recommendedProxySettings = true;
         proxyWebsockets = true;
       };
 
