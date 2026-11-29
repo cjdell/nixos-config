@@ -1,5 +1,7 @@
 # Strata (https://github.com/Niko1221/Strata) for the R9700 (gfx1201) - the
-# MAIN lane: Qwen3.8-Flash-Next on engine 0.1.69.
+# MAIN lane: Qwen3.8-Flash-Next on engine 0.1.70 (/v1/status value verified
+# live on 2026-11-29: "engine": "0.1.70" - the release manifest's 0.1.69 for
+# the Linux Qwen engine was re-bumped in the same 0.2.23 cut).
 #
 # ⚠️ BLEEDING-EDGE RE-TEST (2026-11-29). This pin was DELIBERATELY held at
 # 0.2.13.1 / engine 0.1.59.1 for nine days because engines 0.2.15 (0.1.61) and
@@ -11,7 +13,7 @@
 # 0.2.18..0.2.23 notes touches that class, and the ten commits between the
 # v0.2.23 tag and main HEAD 8db8753d are all inkling2/CUDA, Windows console and
 # settings-register work - none touch the qwen engine, whose Linux version is
-# 0.1.69 on both. So this bump RE-EXPOSES the live Flash-Next lane to #6420 on
+# 0.1.70 on both. So this bump RE-EXPOSES the live Flash-Next lane to #6420 on
 # purpose, as the "re-test Flash-Next on 0.1.6x/0.1.70 before unpinning the main
 # lane" that docs/strata-prefill-stall-2026-11-20.md and strata-inkling-package.nix
 # both ask for. ONE-LINE REVERT to the known-good pin: `git revert` this commit
@@ -40,7 +42,7 @@
 # copy in the store (identical fetchFromGitHub hash). AGENTS.md itself names
 # 0.2.23 "the bleeding edge" (what the inkling lane was bumped to on 2026-11-28).
 # main HEAD (8db8753d) is 10 commits newer but for Flash-Next it is the SAME
-# qwen engine 0.1.69 (its commits are inkling2/CUDA + Windows + settings-register
+# qwen engine 0.1.70 (its commits are inkling2/CUDA + Windows + settings-register
 # regeneration), so the clean reproducible tag is the right target, exactly as
 # the "0.2.10 (bleeding edge, tag == main)" precedent did when tag and main
 # agreed.
@@ -83,7 +85,9 @@ stdenv.mkDerivation (finalAttrs: {
   version = "0.2.23";
 
   # v0.2.23 (2026-11-27, tag 4560d037) - app/Terminal 0.2.23, Control and the
-  # inkling engines 0.1.70, Linux Qwen engine 0.1.69 (the one we build here).
+  # inkling engines 0.1.70, Linux Qwen engine 0.1.69 per the release manifest -
+  # but the binary built from this tag reports "engine": "0.1.70" on
+  # /v1/status (verified live 2026-11-29 18:23), which is the number to trust.
   # Hash identical to ./strata-inkling-package.nix (same fetch), so no new
   # download once that lane has been built on this box.
   src = fetchFromGitHub {
