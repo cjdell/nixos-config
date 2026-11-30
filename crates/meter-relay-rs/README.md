@@ -22,11 +22,15 @@ It lets a plant of solar inverters share a single grid power meter:
   carry.
 - **Spreads the wear over time, not over units at once** (2026-11-30,
   efficiency first): an operating inverter pays fixed losses whatever it
-  carries, so below the lead's authority exactly one inverter runs. The lead
-  role walks the group on the clock (`MR_LEAD_ROTATE_MS`, one hour on this
+  carries, so below the lead's authority exactly one inverter runs — and the
+  member standing by with nothing to do for a while is put **fully off**
+  (`MR_<ID>_SLEEP_STANDBY`, the Solis 43007 remote on/off, woken ahead of its
+  next lead turn). The lead
+  role walks the group on the clock (`MR_LEAD_ROTATE_MS`, one day on this
   plant) so the main units alternate. The deliberate exception: the night
   (Go-window) charge always runs **every** participating bank at full
-  `charge_power` at once — short, cheap power beats fixed losses.
+  `charge_power` at once — short, cheap power beats fixed losses, and the
+  charge regime never sleeps anything.
 - **Fills the same order in both directions.** PV surplus the lead cannot
   absorb spills down the list, so the reserve is charged from surplus
   instead of being exported: it exists to cover demand the main bank cannot, and
@@ -256,10 +260,19 @@ Plant-level reserve hysteresis: `MR_RESERVE_WAKE_ERROR` (120),
 `MR_RESERVE_RELEASE_DELAY_MS` (30000). The older `MR_SOLAX_WAKE_*` /
 `MR_SOLAX_RELEASE_*` spellings are still read as fallbacks.
 
-Primary-group lead rotation: `MR_LEAD_ROTATE_MS` (3600000 = one hour) — how
+Primary-group lead rotation: `MR_LEAD_ROTATE_MS` (86400000 = one day) — how
 long one member leads before the role walks to the next, counted on the epoch
 clock; `0` pins the lead to the first reporting member. The Go-window charge
 ignores it: every bank charges at once there.
+
+Standby sleep: `MR_<ID>_SLEEP_STANDBY=true` lets the relay drive a standing-by
+primary into the driver's remote-off state (`InverterDriver::power_ctrl`;
+Solis: FC6 `43007`, 222=off, 190=on) and wake it again in time for its next
+lead turn — `MR_STANDBY_SLEEP_AFTER_MS` (600000) of (effectively) zero
+command before sleeping, `MR_STANDBY_WAKE_BEFORE_MS` (300000) plus a fixed
+90 s boot margin before the boundary. Never during the charge regime, never
+while the reserve is engaged or waking, never the lead, never the last
+reporting primary; a sleeper counts as zero authority while it is off.
 
 The plant itself is `MR_INVERTERS` (default `solis,solax`, in priority order),
 and each entry takes `MR_<ID>_*` overrides — `<ID>` is the id uppercased, so the
@@ -270,6 +283,7 @@ existing `MR_SOLIS_*` / `MR_SOLAX_*` names keep working unchanged:
 | `MR_<ID>_DRIVER` | register map/driver to use (`solis`, `solax`); defaults to the id |
 | `MR_<ID>_NAME` | display name for the dashboard |
 | `MR_<ID>_PRIMARY` | in the primary group — the actuator set on line for every discharge demand, running one rotating lead at a time (defaults to the first entry only) |
+| `MR_<ID>_SLEEP_STANDBY` | may be remote-asleep while it stands by with nothing to do (needs a driver with a power-control register; primary group only) |
 | `MR_<ID>_PORT` / `_SLAVE` | meter-master port, and Modbus slave address on the stats socket |
 | `MR_<ID>_KP` / `_KI` / `_KD` / `_NUDGE_LIMIT` / `_REVERSE` | this inverter's own nudge loop |
 | `MR_<ID>_MAX_DISCHARGE` / `_MAX_CHARGE` | learned authority ceilings (W) |

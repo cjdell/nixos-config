@@ -61,6 +61,10 @@ pub const SOLIS_REGS: &[RegDef] = &[
     // power figure a unit measures itself even when its battery block is fed
     // from the BMS over CAN (the S6 does exactly that — see docs/meter-relay.md).
     RegDef { function_code: 4, address: 33151, num_regs: 2, interval_ms: 500 }, // InvertingPower
+    // The remote on/off switch itself, polled like any telemetry register so
+    // the **physical** power state is one cache read away when the standby
+    // policy reconciles a sleep or wake it issued (see `PowerControl`).
+    RegDef { function_code: 3, address: 43007, num_regs: 1, interval_ms: 10_000 }, // RemoteOnOff
 ];
 
 /// Function code and start address of the Solis battery power register
@@ -132,6 +136,21 @@ pub trait InverterDriver: Inverter + Send + Sync {
         false
     }
 
+    /// The inverter's remote on/off register, for a device that has one.
+    /// `MR_<ID>_SLEEP_STANDBY=true` on a driver answering `None` is refused at
+    /// startup — the same contract as [`Self::supports_ac_power`].
+    fn power_ctrl(&self) -> Option<PowerControl> {
+        None
+    }
+
+    /// Whether the device is **physically** in its remote-off state, per the
+    /// polled power-control register — the truth the allocator's wish is
+    /// reconciled against, never a cached intention. `false` for a make
+    /// without a remote on/off.
+    fn is_asleep(&self) -> bool {
+        false
+    }
+
     /// The state-of-charge register, for a device that has one. `None` means
     /// the device does not report SOC at all, so the allocator applies no floor
     /// or ceiling to it.
@@ -162,6 +181,19 @@ pub fn build(
             "unknown inverter driver {other:?}: add it to inverters::build()"
         )),
     }
+}
+
+/// Where a make keeps its remote on/off switch, and what to write to it.
+/// `InverterDriver::power_ctrl` is `None` for a device without one; the
+/// standby sleep is precisely the feature this exists for.
+#[derive(Debug, Clone, Copy)]
+pub struct PowerControl {
+    /// The holding register to FC6.
+    pub register: u16,
+    /// Value that turns the inverter on (wake).
+    pub on: u16,
+    /// Value that turns it off (sleep).
+    pub off: u16,
 }
 
 /// The register a discovery probe can read to prove this driver is present.
@@ -266,6 +298,25 @@ impl InverterDriver for SolisInverter {
 
     fn supports_ac_power(&self) -> bool {
         true
+    }
+
+    /// Solis hybrid inverters take a remote on/off at 43007: `0xBE` = on,
+    /// `0xDE` = off (the community-verified constant, and confirmed on this
+    /// plant 2026-11-30: writing 222 to a standing-by S6 took it Generating →
+    /// "Waiting" with the stats link still answering, and 190 restored
+    /// Generating within a minute — so both directions are Modbus reachable
+    /// and the sleep can be undone from the relay).
+    fn power_ctrl(&self) -> Option<PowerControl> {
+        Some(PowerControl { register: 43007, on: 0xBE, off: 0xDE })
+    }
+
+    fn is_asleep(&self) -> bool {
+        // The register is in `SOLIS_REGS`, so the stats poll keeps it fresh;
+        // an unread register reads 0, which is neither 0xBE nor 0xDE — "not
+        // asleep", the fail-safe direction (a unit we cannot confirm off is
+        // treated as producing, exactly like a unit that is producing).
+        let ctrl = self.power_ctrl().expect("Solis has a power control register");
+        self.cache.read_i16(3, ctrl.register) == ctrl.off as f64
     }
 
     fn soc_regs(&self) -> Option<(u8, u16)> {

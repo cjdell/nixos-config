@@ -25,6 +25,12 @@ pub struct InverterTelemetry {
     /// demand up to its own authority while the group's other members stand
     /// by (`lead_rotate_ms` — the duty swaps hourly on this plant).
     pub lead: bool,
+    /// True while the device is in its remote-off (sleeping) power state, per
+    /// its own power-control register (`MR_<ID>_SLEEP_STANDBY`).
+    pub asleep: bool,
+    /// The standby policy's pending wish: sleep requested but not yet in
+    /// force, or wake requested but the device has not come back yet.
+    pub desired_sleep: bool,
     pub present: bool,
     /// True when the registers behind this inverter have stopped refreshing.
     pub stale: bool,

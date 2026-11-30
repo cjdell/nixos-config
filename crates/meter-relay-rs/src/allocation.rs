@@ -173,6 +173,15 @@ const SOC_MAX_PERCENT: f64 = 100.0;
 /// read yet. Neutral rather than zero: the floor is a safety net for the
 /// battery, not a data-availability check.
 const SOC_UNKNOWN_SEED: f64 = 50.0;
+/// A `sleep_standby` member counts as "asked for nothing" below this command
+/// (W). Comfortably above the measurement noise the loops hold at zero and
+/// comfortably below anything the plant would miss if the unit went dark.
+const STANDBY_IDLE_W: f64 = 50.0;
+/// The wake value's promise, in ms: measured on the S6 (43007 = 0xBE,
+/// 2026-11-30) the unit was back to "Generating" inside ~60 s of the write;
+/// the rotation treats anything under this as not yet dependable and starts
+/// the wake this much earlier on top of `standby_wake_before_ms`.
+const SLEEP_BOOT_MARGIN_MS: u64 = 90_000;
 
 /// What one inverter is doing this tick, as the allocator sees it.
 #[derive(Clone, Copy, Debug)]
@@ -187,6 +196,10 @@ pub struct InverterState {
     /// register, or its register has gone stale. NaN keeps the last known
     /// value rather than treating 0% as real.
     pub soc: f64,
+    /// True while the device sits in its remote-off (sleeping) power state:
+    /// reachable on the bus, producing nothing. Only meaningful for a driver
+    /// with a power-control register; everyone else reports `false`.
+    pub asleep: bool,
 }
 
 impl Default for InverterState {
@@ -202,12 +215,22 @@ impl InverterState {
             delivered,
             fresh,
             soc: f64::NAN,
+            asleep: false,
         }
     }
 
     /// Attaches a state-of-charge reading (%). Pass NaN for "not reported".
     pub fn with_soc(mut self, soc: f64) -> Self {
         self.soc = soc;
+        self
+    }
+
+    /// Whether the device is in its remote-off (sleeping) power state, as the
+    /// controller observed it from the driver's power-control register. A
+    /// sleeping inverter answers Modbus but produces nothing, so the allocator
+    /// treats it as a measurement gap: no authority learning, no demand.
+    pub fn with_asleep(mut self, asleep: bool) -> Self {
+        self.asleep = asleep;
         self
     }
 }
@@ -242,6 +265,12 @@ pub struct InverterPolicy {
     /// May this inverter absorb surplus PV that higher-priority inverters
     /// cannot take? `false` means it is discharge-only outside the Go window.
     pub absorb_surplus: bool,
+    /// Put this inverter to **sleep** (driver `power_ctrl` off-value) while it
+    /// stands by in balance mode, and wake it again before its next lead turn
+    /// (`MR_<ID>_SLEEP_STANDBY`). Primary-group members only; needs a driver
+    /// with a remote on/off register, enforced at startup. The Go window never
+    /// sleeps anything: the night charge runs every bank at full rate.
+    pub sleep_standby: bool,
     /// Is this inverter in the **primary group** — the actuator set that is on
     /// line for every discharge demand? One member of the group **leads** at a
     /// time and carries the demand up to its own authority; the group's other
@@ -270,6 +299,7 @@ impl InverterPolicy {
             absorb_surplus: true,
             // A hand-built policy is a reserve until a plant says otherwise.
             primary: false,
+            sleep_standby: false,
         }
     }
 
@@ -301,6 +331,17 @@ pub struct AllocatorConfig {
     /// because the cheap window is short and filling the bank at full rate
     /// outranks one inverter's fixed losses (owner's decision, 2026-11-30).
     pub lead_rotate_ms: u64,
+    /// How long a `sleep_standby` member must have been assigned (effectively)
+    /// nothing before the relay asks the driver to put it to sleep
+    /// (`MR_STANDBY_SLEEP_AFTER_MS`).
+    pub standby_sleep_after_ms: u64,
+    /// How long before a sleeper's next scheduled lead turn the relay writes
+    /// the wake value. The measured wake on the S6 (43007, 2026-11-30)
+    /// resumes Generating inside ~60 s; this margin plus
+    /// `SLEEP_BOOT_MARGIN_MS` is what guarantees an incoming lead is actually
+    /// producing when the rotation hands it the demand
+    /// (`MR_STANDBY_WAKE_BEFORE_MS`).
+    pub standby_wake_before_ms: u64,
     /// The plant, in priority order; `InverterPolicy::primary` marks the
     /// primary group within it.
     pub inverters: Vec<InverterPolicy>,
@@ -314,6 +355,8 @@ impl Default for AllocatorConfig {
             release_margin_w: 250.0,
             release_delay_ms: 30_000,
             lead_rotate_ms: 60 * 60 * 1_000,
+            standby_sleep_after_ms: 10 * 60 * 1_000,
+            standby_wake_before_ms: 5 * 60 * 1_000,
             inverters: vec![
                 // The large main bank: primary actuator in both directions.
                 InverterPolicy {
@@ -421,6 +464,13 @@ pub struct InverterAllocation {
     /// carrying the demand up to its own authority while the group's other
     /// members stand by for the overflow (`lead_rotate_ms`).
     pub lead: bool,
+    /// True while the device sits in its remote-off (sleeping) power state,
+    /// per the driver's power-control register. False on a make without one.
+    pub asleep: bool,
+    /// The standby policy's wish: true = this member should be asleep, false
+    /// = should be awake, and the device has not caught up to it yet — a
+    /// pending register write the controller reconciles.
+    pub desired_sleep: bool,
     /// True while this inverter is being asked to absorb (charge).
     pub absorbing: bool,
 }
@@ -672,9 +722,15 @@ impl InverterAuthority {
     }
 
     fn observe(&mut self, state: InverterState, now: u64, dt: f64) {
-        if !state.fresh {
-            // No usable measurement: change nothing rather than collapsing to
-            // whatever a stale or absent register happens to read.
+        if !state.fresh || state.asleep {
+            // No usable measurement — or a sleeping device, which answers the
+            // bus but produces nothing: change nothing rather than collapsing
+            // to whatever a stale or absent register happens to read, and mark
+            // the unit unseen so the first real measurement after the wake
+            // starts the grace window exactly like a start-up does. (A sleep
+            // never arrives with a nonzero command — the allocator stops
+            // asking before the sleep is requested — so the frozen estimate
+            // cannot be an unmet command waiting to look like a refusal.)
             self.seen = false;
             return;
         }
@@ -696,8 +752,12 @@ impl InverterAuthority {
 
         self.discharge
             .observe(self.commanded.max(0.0), self.delivered.max(0.0), now, dt);
-        self.charge
-            .observe((-self.commanded).max(0.0), (-self.delivered).max(0.0), now, dt);
+        self.charge.observe(
+            (-self.commanded).max(0.0),
+            (-self.delivered).max(0.0),
+            now,
+            dt,
+        );
     }
 }
 
@@ -710,6 +770,21 @@ struct InverterSlot {
     soc: f64,
     last_soc: f64,
     absorbing: bool,
+    /// Physical power state as last reported by the device (the controller's
+    /// read of the driver's power-control register), not a wish.
+    asleep: bool,
+    /// When this member was first seen awake after a sleep. Its registers
+    /// answer long before the bridge produces, so for `SLEEP_BOOT_MARGIN_MS`
+    /// after this the rotation treats the unit as still booting.
+    wake_seen_at: Option<u64>,
+    /// When this member first started being assigned (effectively) nothing;
+    /// `None` while it carries load. Drives the sleep grace.
+    idle_since: Option<u64>,
+    /// What the allocator wants the physical state to be; the controller
+    /// reconciles the device (and only the device's own register reading
+    /// clears it). Surfaced on the allocation so the dashboard can show a
+    /// pending transition.
+    desired_sleep: bool,
 }
 
 impl InverterSlot {
@@ -732,12 +807,19 @@ impl InverterSlot {
             soc,
             last_soc: soc,
             absorbing: false,
+            asleep: false,
+            wake_seen_at: None,
+            idle_since: None,
+            desired_sleep: false,
         }
     }
 
-    /// Fresh measurements *and* enough charge to be discharged.
+    /// Fresh measurements *and* enough charge to be discharged — and awake: a
+    /// sleeping inverter answers the bus but produces nothing, so it must not
+    /// be handed demand, a lead turn, or a line of the group authority the
+    /// central loop believes it has.
     fn discharge_available(&self) -> bool {
-        if !self.authority.available() {
+        if !self.authority.available() || self.asleep {
             return false;
         }
         match self.policy.min_soc {
@@ -748,7 +830,7 @@ impl InverterSlot {
 
     /// Willing and able to absorb surplus right now.
     fn can_absorb_charge(&self) -> bool {
-        if !self.policy.absorb_surplus || !self.authority.available() {
+        if !self.policy.absorb_surplus || !self.authority.available() || self.asleep {
             return false;
         }
         match self.policy.max_soc {
@@ -777,6 +859,9 @@ pub struct Allocator {
     /// rotation follows the clock and not the process: a restart mid-period
     /// hands the demand back to the same unit that was leading.
     lead: usize,
+    /// Whether the last planning tick ran in the charge (Go-window) regime.
+    /// The standby policy reads it: the night charge never sleeps anything.
+    charging: bool,
     /// Demand the last `split_*` call could not cover.
     unmet: f64,
 }
@@ -798,7 +883,12 @@ impl Allocator {
         }
 
         Self {
-            inverters: cfg.inverters.iter().cloned().map(InverterSlot::new).collect(),
+            inverters: cfg
+                .inverters
+                .iter()
+                .cloned()
+                .map(InverterSlot::new)
+                .collect(),
             lead: cfg
                 .inverters
                 .iter()
@@ -808,6 +898,7 @@ impl Allocator {
             engaged: false,
             wake_since: None,
             release_since: None,
+            charging: false,
             unmet: 0.0,
         }
     }
@@ -847,11 +938,15 @@ impl Allocator {
     }
 
     /// What the primary group can be asked for between them (W). With one
-    /// member this is exactly the old single-primary limit.
+    /// member this is exactly the old single-primary limit. Sleepers count as
+    /// zero: they answer the bus but produce nothing, and the wake test in
+    /// `update_reserve` comparing `needed` against this figure must therefore
+    /// see the group shrink while a member is asleep — the honest signal that
+    /// the reserve may be needed.
     fn primary_discharge_limit(&self) -> f64 {
         self.inverters
             .iter()
-            .filter(|slot| slot.policy.primary)
+            .filter(|slot| slot.policy.primary && !slot.asleep)
             .map(|slot| slot.authority.discharge_limit())
             .sum()
     }
@@ -861,28 +956,163 @@ impl Allocator {
     /// one-hour period the swap lands on the top of the hour and each member
     /// leads every second hour), which is what spreads the wear now that only
     /// one group member runs below its authority.
+    ///
+    /// The parity is computed on the **full group**, not the reporting pool:
+    /// if it were `now % pool.len()` instead, a member merely *waking* would
+    /// renumber everyone and could hand the lead to the new arrival mid-period
+    /// — while it is still booting. With full-group parity a mid-period change
+    /// in the pool can only mean the parity's member is unavailable, and then
+    /// the current lead keeps going. The pool still applies twice: sleepers and
+    /// units inside `SLEEP_BOOT_MARGIN_MS` of their wake are not candidates
+    /// (they answer the bus long before they produce), and when the parity's
+    /// member is excluded the fallback is the old positional pick, which
+    /// prefers a working member over a missing one.
     fn rotate_lead(&mut self, now: u64) {
         if self.cfg.lead_rotate_ms == 0 {
+            // No rotation: pin the lead to the first reporting member.
+            let group: Vec<usize> = (0..self.inverters.len())
+                .filter(|index| self.inverters[*index].policy.primary)
+                .collect();
+            let pool = self.candidate_pool(&group, now);
+            if let Some(&first) = pool.first() {
+                self.lead = first;
+            }
             return;
         }
         let group: Vec<usize> = (0..self.inverters.len())
             .filter(|index| self.inverters[*index].policy.primary)
             .collect();
-        // Prefer members that are reporting and above their floor: a line that
-        // has stopped answering must not be handed the whole demand while a
-        // healthy member stands by. When none is, rotate over the whole group
-        // so a measurement blackout cannot strand the role on nobody.
+        if group.is_empty() {
+            return;
+        }
+        let pool = self.candidate_pool(&group, now);
+        if pool.is_empty() {
+            // Nothing usable is reporting; the lead stays wherever it was —
+            // a measurement blackout must not scatter the role.
+            return;
+        }
+        let epoch = now / self.cfg.lead_rotate_ms;
+        let parity = (epoch % group.len() as u64) as usize;
+        let wanted = group[parity];
+        if pool.contains(&wanted) {
+            self.lead = wanted;
+        } else {
+            self.lead = pool[(epoch as usize) % pool.len()];
+        }
+    }
+
+    /// The members of `group` the rotation may choose right now: reporting,
+    /// above their floor, awake, and outside their boot window. Falls back to
+    /// the whole group only when nothing qualifies, so a blackout cannot
+    /// strand the role on nobody.
+    fn candidate_pool(&self, group: &[usize], now: u64) -> Vec<usize> {
+        let booting = |index: usize| {
+            self.inverters[index]
+                .wake_seen_at
+                .is_some_and(|woke| now.saturating_sub(woke) < SLEEP_BOOT_MARGIN_MS)
+        };
         let pool: Vec<usize> = group
             .iter()
             .copied()
-            .filter(|index| self.inverters[*index].discharge_available())
+            .filter(|index| self.inverters[*index].discharge_available() && !booting(*index))
             .collect();
-        let pool = if pool.is_empty() { group } else { pool };
         if pool.is_empty() {
-            return;
+            group.to_vec()
+        } else {
+            pool
         }
-        let slot = ((now / self.cfg.lead_rotate_ms) as usize) % pool.len();
-        self.lead = pool[slot];
+    }
+
+    /// True if the full-group rotation parity puts `index` in the lead at any
+    /// epoch boundary within `horizon` ms of `now` — including this one.
+    /// Predicted on the whole group, never the reporting pool: the wake
+    /// decision must not depend on the availability of the very member it is
+    /// trying to get ready.
+    fn leads_within(&self, index: usize, now: u64, horizon: u64) -> bool {
+        let period = self.cfg.lead_rotate_ms;
+        if period == 0 {
+            // No rotation: this member leads exactly when it already does,
+            // and the sleep rules exempt the lead directly.
+            return false;
+        }
+        let group: Vec<usize> = (0..self.inverters.len())
+            .filter(|i| self.inverters[*i].policy.primary)
+            .collect();
+        let Some(pos) = group.iter().position(|i| *i == index) else {
+            return false;
+        };
+        let n = group.len() as u64;
+        let k0 = now / period;
+        let k1 = now.saturating_add(horizon) / period;
+        (k0..=k1).any(|k| (k % n) as usize == pos)
+    }
+
+    /// The standby-sleep policy: decide what the **physical** power state of
+    /// every `sleep_standby` group member should be. The allocator only
+    /// states the wish — writing the driver's power-control register is the
+    /// controller's job — and the wish is cleared only by the device's own
+    /// register reading back, so a refused or lost write retries instead of
+    /// being believed.
+    ///
+    /// Sleep is offered only where it is safe and actually worth it:
+    ///
+    /// * **not the lead and not due to be**: the unit's next scheduled lead
+    ///   start must be further off than `sleep_after + wake_before + boot
+    ///   margin`, so nothing ever sleeps when the clock is about to ask it
+    ///   for the house;
+    /// * **the plant calm**: balance mode, and no reserve engaged or waking —
+    ///   when the plant is leaning on its authority the standing member is
+    ///   the second hand and stays warm;
+    /// * **actually idle**: assigned (effectively) nothing, sustained past
+    ///   `standby_sleep_after_ms` — an overflow share clears the clock the
+    ///   moment load demands it;
+    /// * **not the last one up**: another group member remains reporting.
+    ///
+    /// And wake is demanded early: charge regime, reserve activity, an own
+    /// lead turn approaching, no other member reporting, or simply holding
+    /// the lead each wake a sleeper at once. The wake is a register write
+    /// whose physical effect (resume Generating) takes a minute — that is
+    /// exactly why every rule above keeps `SLEEP_BOOT_MARGIN_MS` plus
+    /// `standby_wake_before_ms` in hand.
+    fn update_standby(&mut self, now: u64) {
+        for index in 0..self.inverters.len() {
+            if !self.inverters[index].policy.sleep_standby {
+                continue;
+            }
+            let idle_now = self.inverters[index].target.abs() < STANDBY_IDLE_W;
+            self.inverters[index].idle_since = if idle_now {
+                Some(self.inverters[index].idle_since.unwrap_or(now))
+            } else {
+                None
+            };
+
+            let wake_margin = self.cfg.standby_wake_before_ms + SLEEP_BOOT_MARGIN_MS;
+            let due_soon = self.leads_within(index, now, wake_margin);
+            let other_up = (0..self.inverters.len()).any(|i| {
+                i != index
+                    && self.inverters[i].policy.primary
+                    && !self.inverters[i].asleep
+                    && self.inverters[i].authority.available()
+            });
+
+            let desired = if self.inverters[index].asleep {
+                // Any of these overrides a sleep already issued or in force.
+                !(self.charging
+                    || self.engaged
+                    || self.wake_since.is_some()
+                    || due_soon
+                    || !other_up)
+            } else {
+                let idle_ok = self.inverters[index].idle_since.is_some_and(|since| {
+                    now.saturating_sub(since) >= self.cfg.standby_sleep_after_ms
+                });
+                let calm = !self.charging && !self.engaged && self.wake_since.is_none();
+                let far =
+                    !self.leads_within(index, now, wake_margin + self.cfg.standby_sleep_after_ms);
+                idle_ok && calm && far && other_up && self.lead != index
+            };
+            self.inverters[index].desired_sleep = desired;
+        }
     }
 
     /// The order the water-fill walks: the period's lead first, then the
@@ -896,8 +1126,7 @@ impl Allocator {
                 .filter(|index| *index != self.lead && self.inverters[*index].policy.primary),
         );
         order.extend(
-            (0..self.inverters.len())
-                .filter(|index| !self.inverters[*index].policy.primary),
+            (0..self.inverters.len()).filter(|index| !self.inverters[*index].policy.primary),
         );
         order
     }
@@ -907,6 +1136,14 @@ impl Allocator {
     pub fn observe(&mut self, states: &[InverterState], now: u64, dt: f64) {
         for (index, slot) in self.inverters.iter_mut().enumerate() {
             let state = states.get(index).copied().unwrap_or_default();
+            // The wake instant matters on its own: a device that has just
+            // come back answers the bus a full minute before it produces, so
+            // the rotation must not hand it the lead inside that boot window
+            // (see `booting`).
+            if slot.asleep && !state.asleep {
+                slot.wake_seen_at = Some(now);
+            }
+            slot.asleep = state.asleep;
             slot.set_soc(state.soc);
             slot.authority.observe(state, now, dt);
             if slot.soc.is_finite() {
@@ -927,7 +1164,10 @@ impl Allocator {
         let discharge = self
             .inverters
             .iter()
-            .filter(|slot| slot.policy.primary || (self.engaged && slot.discharge_available()))
+            .filter(|slot| {
+                (slot.policy.primary && !slot.asleep)
+                    || (self.engaged && slot.discharge_available())
+            })
             .map(|slot| slot.authority.discharge_limit())
             .sum();
 
@@ -1011,6 +1251,7 @@ impl Allocator {
     /// [`Allocator::limits`]. `now` is the epoch clock (`now_ms()`), used to
     /// rotate the primary group's lead.
     pub fn split(&mut self, needed: f64, dt: f64, now: u64) -> Allocation {
+        self.charging = false;
         self.rotate_lead(now);
         let wants = if needed >= 0.0 {
             self.plan_discharge(needed)
@@ -1029,6 +1270,7 @@ impl Allocator {
         let covered: f64 = self.inverters.iter().map(|slot| slot.target.max(0.0)).sum();
         self.unmet = (needed - covered).max(0.0);
 
+        self.update_standby(now);
         self.allocation(false)
     }
 
@@ -1052,6 +1294,11 @@ impl Allocator {
 
         for index in self.fill_order() {
             let slot = &self.inverters[index];
+            if slot.asleep {
+                // Asleep answers the bus but produces nothing; the group
+                // authority the PID was clamped by already excludes it.
+                continue;
+            }
             if !slot.policy.primary && !(self.engaged && slot.discharge_available()) {
                 continue;
             }
@@ -1108,6 +1355,8 @@ impl Allocator {
                 soc: if slot.soc.is_finite() { slot.soc } else { 0.0 },
                 primary: slot.policy.primary,
                 lead: index == lead,
+                asleep: slot.asleep,
+                desired_sleep: slot.desired_sleep,
                 absorbing: slot.absorbing,
             })
             .collect();
@@ -1148,8 +1397,11 @@ impl Allocator {
     /// participating bank at its own `charge_power` simultaneously, because
     /// the cheap window is short and filling the bank at full rate outranks the
     /// second inverter's fixed losses (owner's decision, 2026-11-30). The
-    /// single-lead efficiency rule lives in balance mode only.
-    pub fn split_charge(&mut self, dt: f64) -> Allocation {
+    /// single-lead efficiency rule lives in balance mode only — and so does
+    /// the standby sleep, which is force-woken by the same argument: a
+    /// sleeping bank could not take its share of the charge at all.
+    pub fn split_charge(&mut self, dt: f64, now: u64) -> Allocation {
+        self.charging = true;
         for slot in self.inverters.iter_mut() {
             let want = match slot.policy.max_soc {
                 Some(ceiling) if slot.soc >= ceiling => 0.0,
@@ -1161,6 +1413,7 @@ impl Allocator {
         }
         self.unmet = 0.0;
 
+        self.update_standby(now);
         self.allocation(true)
     }
 
@@ -1251,7 +1504,13 @@ mod tests {
     /// Ticks the allocator against a stub plant, feeding the plant's own
     /// response back as the measurement — the same order the controller uses:
     /// step the plant with the last command, learn from it, then allocate.
-    fn drive(alloc: &mut Allocator, stub: &mut Stub, needed: f64, ticks: u32, now: &mut u64) -> Allocation {
+    fn drive(
+        alloc: &mut Allocator,
+        stub: &mut Stub,
+        needed: f64,
+        ticks: u32,
+        now: &mut u64,
+    ) -> Allocation {
         let mut commanded = 0.0;
         let mut out = alloc.idle_allocation();
         for _ in 0..ticks {
@@ -1381,7 +1640,11 @@ mod tests {
         assert!(alloc.engaged());
 
         let out = settle(&mut alloc, 2_500.0, 1_000);
-        assert_eq!(alloc.limits().discharge, 3_500.0, "reserve authority is now on line");
+        assert_eq!(
+            alloc.limits().discharge,
+            3_500.0,
+            "reserve authority is now on line"
+        );
         // The primary is capped at its learned authority, the reserve takes the rest.
         assert_eq!(out.target("solis"), 2_000.0);
         assert_eq!(out.target("solax"), 500.0);
@@ -1456,10 +1719,7 @@ mod tests {
         for _ in 0..100 {
             now += TICK_MS;
             alloc.observe(
-                &[
-                    fresh(2_000.0, 2_000.0),
-                    fresh(500.0, 500.0).with_soc(10.0),
-                ],
+                &[fresh(2_000.0, 2_000.0), fresh(500.0, 500.0).with_soc(10.0)],
                 now,
                 DT,
             );
@@ -1483,16 +1743,17 @@ mod tests {
         for _ in 0..1_000 {
             now += TICK_MS;
             alloc.observe(
-                &[
-                    fresh(-500.0, -500.0),
-                    fresh(0.0, 0.0).with_soc(60.0),
-                ],
+                &[fresh(-500.0, -500.0), fresh(0.0, 0.0).with_soc(60.0)],
                 now,
                 DT,
             );
             let out = settle(&mut alloc, -500.0, 50);
             assert_eq!(out.target("solis"), -500.0);
-            assert_eq!(out.target("solax"), 0.0, "nothing should spill while the bank fills");
+            assert_eq!(
+                out.target("solax"),
+                0.0,
+                "nothing should spill while the bank fills"
+            );
         }
         assert_eq!(alloc.limits().charge, 3_600.0 + 1_000.0);
     }
@@ -1539,7 +1800,10 @@ mod tests {
         assert!(out.by_id("solax").unwrap().absorbing);
         // The demand beyond what both banks can accept is what still exports.
         let covered = -(out.target("solis") + out.target("solax"));
-        assert!(covered < 1_500.0, "combined absorption should be capped, got {covered} W");
+        assert!(
+            covered < 1_500.0,
+            "combined absorption should be capped, got {covered} W"
+        );
     }
 
     /// The spill is self-limiting: a reserve at its ceiling is left alone.
@@ -1554,11 +1818,7 @@ mod tests {
 
         for soc in [40.0, 94.0, 96.0] {
             now += TICK_MS;
-            alloc.observe(
-                &[fresh(0.0, 0.0), fresh(0.0, 0.0).with_soc(soc)],
-                now,
-                DT,
-            );
+            alloc.observe(&[fresh(0.0, 0.0), fresh(0.0, 0.0).with_soc(soc)], now, DT);
             let out = settle(&mut alloc, -1_500.0, 500);
             if soc < 95.0 {
                 assert!(
@@ -1567,7 +1827,11 @@ mod tests {
                     out.target("solax")
                 );
             } else {
-                assert_eq!(out.target("solax"), 0.0, "at {soc}% the reserve must be left alone");
+                assert_eq!(
+                    out.target("solax"),
+                    0.0,
+                    "at {soc}% the reserve must be left alone"
+                );
             }
         }
     }
@@ -1582,11 +1846,7 @@ mod tests {
 
         for _ in 0..500 {
             now += TICK_MS;
-            alloc.observe(
-                &[fresh(0.0, 0.0), fresh(0.0, 0.0).with_soc(40.0)],
-                now,
-                DT,
-            );
+            alloc.observe(&[fresh(0.0, 0.0), fresh(0.0, 0.0).with_soc(40.0)], now, DT);
             let out = settle(&mut alloc, -1_500.0, 50);
             assert_eq!(out.target("solax"), 0.0);
             assert_eq!(out.absorbed, 0.0);
@@ -1611,30 +1871,27 @@ mod tests {
             now,
             DT,
         );
-        let out = alloc.split_charge(DT);
+        let out = alloc.split_charge(DT, now);
         assert_eq!(out.state, ReserveState::Charging);
 
         // Drive the targets to their configured values.
         for _ in 0..2_000 {
-            alloc.split_charge(DT);
+            alloc.split_charge(DT, now);
         }
-        let out = alloc.split_charge(DT);
+        let out = alloc.split_charge(DT, now);
         assert!((out.target("solis") + 4_000.0).abs() < 1.0);
         assert!((out.target("solax") + 1_000.0).abs() < 1.0);
 
         // At 96% the reserve is left alone; the primary keeps charging.
         now += TICK_MS;
         alloc.observe(
-            &[
-                fresh(-4_000.0, -4_000.0),
-                fresh(0.0, 0.0).with_soc(96.0),
-            ],
+            &[fresh(-4_000.0, -4_000.0), fresh(0.0, 0.0).with_soc(96.0)],
             now,
             DT,
         );
-        let mut out = alloc.split_charge(DT);
+        let mut out = alloc.split_charge(DT, now);
         for _ in 0..200 {
-            out = alloc.split_charge(DT);
+            out = alloc.split_charge(DT, now);
         }
         assert_eq!(out.target("solax"), 0.0);
         assert!((out.target("solis") + 4_000.0).abs() < 1.0);
@@ -1812,7 +2069,11 @@ mod tests {
             learned < 400.0,
             "charge authority should collapse to the observed acceptance, got {learned}"
         );
-        assert!(out.target("solis") > -400.0, "target {}", out.target("solis"));
+        assert!(
+            out.target("solis") > -400.0,
+            "target {}",
+            out.target("solis")
+        );
     }
 
     #[test]
@@ -1865,7 +2126,10 @@ mod tests {
             commanded = alloc.limits().charge;
         }
         let recovered = alloc.limits().charge;
-        assert!(recovered > 500.0, "estimate should relax upwards, got {recovered}");
+        assert!(
+            recovered > 500.0,
+            "estimate should relax upwards, got {recovered}"
+        );
         assert!(recovered <= 1_000.0, "estimate must respect the ceiling");
     }
 
@@ -1887,10 +2151,13 @@ mod tests {
         for _ in 0..10_000 {
             now += TICK_MS;
             alloc.observe(&[fresh(0.0, 0.0), fresh(-1_000.0, 0.0)], now, DT);
-            out = alloc.split_charge(DT);
+            out = alloc.split_charge(DT, now);
         }
         let collapsed = out.by_id("solax").unwrap().charge_limit;
-        assert!(collapsed < 300.0, "estimate should have collapsed, got {collapsed}");
+        assert!(
+            collapsed < 300.0,
+            "estimate should have collapsed, got {collapsed}"
+        );
 
         // 2. The device is healthy again, but it will not act on a command
         //    below its 600 W start power.
@@ -1898,9 +2165,13 @@ mod tests {
         let mut ever = 0.0f64;
         for _ in 0..30_000 {
             now += TICK_MS;
-            let delivered = if commanded.abs() < 600.0 { 0.0 } else { commanded };
+            let delivered = if commanded.abs() < 600.0 {
+                0.0
+            } else {
+                commanded
+            };
             alloc.observe(&[fresh(0.0, 0.0), fresh(commanded, delivered)], now, DT);
-            let out = alloc.split_charge(DT);
+            let out = alloc.split_charge(DT, now);
             commanded = out.target("solax");
             ever = ever.max(delivered.abs());
         }
@@ -2091,10 +2362,17 @@ mod tests {
             "the other member stands by — not even a trickle: {}",
             out.target("solis2")
         );
-        assert_eq!(out.target("solax"), 0.0, "the reserve is still third in line");
+        assert_eq!(
+            out.target("solax"),
+            0.0,
+            "the reserve is still third in line"
+        );
         assert_eq!(out.reserve_share, 0.0);
         assert_eq!(out.inverters.iter().filter(|inv| inv.primary).count(), 2);
-        assert!(out.by_id("solis").unwrap().lead, "and the dashboard sees it");
+        assert!(
+            out.by_id("solis").unwrap().lead,
+            "and the dashboard sees it"
+        );
         assert!(!out.by_id("solis2").unwrap().lead);
         // The central loop may still ask for the group's total, not one unit's.
         assert_eq!(alloc.limits().discharge, 6_600.0);
@@ -2228,10 +2506,7 @@ mod tests {
             policy.primary = false;
         }
         let alloc = Allocator::new(cfg);
-        assert!(
-            alloc.policies()[0].primary,
-            "someone has to be on line"
-        );
+        assert!(alloc.policies()[0].primary, "someone has to be on line");
         assert!(!alloc.policies()[1].primary, "and only the first one");
     }
 
@@ -2323,6 +2598,187 @@ mod tests {
         );
     }
 
+    /// The standby sleep, end to end (2026-11-30, after the manual 43007
+    /// experiment proved both directions Modbus-reachable on this plant): the
+    /// member standing by with nothing to do for `standby_sleep_after_ms` is
+    /// **wanted** asleep; once the device reports remote-off its authority
+    /// leaves the group's summed limits — a sleeper that still counted its
+    /// 3 kW would leave the plant believing it had cover it does not have,
+    /// and silently importing instead of running the real reserve — and it is
+    /// woken in good time for its next scheduled lead turn, its first real
+    /// command after the wake landing inside the authority grace like on any
+    /// cold start.
+    #[test]
+    fn a_standing_primary_sleeps_yields_authority_and_wakes_for_its_turn() {
+        let mut cfg = tandem_plant();
+        cfg.policy_mut("solis2").sleep_standby = true;
+        // Keep the test clock short; the wake-boot margin is a constant of
+        // the module and stays at its live value.
+        cfg.standby_sleep_after_ms = 10_000;
+        let wake_before = 2_000u64;
+        cfg.standby_wake_before_ms = wake_before;
+        let mut alloc = Allocator::new(cfg);
+        mark_available(&mut alloc);
+
+        // Even epoch: solis leads, solis2 stands by at 800 W house demand.
+        let mut out = alloc.idle_allocation();
+        let mut now = 0u64;
+        let mut sleep_issued = false;
+        for _ in 0..1_500 {
+            now += TICK_MS;
+            out = alloc.split(800.0, DT, now);
+            let states: Vec<InverterState> = out
+                .targets()
+                .iter()
+                .enumerate()
+                .map(|(index, t)| {
+                    let state = fresh(*t, *t);
+                    // The controller wrote the off value as soon as the wish
+                    // appeared; model the device honouring it.
+                    if index == 1 && sleep_issued {
+                        state.with_asleep(true)
+                    } else {
+                        state
+                    }
+                })
+                .collect();
+            if out.by_id("solis2").unwrap().desired_sleep {
+                sleep_issued = true;
+            }
+            alloc.observe(&states, now, DT);
+        }
+
+        assert!(sleep_issued, "the idle member must be wanted asleep");
+        let solis2 = out.by_id("solis2").unwrap();
+        assert!(solis2.asleep, "and reported asleep once the write landed");
+        assert!(
+            alloc.limits().discharge <= 3_600.0 + 1.0,
+            "a sleeping member contributes nothing to the group authority: {}",
+            alloc.limits().discharge
+        );
+        assert!(
+            !out.by_id("solis2").unwrap().lead,
+            "rotation never hands a sleeper the lead"
+        );
+
+        // ... until `standby_wake_before_ms + boot margin` before its turn.
+        let boundary = 3_600_000u64; // odd epoch: solis2 leads
+        let wake_margin = wake_before + SLEEP_BOOT_MARGIN_MS;
+        let mut woke = false;
+        let mut wake_at = u64::MAX;
+        for _ in 0..((boundary - now) / TICK_MS) {
+            now += TICK_MS;
+            out = alloc.split(800.0, DT, now);
+            let states: Vec<InverterState> = out
+                .targets()
+                .iter()
+                .enumerate()
+                .map(|(index, t)| {
+                    let state = fresh(*t, *t);
+                    if index == 1 {
+                        state.with_asleep(!woke)
+                    } else {
+                        state
+                    }
+                })
+                .collect();
+            if !out.by_id("solis2").unwrap().desired_sleep && !woke {
+                woke = true;
+                wake_at = now;
+            }
+            alloc.observe(&states, now, DT);
+        }
+        assert!(
+            woke && wake_at < boundary,
+            "the wake must be demanded ahead of the boundary: woke at {wake_at}, boundary {boundary}"
+        );
+        assert!(
+            boundary - wake_at <= wake_margin + TICK_MS,
+            "and no earlier than the margin requires: woke at {wake_at}, boundary {boundary}"
+        );
+
+        // Past the boundary the woken unit leads: its first real command after
+        // the wake meets the authority grace, not a collapsed estimate.
+        for _ in 0..2_000 {
+            now += TICK_MS;
+            out = alloc.split(2_000.0, DT, now);
+            let states: Vec<InverterState> = out.targets().iter().map(|t| fresh(*t, *t)).collect();
+            alloc.observe(&states, now, DT);
+        }
+        assert!(
+            (out.target("solis2") - 2_000.0).abs() < 50.0,
+            "the woken member takes the demand as the incoming lead: {}",
+            out.target("solis2")
+        );
+    }
+
+    /// Everything that overrides a sleep: the charge regime (the night window
+    /// needs every bank awake to take its share of the cheap power) and the
+    /// loss of the *other* member (a sleeper must never be the plant's only
+    /// primary — the rule that keeps the last unit reporting awake is what
+    /// makes sleeping safe at all).
+    #[test]
+    fn the_charge_regime_and_a_dark_sibling_wake_a_sleeper() {
+        let mut cfg = tandem_plant();
+        cfg.policy_mut("solis2").sleep_standby = true;
+        cfg.standby_sleep_after_ms = 10_000;
+        let mut alloc = Allocator::new(cfg);
+        mark_available(&mut alloc);
+
+        // Get solis2 asleep first: 600 W on the lead, past the grace.
+        let mut out = alloc.idle_allocation();
+        let mut now = 0u64;
+        for _ in 0..2_000 {
+            now += TICK_MS;
+            out = alloc.split(600.0, DT, now);
+            let asleep = out.by_id("solis2").unwrap().desired_sleep;
+            let states = vec![
+                fresh(out.target("solis"), out.target("solis")),
+                fresh(0.0, 0.0).with_asleep(asleep),
+                fresh(0.0, 0.0),
+            ];
+            alloc.observe(&states, now, DT);
+        }
+        assert!(
+            out.by_id("solis2").unwrap().asleep,
+            "precondition: solis2 is asleep"
+        );
+
+        // The Go window opens: charge regime, every bank must be woken.
+        out = alloc.split_charge(DT, now);
+        assert!(
+            !out.by_id("solis2").unwrap().desired_sleep,
+            "the night charge never runs against a sleeping bank"
+        );
+
+        // Back to balance — asleep again once calm — then the lead goes dark.
+        for _ in 0..2_000 {
+            now += TICK_MS;
+            out = alloc.split(600.0, DT, now);
+            let states = vec![
+                fresh(out.target("solis"), out.target("solis")),
+                fresh(0.0, 0.0).with_asleep(true),
+                fresh(0.0, 0.0),
+            ];
+            alloc.observe(&states, now, DT);
+        }
+        assert!(out.by_id("solis2").unwrap().asleep, "still asleep");
+        for _ in 0..50 {
+            now += TICK_MS;
+            out = alloc.split(600.0, DT, now);
+            let states = vec![
+                InverterState::new(600.0, 600.0, false), // solis stops reporting
+                fresh(0.0, 0.0).with_asleep(true),
+                fresh(0.0, 0.0),
+            ];
+            alloc.observe(&states, now, DT);
+        }
+        assert!(
+            !out.by_id("solis2").unwrap().desired_sleep,
+            "a sleeper must never be the plant's only primary"
+        );
+    }
+
     /// The owner's rule for the Octopus Go window (2026-11-30): the night
     /// charge runs **both** Solises at full rate simultaneously — filling the
     /// bank inside the short cheap window outranks the fixed losses the
@@ -2332,12 +2788,16 @@ mod tests {
     fn the_go_window_charges_both_group_members_at_full_rate() {
         let mut alloc = Allocator::new(tandem_plant());
         let mut now = 0;
-        alloc.observe(&[fresh(0.0, 0.0), fresh(0.0, 0.0), fresh(0.0, 0.0)], now, DT);
+        alloc.observe(
+            &[fresh(0.0, 0.0), fresh(0.0, 0.0), fresh(0.0, 0.0)],
+            now,
+            DT,
+        );
 
         let mut out = alloc.idle_allocation();
         for _ in 0..5_000 {
             now += TICK_MS;
-            out = alloc.split_charge(DT);
+            out = alloc.split_charge(DT, now);
             let states: Vec<InverterState> = out.targets().iter().map(|t| fresh(*t, *t)).collect();
             alloc.observe(&states, now, DT);
         }

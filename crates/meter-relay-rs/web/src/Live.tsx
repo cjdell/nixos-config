@@ -247,10 +247,36 @@ function InverterPanel(props: { inv: InverterTelemetry }) {
         <h2>{props.inv.name}</h2>
         <span class="panel-head-right">
           <span class="panel-sub">
-            {props.inv.lead ? "lead" : props.inv.primary ? "primary" : "reserve"}
+            {props.inv.asleep
+              ? "sleeping"
+              : props.inv.lead
+                ? "lead"
+                : props.inv.primary
+                  ? "primary"
+                  : "reserve"}
           </span>
-          <span class={`badge ${props.inv.present ? (props.inv.stale ? "off" : "ok") : "off"}`}>
-            {props.inv.present ? (props.inv.stale ? "stale" : "online") : "no data"}
+          <span
+            class={`badge ${
+              props.inv.asleep
+                ? "warn"
+                : props.inv.present
+                  ? props.inv.stale
+                    ? "off"
+                    : "ok"
+                  : "off"
+            }`}
+          >
+            {props.inv.asleep
+              ? props.inv.desired_sleep
+                ? "asleep"
+                : "waking"
+              : props.inv.desired_sleep
+                ? "sleeping…"
+                : props.inv.present
+                  ? props.inv.stale
+                    ? "stale"
+                    : "online"
+                  : "no data"}
           </span>
         </span>
       </div>

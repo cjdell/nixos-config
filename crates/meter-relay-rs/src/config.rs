@@ -482,6 +482,15 @@ impl Config {
             )?,
             // How long one primary-group member leads before the role rotates.
             lead_rotate_ms: millis("MR_LEAD_ROTATE_MS", defaults.lead_rotate_ms)?,
+            // Standby-sleep timing (MR_<ID>_SLEEP_STANDBY picks the members).
+            standby_sleep_after_ms: millis(
+                "MR_STANDBY_SLEEP_AFTER_MS",
+                defaults.standby_sleep_after_ms,
+            )?,
+            standby_wake_before_ms: millis(
+                "MR_STANDBY_WAKE_BEFORE_MS",
+                defaults.standby_wake_before_ms,
+            )?,
             // The plant's priority order is the inverter list's order.
             inverters: inverters.iter().map(|inv| inv.policy.clone()).collect(),
         };
@@ -598,6 +607,9 @@ fn load_inverters(
             None => policy.max_soc,
         };
         policy.absorb_surplus = boolean(&var("ABSORB_SURPLUS"), policy.absorb_surplus)?;
+        // Remote-off while on standby (the driver must have a power-control
+        // register — checked in Controller::new, where the driver exists).
+        policy.sleep_standby = boolean(&var("SLEEP_STANDBY"), policy.sleep_standby)?;
 
         let driver = optional(&var("DRIVER"), id).to_ascii_lowercase();
         let defaults = driver_defaults(&driver)?;

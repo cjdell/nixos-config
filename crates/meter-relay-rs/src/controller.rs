@@ -36,6 +36,11 @@ const ALLOCATION_PUBLISH_TICKS: u32 = 5;
 /// A battery-power register that has not refreshed for this long is treated as
 /// stale: it is excluded from authority learning and flagged on the dashboard.
 const POWER_STALE_MS: u64 = 5_000;
+/// How often the standby-sleep loop reconciles the devices' power-control
+/// registers against what the allocator wants. Slow on purpose: the policy
+/// it acts on is built from minute-scale timers, the register is polled every
+/// 10 s, and every iteration that disagrees costs one FC6 on the stats bus.
+const SLEEP_LOOP_INTERVAL: Duration = Duration::from_secs(5);
 /// The state-of-charge register is polled every 10 s.
 const SOC_STALE_MS: u64 = 30_000;
 
@@ -71,12 +76,9 @@ impl InverterRuntime {
             _ => f64::NAN,
         };
 
-        InverterState::new(
-            self.controller.target(),
-            self.driver.control_power(),
-            fresh,
-        )
-        .with_soc(soc)
+        InverterState::new(self.controller.target(), self.driver.control_power(), fresh)
+            .with_soc(soc)
+            .with_asleep(self.driver.is_asleep())
     }
 }
 
@@ -127,6 +129,28 @@ impl Controller {
                      MR_{}_POWER_SOURCE=ac cannot be honored",
                     inverter.id(),
                     inverter.driver,
+                    inverter.id().to_ascii_uppercase()
+                );
+            }
+
+            // Same contract for the standby sleep: a driver without a remote
+            // on/off register cannot sleep, and silently never honoring the
+            // flag is exactly the invisible misconfiguration this gate exists
+            // to catch.
+            if inverter.policy.sleep_standby && driver.power_ctrl().is_none() {
+                bail!(
+                    "inverter {:?} (driver {:?}) has no remote on/off register, so \
+                     MR_{}_SLEEP_STANDBY cannot be honored",
+                    inverter.id(),
+                    inverter.driver,
+                    inverter.id().to_ascii_uppercase()
+                );
+            }
+            if inverter.policy.sleep_standby && !inverter.policy.primary {
+                tracing::warn!(
+                    inverter = %inverter.id(),
+                    "MR_{}_SLEEP_STANDBY is set on a reserve: the standby policy only sleeps \
+                     primary-group members, so this flag has no effect",
                     inverter.id().to_ascii_uppercase()
                 );
             }
@@ -348,6 +372,15 @@ impl Controller {
             let this = Arc::clone(&self);
             tokio::spawn(async move { this.control_loop().await });
         }
+        if self
+            .inverters
+            .iter()
+            .any(|inv| inv.cfg.policy.sleep_standby)
+        {
+            let this = Arc::clone(&self);
+            let stats_group = Arc::clone(&stats_group);
+            tokio::spawn(async move { this.sleep_loop(stats_group).await });
+        }
         {
             let this = Arc::clone(&self);
             tokio::spawn(async move { this.publish_loop().await });
@@ -507,6 +540,70 @@ impl Controller {
                 ));
             }
             self.influx.write(format!("relay {fields} {now}"));
+        }
+    }
+
+    /// Reconcile the sleeping devices with the allocator's standby policy.
+    ///
+    /// The allocator only states a wish (`desired_sleep`); this loop is the
+    /// only thing that writes the driver's power-control register, and it
+    /// decides by comparing the wish against what the **device reports**
+    /// (`is_asleep`, fed by the stats poll of that same register) — never
+    /// against a remembered intention. A lost or refused write therefore
+    /// retries on the next pass, and a sleep the device never entered shows
+    /// up in telemetry exactly as what it is: wish unfulfilled, unit producing
+    /// on standby. Both directions go through here, including the wake the
+    /// rotation schedules ahead of a lead turn.
+    async fn sleep_loop(self: Arc<Self>, stats_group: Arc<ModbusSlaveGroup>) {
+        let mut interval = tokio::time::interval(SLEEP_LOOP_INTERVAL);
+        interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
+
+        loop {
+            interval.tick().await;
+            let allocation = self.law.lock().unwrap().allocation().clone();
+
+            for inverter in &self.inverters {
+                if !inverter.cfg.policy.sleep_standby {
+                    continue;
+                }
+                let Some(ctrl) = inverter.driver.power_ctrl() else {
+                    continue;
+                };
+                let Some(share) = allocation.by_id(inverter.id()) else {
+                    continue;
+                };
+                let physical = inverter.driver.is_asleep();
+                if physical == share.desired_sleep {
+                    continue;
+                }
+
+                let value = if share.desired_sleep {
+                    ctrl.off
+                } else {
+                    ctrl.on
+                };
+                let action = if share.desired_sleep { "sleep" } else { "wake" };
+                match stats_group
+                    .write_register(inverter.cfg.slave, ctrl.register, value)
+                    .await
+                {
+                    Ok(ack) => tracing::info!(
+                        inverter = %inverter.id(),
+                        %action,
+                        register = ctrl.register,
+                        value,
+                        confirmed = ack.confirmed(),
+                        "standby policy: wrote remote on/off"
+                    ),
+                    Err(err) => tracing::warn!(
+                        inverter = %inverter.id(),
+                        %action,
+                        register = ctrl.register,
+                        %err,
+                        "standby sleep write failed; will retry"
+                    ),
+                }
+            }
         }
     }
 
@@ -846,6 +943,8 @@ impl Controller {
                     name: inverter.name().to_string(),
                     primary: share.primary,
                     lead: share.lead,
+                    asleep: share.asleep,
+                    desired_sleep: share.desired_sleep,
                     present: inverter.cache.contains(power_regs.0, power_regs.1),
                     stale: !inverter.fresh(power_regs, POWER_STALE_MS),
                     battery_power: readings.battery_power,
@@ -917,6 +1016,8 @@ fn empty_inverter(share: &crate::allocation::InverterAllocation, pid: crate::pid
         name: share.name.clone(),
         primary: share.primary,
         lead: share.lead,
+        asleep: share.asleep,
+        desired_sleep: share.desired_sleep,
         present: false,
         stale: false,
         battery_power: 0.0,

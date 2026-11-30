@@ -160,7 +160,7 @@ impl ControlLaw {
     pub fn tick_charge(&mut self, states: &[InverterState], now: u64) -> Allocation {
         let (dt, probe_dt) = self.step_seconds(now);
         self.allocator.observe(states, now, probe_dt);
-        let allocation = self.allocator.split_charge(dt);
+        let allocation = self.allocator.split_charge(dt, now);
         self.last_allocation = allocation.clone();
         allocation
     }

@@ -722,6 +722,51 @@ Reverts, smallest first: `MR_LEAD_ROTATE_MS = "0"` pins the lead to the first
 reporting member (the old always-solis1 duty); the grid target is that one
 value; the proportional split itself is commit `3d1e6e7`'s `allocation.rs`.
 
+### The idle Solis goes fully off: standby sleep on 43007 (2026-11-30, live same day)
+
+The single-lead rule leaves the other Solis standing by — and standby is not
+free: measured at the plant, an idle-but-Generating solis1 pulled **~121 W
+from the AC side** (sleeping: ~110 W), and solis2 draws **~40 W from the
+bank** even doing nothing. The rotation was hourly, so the sleep experiment
+could only have ~45 spare minutes an hour anyway; both facts moved the
+rotation to **daily** (`MR_LEAD_ROTATE_MS = "86400000"`, parity flips at
+midnight UTC) so a sleeper sleeps for its whole ~23 h off-shift. The Go
+window does not fight the swap: charging wakes everything and outranks sleep
+by design.
+
+**The mechanism** came from the `solis-modbus` community (issue #476) and was
+**proven on this plant before the code shipped**: `43007` holds a remote
+on/off switch — write **222 (0xDE) = off, 190 (0xBE) = on**, as decimal
+values over FC6 to the inverter's Modbus slave id. The live test (17:36:43Z, solis1 standing by): `43007=222`
+→ confirmed, status Generating → **Waiting**, the stats link kept answering
+(~0.5 polls/s), solis2 held the house, grid stayed ~0 W, zero journal noise.
+`43007=190` at 17:40:13 → back to **Generating by 17:42:31**. So both
+directions are Modbus-reachable, the wake takes under a minute, and the
+sleep is always undoable from the relay itself. (The remote-dispatch block
+44100+ was ruled out first: `34502` capability ≠ 0xAA55.)
+
+| Piece | Where |
+| --- | --- |
+| Driver contract | `InverterDriver::power_ctrl() -> Option<PowerControl>` (register 43007, on 0xBE, off 0xDE on Solis; `None` on Solax — a plant that sets `MR_<ID>_SLEEP_STANDBY=true` on such a driver **fails at startup**, same contract as `supports_ac_power`). `is_asleep()` reads the **polled** 43007 (it joins `SOLIS_REGS`), so physical state is a cache read, and an unread register reads "not asleep" — the fail-safe direction. |
+| Who decides | `Allocator::update_standby` (end of every `split`/`split_charge`). The allocator only states a **wish** (`desired_sleep`); writing Modbus is the controller's job. |
+| Sleep is wanted only when | balance mode (never the charge regime), the reserve is neither engaged nor waking, the member is **not the lead**, its next scheduled lead turn is further off than `sleep_after + wake_before + 90 s boot margin`, it has been assigned (effectively) nothing — `|target| < 50 W` — for `MR_STANDBY_SLEEP_AFTER_MS` (10 min live), and **another primary is still reporting**. The last unit up must never sleep. |
+| Wake is demanded when | any of those flips — charge, reserve activity, `MR_STANDBY_WAKE_BEFORE_MS` (5 min) + `SLEEP_BOOT_MARGIN_MS` (90 s) before its own lead turn, or the sibling going dark. |
+| Who writes | `Controller::sleep_loop` every 5 s: compares wish vs `is_asleep()` and writes the power-control value through the **stats bus** group (`write_register`, FC6, serialized against the poll). Physical state = the device's own register, so a lost/refused write retries and a never-taken sleep shows honestly on telemetry. |
+| Rotation guard | a sleeper (or a unit woken less than 90 s ago — registers answer a full minute before the bridge produces) is **not a rotation candidate**, so the swap never hands the house to a dark inverter; the parity is computed on the full group so a mid-period wake cannot renumber everyone else. |
+| **The authority hole the experiment exposed** | a *remote-off* unit keeps polling and keeps reporting — it is not `stale`, and its learned 3.6 kW was still being summed into the group authority, so the split would command power it cannot deliver and the Solax would never wake. Fixed in `allocation.rs`: `asleep` threads through `InverterState`, and a sleeper contributes **zero** to `limits()` / `primary_discharge_limit()`, is skipped by the fill, and freezes its authority learner (its first real measurement after a wake re-enters through the start-up grace exactly like a cold start — see `observe`'s `seen` flag). |
+| Telemetry | `asleep` + `desired_sleep` on `/api/status` per inverter (allocation and dashboard row); the dashboard panel shows **sleeping** as the role and the badge reads `asleep` / `waking` / `sleeping…` while a transition is pending. |
+
+Pins: `a_standing_primary_sleeps_yields_authority_and_wakes_for_its_turn`
+(grace → wish → physical sleep → authority zero → timely wake → woken unit
+leads with grace) and `the_charge_regime_and_a_dark_sibling_wake_a_sleeper`
+(the two hard overrides).
+
+Revert: `MR_SOLIS_SLEEP_STANDBY`/`MR_SOLIS2_SLEEP_STANDBY = "false"` (a unit
+already asleep stays asleep only until the loop notices the wish flipped —
+the wake is demanded and written on the next 5 s pass); `MR_LEAD_ROTATE_MS`
+back to `"3600000"` restores hourly; `inverters.rs`'s `power_ctrl` is the
+43007 constant in one place.
+
 ### Proving the command path, and what solis2 will not do (2026-11-28 afternoon)
 
 Two things were true at once and needed separating: the plant **can** command

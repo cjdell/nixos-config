@@ -57,6 +57,18 @@ export interface InverterTelemetry {
    * live fact, not a config one.
    */
   lead: boolean;
+  /**
+   * True while the device is in its remote-off (sleeping) power state — the
+   * standby policy put a stand-by primary to sleep to save its fixed losses
+   * (MR_<ID>_SLEEP_STANDBY). It still answers Modbus; it produces nothing.
+   */
+  asleep: boolean;
+  /**
+   * The policy's pending wish, shown when it differs from `asleep`: sleep
+   * requested but not yet in force, or a wake on its way (a measured S6 wake
+   * takes under a minute).
+   */
+  desired_sleep: boolean;
   present: boolean;
   /** True when this inverter's registers have stopped refreshing. */
   stale: boolean;

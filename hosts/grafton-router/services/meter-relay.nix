@@ -53,8 +53,10 @@ let
     # 2026-11-30 (efficiency first) the group runs ONE LEAD at a time: below
     # the lead's authority a single inverter carries the house — an operating
     # inverter pays fixed losses whatever it carries — and the other member
-    # picks up only the overflow past it. The lead role rotates hourly
-    # (MR_LEAD_ROTATE_MS) so neither Solis wears down faster. The Solax stays
+    # picks up only the overflow past it. The lead role rotates daily
+    # (MR_LEAD_ROTATE_MS) so neither Solis wears down faster, and a member on
+    # standby is put to sleep outright (MR_<ID>_SLEEP_STANDBY) rather than
+    # paying idle losses. The Solax stays
     # the third in line and only reserve, waking past the pair's combined
     # authority.
     MR_INVERTERS = "solis,solis2,solax";
@@ -123,17 +125,35 @@ let
 
     # --- Lead rotation (inside the primary group) -----------------------------
     # How long one primary-group member leads before the role walks to the
-    # next. Counted on the epoch clock, so one hour = a swap on the top of
-    # each wall-clock hour: the two Solises alternate as the single running
-    # unit, which is how the wear is spread now that one unit below its
-    # authority deliberately runs alone (fixed losses). 0 pins the lead to the
+    # next. Counted on the epoch clock, so a day = a swap at midnight UTC:
+    # the two Solises alternate as the single running unit, which is how the
+    # wear is spread now that one unit below its authority deliberately runs
+    # alone (fixed losses). Daily rather than hourly (was 3600000 for one
+    # day, 2026-11-30): each shift is long enough for the standby-sleep
+    # feature below to actually earn the sleeper's idle draw back, and the
+    # Go-window charge at 00:00-ish never fights the swap because the charge
+    # regime wakes and keeps every bank ready anyway. 0 pins the lead to the
     # first reporting member — the pre-2026-11-30 "always solis1" behaviour.
-    MR_LEAD_ROTATE_MS = "3600000";
+    MR_LEAD_ROTATE_MS = "86400000";
+
+    # --- Standby sleep (primary group only; Solis 43007 remote on/off) -------
+    # A primary-group member that stands by with nothing to do long enough is
+    # put into the firmware's remote-off state (register 43007: 222=off,
+    # 190=on — proven live on this plant 2026-11-30, both directions, with
+    # the stats link staying up) and woken ahead of its next lead turn. The
+    # allocator stops wanting a sleep while the charge regime runs, while the
+    # reserve is engaged or waking, or while the other member is the only one
+    # reporting, so the night charge always finds every bank awake. Measured
+    # idle draw: solis1 ~121 W from the AC side, solis2 ~40 W from the bank.
+    MR_STANDBY_SLEEP_AFTER_MS = "600000"; # 10 min of genuinely nothing
+    MR_STANDBY_WAKE_BEFORE_MS = "300000"; # + a 90 s boot margin, in the relay
+    MR_SOLIS_SLEEP_STANDBY = "true";
+    MR_SOLIS2_SLEEP_STANDBY = "true";
 
     # --- Solis: the large main bank, lead of the primary group ---------------
     # Primary group member 1 of 2 (PRIMARY defaults to the first entry; written
     # out here because the grouping is the plant's whole design). It leads on
-    # even epoch hours; solis2 takes the role on odd ones (MR_LEAD_ROTATE_MS).
+    # even epoch days; solis2 takes the role on odd ones (MR_LEAD_ROTATE_MS).
     MR_SOLIS_PRIMARY = "true";
     MR_SOLIS_DRIVER = "solis";
     MR_SOLIS_PORT = "2000";
@@ -235,11 +255,12 @@ let
     MR_SOLIS2_POWER_SOURCE = "ac";
     MR_SOLIS2_HA_PREFIX = "solis2";
     # PRIMARY GROUP with solis1, and second in line: it LEADS on odd epoch
-    # hours (MR_LEAD_ROTATE_MS) — leading means carrying the whole demand up to
+    # days (MR_LEAD_ROTATE_MS) — leading means carrying the whole demand up to
     # its own authority alone, since 2026-11-30 running two inverters for one
     # inverter's load is exactly what the plant avoids (fixed losses). When it
     # stands by it still takes any overflow past the other unit's authority
-    # before the Solax is ever asked. The Solax remains the only reserve,
+    # (and is remote-asleep when even that is nothing) before the Solax is
+    # ever asked. The Solax remains the only reserve,
     # waking past the pair's combined authority (~6.6 kW) rather than past one
     # unit's.
     # The ceilings are this unit's rating (3 kW model — owner's spec: the bus
