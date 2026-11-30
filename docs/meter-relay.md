@@ -837,14 +837,22 @@ follow-up commit before the charge window):
   lead sat warm forever. Both Solises hang off **one BMS**: an awake member
   measured refusing *proves* the refusal for the off ones. Entry now needs
   one **witness** (awake, fresh, zero watts, no sun) plus every other
-  sleep-capable member simply *off*; a sleeper's ordinary "wake because
+  sleep-capable member simply *off*; a member deaf on the bus is
+  entry-neutral — neither witness nor blocker — which also covers the
+  post-restart shape (relay came back up while solis1 was still deaf, 43007
+  never read, driver defaulting it AWAKE: an unknown-but-unreachable member
+  must not hold the plant warm either); a sleeper's ordinary "wake because
   the reserve is engaged" wish is exempted while that same sleeper is
   unreachable (its absence is already excluded from the limits — babysitting
   it is pure loss, and this stops the 8 s write-retry storm against a dead
-  bus); and the probe-designation fallback prefers **reachable** members
-  (`fresh_now`) over the parity unit, so the probe goes to the bridge whose
-  wake writes actually land. Pinned by
-  `an_unreachable_sleeping_sibling_does_not_block_the_latch_refusing_member_needs`.
+  bus), and dark applies the mirror-image exemption (an unreachable member
+  is never wished to sleep either — `sleep_loop` re-issues an unverifiable
+  wish every tick, so wish and last-known register must agree by
+  construction); and the probe-designation fallback prefers **reachable**
+  members (`fresh_now`) over the parity unit, so the probe goes to the
+  bridge whose wake writes actually land. Pinned by
+  `an_unreachable_sleeping_sibling_does_not_block_the_latch_refusing_member_needs`
+  and `a_never_read_unreachable_member_is_entry_neutral_and_never_written`.
 
 ### Proving the command path, and what solis2 will not do (2026-11-28 afternoon)
 

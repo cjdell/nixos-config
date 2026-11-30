@@ -1299,6 +1299,18 @@ impl Allocator {
             {
                 witness = true;
                 true
+            } else if !slot.fresh_now {
+                // Unreachable on the bus: it can neither witness refusal nor
+                // contradict it, and it is already contributing zero to the
+                // limits. This is also the post-restart shape — solis1
+                // vanished from the stats bus mid-latch and the relay then
+                // restarted with 43007 never read, so the driver defaulted
+                // it AWAKE; a bridge that answers nobody must not hold the
+                // plant warm merely because its true state is unknown. No
+                // write storm follows: sleep_loop only writes when the
+                // register's last-known value differs from the wish, and an
+                // unreachable unit's wish stays false.
+                true
             } else {
                 false
             }
@@ -1417,7 +1429,21 @@ impl Allocator {
                 // collapse already proved none of them can help; only the
                 // scheduled probe stays up, and it is the rotation-parity
                 // unit, so the probes alternate along with the shifts.
-                !(probe_open && index == self.lead)
+                // Two exemptions, both learned at 22:21: an UNREACHABLE
+                // sleeper keeps its sleep (waking it could not be confirmed,
+                // and `sleep_loop` re-issues an unverifiable wish every
+                // tick — the write-retry storm that choked the stats lane),
+                // and so never receives the probe; a reachable sleeper does
+                // get woken for its window.
+                let slot = &self.inverters[index];
+                let probed = probe_open && index == self.lead && slot.fresh_now;
+                if slot.asleep && !probed {
+                    true
+                } else if !slot.fresh_now {
+                    false
+                } else {
+                    !probed
+                }
             } else if self.inverters[index].asleep {
                 // Any of these overrides a sleep already issued or in force.
                 !(self.charging || engaged || waking || due_soon || !other_up)
@@ -3445,6 +3471,44 @@ mod tests {
             out.by_id("solis2").unwrap().target <= DARK_PROBE_CAP_W + 30.0,
             "and commands it probe scale, not the rating: {}",
             out.by_id("solis2").unwrap().target
+        );
+    }
+
+    /// The post-restart shape of that same 22:21 failure. The relay came
+    /// back up while solis1 was still deaf on the stats bus, so 43007 had
+    /// never been read and the driver defaulted it AWAKE. An unreachable
+    /// member can neither witness refusal nor contradict it — it must be
+    /// entry-neutral, not a blocker — and it must never be wished to sleep
+    /// either: `sleep_loop` writes whenever the wish differs from the
+    /// register's last-known value, so wishing an unreachable unit to sleep
+    /// is a write-retry storm against a bus that cannot answer.
+    #[test]
+    fn a_never_read_unreachable_member_is_entry_neutral_and_never_written() {
+        let mut alloc = Allocator::new(dark_plant());
+        mark_available(&mut alloc);
+        let mut now = 0u64;
+        let mut out = alloc.idle_allocation();
+        while !out.dark_standby && now < 12 * 60 * 1_000 {
+            now += TICK_MS;
+            out = alloc.split(1_500.0, DT, now);
+            let states = vec![
+                // solis: never answers, never asleep (nothing read it), zero
+                // authority — the exact post-restart telemetry of a dead lane.
+                InverterState::new(out.target("solis"), 9.0, false).with_solar(0.0),
+                refused(out.target("solis2"), false),
+                fresh(out.target("solax"), out.target("solax")),
+            ];
+            alloc.observe(&states, now, DT);
+        }
+        assert!(
+            out.dark_standby,
+            "a refusing witness plus an unreachable, never-read sibling must go dark (refused alone for {now} ms)"
+        );
+        assert!(
+            !out.by_id("solis").unwrap().desired_sleep,
+            "and the unreachable member must not be wished to sleep — that wish would \
+             become a write storm against a lane that cannot answer: register state and \
+             wish must agree by construction"
         );
     }
 
