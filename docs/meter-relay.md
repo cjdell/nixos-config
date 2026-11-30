@@ -853,6 +853,115 @@ follow-up commit before the charge window):
   bridge whose wake writes actually land. Pinned by
   `an_unreachable_sleeping_sibling_does_not_block_the_latch_refusing_member_needs`
   and `a_never_read_unreachable_member_is_entry_neutral_and_never_written`.
+- **23:3x — recovery, and the lever that got it back.** Two remote attempts:
+  restarting the YamBMS CAN gateway (the ESPHome `jk-bms-can` board; feeds
+  both Solises one stream — harmless, no effect here), then **isolating the
+  battery**: opening `switch.jk_bms_1_discharge_switch` + `…_2_…` in HA for
+  60 s at −0.4 A bank current. solis1's stats slave answered again within
+  65 s of reclosing. Lesson: **these inverters' comms stacks ride the DC
+  side, so the BMS discharge switches are a remote power-cycle for a deaf
+  Solis** — safe at near-zero current (the FETs switched 20 W of load),
+  leaves the charge FETs alone, and 43007 is not power-fail-latched (came
+  up 190 = on, which the allocator picks up as fresh-and-awake with no
+  write, since the wish default agrees). The bank told the whole story
+  throughout: `requested_discharge_current 0.0 A` against
+  `requested_charge_current 80.0 A`, SOC 28 %, zero errors — a real
+  refusal, chargeable, never latched.
+
+### Night one live (2026-11-30): an empty bank, a 2970 W mistake, and a deaf Solis brought back remotely
+
+The complete arc of dark standby's first evening, end to end, because
+every rung of it was learned live.
+
+**The setup.** Dark standby deployed at ~20:57 and earned its keep within
+five minutes: entry at 21:02:45, both Solises to 43007=222, the dashboard
+badge lit, the grid holding import — an empty bank finally getting no warm
+bridges. The reserve state machine kept probing it honestly: rotation
+parity, wake windows, releases on measured watts.
+
+**22:16 — the relay hurt the bank it was protecting.** A probe woke the
+lead, the sagging pack sag-answered it (≥120 W for 5 s → a correct
+release), the latch dropped — and what the release handed the punching
+lead was its **learned authority: 2970 W**. A sleeper's estimate is either
+frozen at pre-dark or re-climbing its re-probe ladder toward full rating
+(the ladder's entire job is re-finding capacity on a silent plant —
+precisely the wrong instinct against an empty battery). The owner watched
+the pack voltage drop on the dashboard. The mitigation already in the
+crate's API held the line while the fix built: `POST
+/api/inverter/solis2/target {"watts":0,"seconds":600}` — force-target,
+overrides the inner loop, expires in ten minutes, re-forced at 22:17,
+22:19, 22:20 (and every four minutes through two rebuilds afterwards).
+Lesson: **the probe must command probe scale.** `DARK_PROBE_CAP_W` = 300 W
+now caps every sleep-capable primary's discharge for as long as the latch
+holds — fill, both limit APIs, and the telemetry's limit figure.
+
+**22:21 — and the recovery from it hurt the bus.** solis1's wake writes
+(the other Solis, still remote-off) began failing at the same moment:
+"no echo… the write may or may not have landed", retried every five
+seconds, each retry a write plus a read-back plus 400 ms-timeout retries
+on a **shared multi-drop RS485** (all three inverters' stats on one
+ser2net port). One deaf slave plus a persistent retry loop took the lane's
+error rate to 67 %, and solis2's telemetry went stale behind it. The
+relay's own alert layer did exactly its job: `meter-relay PROBLEM
+(grafton-router) — the Stats bus link … is online with a high error rate`
+pushed to HA at 22:34, then rate-limited. Meanwhile the entry rule —
+*every* sleep-capable member awake-and-measured — could never re-form with
+a deaf member frozen AWAKE-by-default after the restart that followed the
+fix, so the plant sat warm on one bridge for the first time dark standby
+was live. Three code properties, each pinned by a test, fixed this by
+23:25 (`6ab471c` → `d8c1c72` → `69df409`, deployed+confirmed each time):
+an **unreachable member is entry-neutral** (can neither witness refusal
+nor contradict it); **wishes must be verifiable** (sleep_loop re-issues
+any wish that disagrees with the register's last-known value — so an
+unreachable unit's wish always *agrees* by construction, and the retry
+storm is now structurally impossible, not merely gentled); and the
+**probe goes where the writes land** (designation prefers bus-reachable
+members, and an unreachable sleeper never swallows the probe window).
+
+**22:4x — the bank testified.** The BMS entities settled every question
+about the plant's condition: `requested_discharge_current = 0.0 A` against
+`requested_charge_current = 80.0 A`, SOC 28 %, 48.82 V, cells 3.01–3.07 V,
+zero errors on both BMSes. The refusal was real, protective, and
+chargeable — the bank was never latched, and dark standby's entry premise
+held all night from the bank's own mouth.
+
+**23:2x — bringing solis1 back without hands.** solis1's RS485 slave had
+gone deaf exactly when the 2970 W sag hit (own code, own responsibility —
+the wake path had succeeded twice that evening with ~85 s boots, so the
+unit being already abnormal was the variable). The remote lever inventory,
+in order: Home Assistant's whole switch namespace — **no plug, no relay**
+touching the inverter (the `sensor.inverter_status = "Waiting"` lead was a
+red herring: it is meter-relay's *own* stale last publish, the driver's
+decode of register value 0); a second comms path — no SolisCloud/local
+logger exists; the CAN gateway — `button.yambms_board_restart` (the
+ESPHome `jk-bms-can` board feeding both Solises one stream) pressed at
+23:20:27, harmless, **no effect**; and finally the one the owner pointed
+at — **the battery itself**. Both `switch.jk_bms_[12]_discharge_switch`
+opened at −0.4 A (20 W — opening a contactor under no load is gentle),
+held 60 s for the bus caps to drain, closed, and **solis1 answered the
+stats bus within 65 s of reclosing**: 43007=190 (the register is not
+power-fail-latched — it came up on, which the allocator picks up as
+fresh-and-awake with no write, since wish and register agree), telemetry
+fresh at 48.8 V, ladder re-climbing from its 230 W floor, actually
+delivering. **The inverters' comms stacks ride the DC side, so the JK-BMS
+discharge switches in HA are a remote power-cycle for a deaf Solis.**
+Stats bus back to healthy / 0.0 error rate, grid import 1108 → 808 W, all
+three inverters reporting fresh, dark standby re-forming around the
+re-learners, and the 00:30 charge — the point of the whole night — now
+able to reach both Solises at full rate. (The midnight rotation flip is
+overtaken by the charge window releasing the latch outright; the 00:20 and
+05:35 watch-automations stay armed either way.)
+
+**What it cost, what it proved.** Zero manual intervention, one bank
+sag caused by our own probe and capped within the hour, and a plant that
+ended the night darker, safer, and more legible than it would have been
+without the feature — the 19:5x shape it exists for (three bridges warm,
+refusing 1441 W between them) never recurred after 21:02. The force-target
+API and the HA alert push turned a bad hour from an outage into a
+watchable repair. And the crate's rule held one more time: every incident
+this feature ate became a constant with a name and a test
+(`DARK_PROBE_CAP_W`, the witness rule, the no-storm invariant) before
+the charge window opened.
 
 ### Proving the command path, and what solis2 will not do (2026-11-28 afternoon)
 
