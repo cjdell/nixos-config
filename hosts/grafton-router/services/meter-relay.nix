@@ -49,9 +49,14 @@ let
     # with crates/meter-relay-rs/scripts/capture-serial.py) or discovery cannot
     # tell its meter line from another inverter's.
     # The order is the priority order, and MR_<ID>_PRIMARY splits it into a
-    # primary group and a reserve: both Solises are primary (they DIVIDE the
-    # discharge demand between them, so neither carries an evening alone) and
-    # the Solax is the only reserve, waking past the pair's combined authority.
+    # primary group and a reserve. Both Solises are primary, but since
+    # 2026-11-30 (efficiency first) the group runs ONE LEAD at a time: below
+    # the lead's authority a single inverter carries the house — an operating
+    # inverter pays fixed losses whatever it carries — and the other member
+    # picks up only the overflow past it. The lead role rotates hourly
+    # (MR_LEAD_ROTATE_MS) so neither Solis wears down faster. The Solax stays
+    # the third in line and only reserve, waking past the pair's combined
+    # authority.
     MR_INVERTERS = "solis,solis2,solax";
     MR_INVERTER_HOST = "192.168.49.30";
 
@@ -98,8 +103,11 @@ let
 
     # --- Objective ----------------------------------------------------------
     # Grid power to hold, in the meter's own sign convention (positive =
-    # import), so "+50" means "keep about 50 W of export".
-    MR_METER_TARGET_POWER = "50";
+    # import), so "+50" held about 50 W of export (meter reading -50 W).
+    # Since 2026-11-30 the target is exactly ZERO: efficiency first — the
+    # plant covers the house and no watt is exported that the house could
+    # have used. The old 50 W export bias is one value away in git history.
+    MR_METER_TARGET_POWER = "0";
 
     # --- Central loop -------------------------------------------------------
     MR_PID_KP = "0.9";
@@ -113,9 +121,19 @@ let
     MR_RESERVE_RELEASE_MARGIN = "250";
     MR_RESERVE_RELEASE_DELAY_MS = "30000";
 
-    # --- Solis: the large main bank, primary actuator -----------------------
+    # --- Lead rotation (inside the primary group) -----------------------------
+    # How long one primary-group member leads before the role walks to the
+    # next. Counted on the epoch clock, so one hour = a swap on the top of
+    # each wall-clock hour: the two Solises alternate as the single running
+    # unit, which is how the wear is spread now that one unit below its
+    # authority deliberately runs alone (fixed losses). 0 pins the lead to the
+    # first reporting member — the pre-2026-11-30 "always solis1" behaviour.
+    MR_LEAD_ROTATE_MS = "3600000";
+
+    # --- Solis: the large main bank, lead of the primary group ---------------
     # Primary group member 1 of 2 (PRIMARY defaults to the first entry; written
-    # out here because the grouping is the plant's whole design).
+    # out here because the grouping is the plant's whole design). It leads on
+    # even epoch hours; solis2 takes the role on odd ones (MR_LEAD_ROTATE_MS).
     MR_SOLIS_PRIMARY = "true";
     MR_SOLIS_DRIVER = "solis";
     MR_SOLIS_PORT = "2000";
@@ -131,8 +149,9 @@ let
     MR_SOLIS_ABSORB_SURPLUS = "true"; # takes the surplus before the reserve does
 
     # --- Solax: the small reserve -------------------------------------------
-    # The only reserve: on line when the two Solises together run out of
-    # authority, or to soak up surplus the main banks cannot take.
+    # The only reserve, third in line: on line when the two Solises together
+    # run out of authority, or to soak up surplus the primary group cannot
+    # take.
     MR_SOLAX_PRIMARY = "false";
     MR_SOLAX_DRIVER = "solax";
     MR_SOLAX_PORT = "2001";
@@ -215,11 +234,14 @@ let
     MR_SOLIS2_NUDGE_LIMIT = "3000";
     MR_SOLIS2_POWER_SOURCE = "ac";
     MR_SOLIS2_HA_PREFIX = "solis2";
-    # PRIMARY GROUP with solis1: both Solises are on line for every discharge
-    # demand and DIVIDE it in proportion to their authority (3.6:3.0), so an
-    # ordinary evening load is shared instead of wearing one unit down. The
-    # Solax is now the only reserve and wakes past the pair's combined
-    # authority (~6.6 kW) rather than past one unit's.
+    # PRIMARY GROUP with solis1, and second in line: it LEADS on odd epoch
+    # hours (MR_LEAD_ROTATE_MS) — leading means carrying the whole demand up to
+    # its own authority alone, since 2026-11-30 running two inverters for one
+    # inverter's load is exactly what the plant avoids (fixed losses). When it
+    # stands by it still takes any overflow past the other unit's authority
+    # before the Solax is ever asked. The Solax remains the only reserve,
+    # waking past the pair's combined authority (~6.6 kW) rather than past one
+    # unit's.
     # The ceilings are this unit's rating (3 kW model — owner's spec: the bus
     # publishes no rated-power register, so this number is the plate, not a
     # measurement). The limits that actually bind are learned per unit from what

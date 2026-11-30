@@ -77,11 +77,11 @@ const RESERVE_LABEL: Record<ReserveStateCode, string> = {
 
 const RESERVE_DETAIL: Record<ReserveStateCode, string> = {
   solis_only:
-    "The primary inverter is covering the whole demand. The reserve is not asked for anything, which is the point: the small battery is no longer cycled for load the main bank can carry.",
+    "The lead primary inverter is covering the whole demand — below its authority one unit runs, because an operating inverter pays fixed losses whatever it carries. The other group member stands by for overflow, and the lead role swaps hourly to spread the wear. The reserve is not asked for anything.",
   waking:
-    "The demand has been beyond the primary's authority for the wake delay. The reserve is about to take the remainder.",
+    "Demand has been beyond the primary group's summed authority (the lead first, the other member on the overflow) for the wake delay. The reserve is about to take the remainder.",
   reserve:
-    "The primary is at the limit it has been observed to deliver, so the reserve is covering the rest of the demand.",
+    "The primary group is at the limit it has been observed to deliver, so the reserve is covering the rest of the demand.",
   soc_floor:
     "Every reserve inverter is at or below its state-of-charge floor (MR_<ID>_MIN_SOC) or has stopped reporting, so none of them is discharged. They are refilled in the Octopus Go window.",
   charging:
@@ -246,7 +246,9 @@ function InverterPanel(props: { inv: InverterTelemetry }) {
       <div class="panel-head">
         <h2>{props.inv.name}</h2>
         <span class="panel-head-right">
-          <span class="panel-sub">{props.inv.primary ? "primary" : "reserve"}</span>
+          <span class="panel-sub">
+            {props.inv.lead ? "lead" : props.inv.primary ? "primary" : "reserve"}
+          </span>
           <span class={`badge ${props.inv.present ? (props.inv.stale ? "off" : "ok") : "off"}`}>
             {props.inv.present ? (props.inv.stale ? "stale" : "online") : "no data"}
           </span>
@@ -378,9 +380,12 @@ function InverterPanel(props: { inv: InverterTelemetry }) {
 }
 
 function ReservePanel(props: { reserve: ReserveTelemetry; inverters: InverterTelemetry[] }) {
-  // The primary group may hold more than one inverter, and the first entry is
-  // no longer guaranteed to be in it: ask the telemetry, fall back to position.
-  const primary = () => props.inverters.find((inv) => inv.primary) ?? props.inverters[0];
+  // The primary group may hold more than one inverter, and the member that
+  // LEADS rotates hourly: ask the telemetry, fall back to group, to position.
+  const lead = () =>
+    props.inverters.find((inv) => inv.lead) ??
+    props.inverters.find((inv) => inv.primary) ??
+    props.inverters[0];
   const reserves = () => props.inverters.filter((inv) => !inv.primary);
 
   // What the reserve is *doing*, summed from the measurements rather than from
@@ -437,13 +442,16 @@ function ReservePanel(props: { reserve: ReserveTelemetry; inverters: InverterTel
           label="Total authority"
           value={fmt(props.reserve.total_discharge_limit)}
           unit="W"
-          tip="What the central loop is allowed to ask for right now: the primary's learned authority, plus each reserve's only while that reserve is genuinely usable."
+          tip="What the central loop is allowed to ask for right now: the primary group's learned authority, plus each reserve's only while that reserve is genuinely usable."
         />
         <Stat
-          label="Primary alone"
-          value={fmt(primary()?.discharge_limit ?? 0)}
+          label="Lead now"
+          value={fmt(lead()?.discharge_limit ?? 0)}
           unit="W"
-          tip="The primary's learned discharge authority — the level the demand must exceed, sustained, before the reserve is woken."
+          tip={
+            (lead()?.name ?? "The lead") +
+            ": the current lead's learned discharge authority — the level the demand must exceed before the group's other member starts carrying the overflow. The lead role swaps hourly to spread the wear."
+          }
         />
         <Stat
           label="Charge authority"

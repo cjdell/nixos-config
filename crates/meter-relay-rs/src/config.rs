@@ -480,6 +480,8 @@ impl Config {
                 "MR_RESERVE_RELEASE_DELAY_MS",
                 millis("MR_SOLAX_RELEASE_DELAY_MS", defaults.release_delay_ms)?,
             )?,
+            // How long one primary-group member leads before the role rotates.
+            lead_rotate_ms: millis("MR_LEAD_ROTATE_MS", defaults.lead_rotate_ms)?,
             // The plant's priority order is the inverter list's order.
             inverters: inverters.iter().map(|inv| inv.policy.clone()).collect(),
         };
@@ -514,7 +516,10 @@ impl Config {
             web_dir: PathBuf::from(optional("MR_WEB_DIR", "web/dist")),
             modbus_write_enabled: boolean("MR_MODBUS_WRITE_ENABLED", false)?,
 
-            meter_target_power: number("MR_METER_TARGET_POWER", 50.0)?,
+            // 0 W = the plant covers the house exactly, no standing export
+            // bias (efficiency decision, 2026-11-30; the old 50 W export is in
+            // git history).
+            meter_target_power: number("MR_METER_TARGET_POWER", 0.0)?,
             control,
         })
     }

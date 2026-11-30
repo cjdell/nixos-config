@@ -17,7 +17,8 @@
 //!    actuators cannot deliver, so it cannot sit pinned against a limit that
 //!    does not exist;
 //! 4. run the PID (deadband, bounded integral, live limits);
-//! 5. split the demand by priority and slew-limit every target.
+//! 5. pick the period's lead in the primary group, then split the demand down
+//!    the fill order (lead first) and slew-limit every target.
 
 use crate::allocation::{Allocation, Allocator, AllocatorConfig, InverterState};
 use crate::pid::{PidController, PidSnapshot};
@@ -145,7 +146,7 @@ impl ControlLaw {
         self.pid.set_output_limits(-limits.charge, limits.discharge);
 
         let needed = self.pid.calculate(-meter_power, dt);
-        let allocation = self.allocator.split(needed, dt);
+        let allocation = self.allocator.split(needed, dt, now);
 
         self.last_error = self.pid.control_error();
         self.last_needed = needed;

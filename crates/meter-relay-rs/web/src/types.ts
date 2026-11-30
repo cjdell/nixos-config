@@ -48,8 +48,15 @@ export interface InverterTelemetry {
   /** Stable key, matching the policy id ("solis"). */
   id: string;
   name: string;
-  /** True for priority 0, the always-on-line actuator. */
+  /** True while this inverter is in the primary group. */
   primary: boolean;
+  /**
+   * True for the group member that leads this period: it carries the demand
+   * up to its own authority while the other members stand by for the
+   * overflow. The role rotates hourly on this plant, so "which one" is a
+   * live fact, not a config one.
+   */
+  lead: boolean;
   present: boolean;
   /** True when this inverter's registers have stopped refreshing. */
   stale: boolean;

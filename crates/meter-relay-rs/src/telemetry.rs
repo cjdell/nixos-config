@@ -18,8 +18,13 @@ pub struct InverterTelemetry {
     /// Stable key, matching the policy id ("solis").
     pub id: String,
     pub name: String,
-    /// True for priority 0, the always-on-line actuator.
+    /// True while this inverter is in the primary group — the actuator set on
+    /// line for every discharge demand.
     pub primary: bool,
+    /// True for the group member that **leads** this period: it carries the
+    /// demand up to its own authority while the group's other members stand
+    /// by (`lead_rotate_ms` — the duty swaps hourly on this plant).
+    pub lead: bool,
     pub present: bool,
     /// True when the registers behind this inverter have stopped refreshing.
     pub stale: bool,

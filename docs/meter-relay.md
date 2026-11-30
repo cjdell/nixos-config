@@ -593,7 +593,7 @@ group** and a **reserve group**:
 
 | | |
 | --- | --- |
-| Within the group | demand **divides in proportion to each member's observed authority** — 2.2 kW through the 3.6 kW and the 3.0 kW unit is 1.2 and 1.0 kW, not 2.2 through the first |
+| Within the group | demand **divides in proportion to each member's observed authority** — 2.2 kW through the 3.6 kW and the 3.0 kW unit is 1.2 and 1.0 kW, not 2.2 through the first. *(Superseded 2026-11-30 by the single rotating lead below — the reasoning that made it safe to reverse, and the tests, moved with it.)* |
 | Group limit | the **sum** of the members' authority. The wake test compares `needed` against that, so the Solax now wakes past ~6.6 kW instead of past one unit's 3.6 |
 | The reserve | water-fills only what the group could not cover; same wake delay and release hysteresis |
 | Proportional, not equal | a member whose authority collapses (tapering pack, dead line — the failure the phantom taught us about) automatically carries less instead of being commanded power it cannot deliver |
@@ -672,6 +672,55 @@ differ. It replaced three assumptions:
   battery block is a shunt on one unit and a CAN echo on the other; only the AC
   register tells them apart. "Idle but reading power" is a signature worth
   re-checking whenever a battery figure on this plant looks merely plausible.
+
+### Efficiency: one lead inverter at a time, rotating hourly (2026-11-30)
+
+Owner's decision, same reasoning as moving the grid target to zero: **efficiency
+now outranks running both Solises together.** An operating inverter pays its
+fixed losses whatever it carries, so 2 kW through one unit is cheaper than
+1 kW through each of two — and the proportional split of 2026-11-28 meant the
+house *almost never* drew enough to need both. The wear that split existed to
+spread is now spread across **time** instead of across units at once.
+
+Balance mode runs a **single lead**:
+
+| | |
+| --- | --- |
+| Discharge | one member of the primary group **leads**: it carries the whole demand up to the authority it has been *observed* to deliver. The other Solis is second in line and gets only the overflow past that; the Solax stays third, the only reserve, waking past the pair's summed authority as before. Below the lead's authority, exactly one inverter runs — not a trickle through each. |
+| Rotation | the lead walks the group on the epoch clock: `group[(now / MR_LEAD_ROTATE_MS) % members]` — one hour each on this plant, so the two Solises swap on the hour (an hour is an epoch hour, so the swap lands on wall-clock hours in this timezone; DST shifts which unit gets the odd hours, never the alternation). It is a pure function of time: a restart mid-hour does not re-shuffle who is leading. A member that has stopped reporting or sits at its SOC floor is skipped; if none report, the rotation falls back over the whole group. |
+| The crossover | deliberately **not** a configured 3000 W: the second Solis joins when demand exceeds the lead's *learned* authority — capped at each unit's own rating (3.6 / 3.0 kW) and lowered by whatever that unit has actually demonstrated. That is what "~3000 W" means physically: each inverter's own proven capacity, and the exact number the smaller 3.0 kW unit runs to. |
+| Charge — daytime surplus | the same fill order: below the lead's charge acceptance, **one** inverter absorbs (same fixed-loss argument). |
+| Charge — the Go window | deliberately **not** rotated: `split_charge` still runs **both** Solises at their full `charge_power` simultaneously — "when charging during the night we will always use both Solis as we need max power" (owner, 2026-11-30). The short cheap window outranks the losses. Pinned by `the_go_window_charges_both_group_members_at_full_rate`. |
+| Objective | `MR_METER_TARGET_POWER = "0"` (was `"50"` = a standing 50 W export, meter reading −50 W). The plant now covers the house and exports nothing the house could have stored. Code default moved to 0 with it. |
+| Telemetry | `/api/status` carries `lead: true` on the inverter on duty this hour; the dashboard's panel sub-label switches to **lead**, and the reserve panel's "Primary alone" stat became **Lead now** (the authority the demand must exceed before the second Solis joins). The `solis_only` Influx code still means "the group alone". |
+
+Things that interact and were re-checked, not changed:
+
+- **Reserve wake/release** still compares `needed` against the **summed** group
+  authority, so the Solax's threshold is unaffected by who leads.
+- **The standing member's authority.** An idle follower is never commanded, so
+  it cannot collapse (collapse needs an unmet command), and its estimate waits
+  intact for its own hour. A member whose estimate *had* collapsed — the
+  163 W signature of 2026-11-28 — now gets an hour each day in which it is
+  commanded up to the full demand, which is exactly the situation the earn-back
+  path needs: `a_collapsed_member_recovers_its_authority_when_it_leads`
+  replaces the proportional-split recovery pin.
+- **The swap itself is a load step on both sides**: the outgoing unit coasts
+  down while the incoming one chases the whole demand from zero. That is the
+  shape the step-rate exemption (`AUTHORITY_STEP_RATE_W_PER_S`, the 14:04:38
+  trace above) was built for, and the per-unit slew limiters make the
+  redistribution a sub-2 s ramp, not a step.
+
+The new semantics are pinned by
+`the_primary_group_runs_the_lead_alone_below_its_authority`,
+`the_other_group_member_picks_up_only_the_overflow`,
+`the_lead_swaps_between_the_groups_members_every_hour`,
+`a_lead_that_lost_authority_hands_the_rest_to_the_other_member` and
+`the_lead_absorbs_the_surplus_before_the_other_member`.
+
+Reverts, smallest first: `MR_LEAD_ROTATE_MS = "0"` pins the lead to the first
+reporting member (the old always-solis1 duty); the grid target is that one
+value; the proportional split itself is commit `3d1e6e7`'s `allocation.rs`.
 
 ### Proving the command path, and what solis2 will not do (2026-11-28 afternoon)
 

@@ -8,24 +8,31 @@ It lets a plant of solar inverters share a single grid power meter:
 - Reads the grid meter over a serial Modbus RTU link and re-serves those
   registers over TCP to each inverter, so all of them still "see" a meter.
 - Perturbs the meter's active-power register with a per-inverter PID nudge so
-  the grid's active power is driven towards a small export target
-  (`MR_METER_TARGET_POWER`).
+  the grid's active power is driven towards the configured target (this plant:
+  0 W — the plant covers the house exactly, `MR_METER_TARGET_POWER`).
 - **Allocates by priority, not by ratio.** The plant is a list
-  (`MR_INVERTERS`): the first inverter is the primary and is asked for the whole
-  demand up to the authority it has been *observed* to deliver; each reserve
-  after it is asked only for what the inverters before it cannot cover, and only
-  after the loop has demonstrated it (the demand sits at the primary's limit
-  while the grid is still off target, sustained past a wake delay). Release uses
+  (`MR_INVERTERS`) split into a **primary group** (`MR_<ID>_PRIMARY`) and a
+  reserve. The group runs **one lead at a time**: the lead is asked for the
+  whole demand up to the authority it has been *observed* to deliver, the
+  group's other members pick up only what that cannot cover, and each reserve
+  after them is asked only once the loop has demonstrated the group is out of
+  authority (the demand sits at the group's limit while the grid is still off
+  target, sustained past a wake delay). Release uses
   a wider margin, so the small battery is not cycled for load the main bank can
   carry.
-- **Fills the same list in both directions.** PV surplus the main bank cannot
-  absorb spills down the priority list, so the reserve is charged from surplus
+- **Spreads the wear over time, not over units at once** (2026-11-30,
+  efficiency first): an operating inverter pays fixed losses whatever it
+  carries, so below the lead's authority exactly one inverter runs. The lead
+  role walks the group on the clock (`MR_LEAD_ROTATE_MS`, one hour on this
+  plant) so the main units alternate. The deliberate exception: the night
+  (Go-window) charge always runs **every** participating bank at full
+  `charge_power` at once — short, cheap power beats fixed losses.
+- **Fills the same order in both directions.** PV surplus the lead cannot
+  absorb spills down the list, so the reserve is charged from surplus
   instead of being exported: it exists to cover demand the main bank cannot, and
   the peak-rate import it displaces is worth more than the export it forgoes.
   A reserve at its SOC ceiling is skipped, so this can never hoard an afternoon's
   export; `MR_<ID>_ABSORB_SURPLUS=false` makes any inverter discharge-only.
-- During the cheap Octopus Go window it charges the batteries instead of
-  load-balancing.
 - Publishes sensor state to Home Assistant and writes control/meter telemetry to
   InfluxDB.
 - Serves a **Solid.js + TypeScript dashboard** showing grid power/voltage, every
@@ -239,7 +246,7 @@ remaining purpose of the file, and there is deliberately none on the host.
 
 Optional overrides (defaults in parentheses): `MR_SERIAL_DEVICE`,
 `MR_INVERTER_HOST` (`192.168.49.30`), `MR_STATS_PORT` (2002), `MR_WEB_PORT`
-(8484), `MR_WEB_DIR` (`web/dist`), `MR_METER_TARGET_POWER` (50), `MR_PID_KP`
+(8484), `MR_WEB_DIR` (`web/dist`), `MR_METER_TARGET_POWER` (0), `MR_PID_KP`
 (0.9), `MR_PID_KI` (0.3), `MR_PID_KD` (0), `MR_CONTROL_DEADBAND` (20). The
 endpoint-candidate and auto-detection variables are tabulated under
 ["Which endpoint is which"](#which-endpoint-is-which-startup-auto-detection).
@@ -249,6 +256,11 @@ Plant-level reserve hysteresis: `MR_RESERVE_WAKE_ERROR` (120),
 `MR_RESERVE_RELEASE_DELAY_MS` (30000). The older `MR_SOLAX_WAKE_*` /
 `MR_SOLAX_RELEASE_*` spellings are still read as fallbacks.
 
+Primary-group lead rotation: `MR_LEAD_ROTATE_MS` (3600000 = one hour) — how
+long one member leads before the role walks to the next, counted on the epoch
+clock; `0` pins the lead to the first reporting member. The Go-window charge
+ignores it: every bank charges at once there.
+
 The plant itself is `MR_INVERTERS` (default `solis,solax`, in priority order),
 and each entry takes `MR_<ID>_*` overrides — `<ID>` is the id uppercased, so the
 existing `MR_SOLIS_*` / `MR_SOLAX_*` names keep working unchanged:
@@ -257,6 +269,7 @@ existing `MR_SOLIS_*` / `MR_SOLAX_*` names keep working unchanged:
 | --- | --- |
 | `MR_<ID>_DRIVER` | register map/driver to use (`solis`, `solax`); defaults to the id |
 | `MR_<ID>_NAME` | display name for the dashboard |
+| `MR_<ID>_PRIMARY` | in the primary group — the actuator set on line for every discharge demand, running one rotating lead at a time (defaults to the first entry only) |
 | `MR_<ID>_PORT` / `_SLAVE` | meter-master port, and Modbus slave address on the stats socket |
 | `MR_<ID>_KP` / `_KI` / `_KD` / `_NUDGE_LIMIT` / `_REVERSE` | this inverter's own nudge loop |
 | `MR_<ID>_MAX_DISCHARGE` / `_MAX_CHARGE` | learned authority ceilings (W) |

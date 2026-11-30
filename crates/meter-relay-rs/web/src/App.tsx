@@ -39,11 +39,11 @@ const RESERVE_LABEL: Record<ReserveStateCode, string> = {
 
 const RESERVE_DETAIL: Record<ReserveStateCode, string> = {
   solis_only:
-    "The primary inverter is covering the whole demand. The reserve is not asked for anything, which is the point: the small battery is no longer cycled for load the main bank can carry.",
+    "The lead primary inverter is covering the whole demand — below its authority one unit runs, because an operating inverter pays fixed losses whatever it carries. The other group member stands by for overflow, and the lead role swaps hourly to spread the wear. The reserve is not asked for anything.",
   waking:
-    "The demand has been beyond the primary's authority for the wake delay. The reserve is about to take the remainder.",
+    "Demand has been beyond the primary group's summed authority (the lead first, the other member on the overflow) for the wake delay. The reserve is about to take the remainder.",
   reserve:
-    "The primary is at the limit it has been observed to deliver, so the reserve is covering the rest of the demand.",
+    "The primary group is at the limit it has been observed to deliver, so the reserve is covering the rest of the demand.",
   soc_floor:
     "Every reserve inverter is at or below its state-of-charge floor (MR_<ID>_MIN_SOC) or has stopped reporting, so none of them is discharged. They are refilled in the Octopus Go window.",
   charging:

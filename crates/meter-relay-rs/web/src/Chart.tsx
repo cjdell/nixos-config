@@ -30,7 +30,7 @@ export default function PowerChart(props: { history: StatusSnapshot[] }) {
         label: "Demand",
         color: "#a78bfa",
         values: props.history.map((h) => h.central.pid.output),
-        tip: "Total inverter power the relay is requesting: the inverters are filled in priority order, each up to the authority it has been observed to have.",
+        tip: "Total inverter power the relay is requesting: the plant is filled lead-first — the current lead up to its authority, then the group's other member, then the reserve.",
       },
       ...inverters.map((inverter, index) => ({
         label: `${inverter.name} ${inverter.power_source === "ac" ? "AC port" : "battery"}`,
@@ -40,8 +40,8 @@ export default function PowerChart(props: { history: StatusSnapshot[] }) {
           (h) => h.inverters.find((inv) => inv.id === inverter.id)?.control_power ?? 0,
         ),
         tip: inverter.primary
-          ? "The primary bank. Above the zero line = discharging, below = charging."
-          : "A reserve: asked to discharge only for what the higher-priority inverters cannot cover, and to absorb the surplus they cannot take.",
+          ? "A primary-group bank. Exactly one of them leads below its authority (the role swaps hourly); the other carries only the overflow. Above the zero line = discharging, below = charging."
+          : "A reserve: asked to discharge only for what the primary group cannot cover, and to absorb the surplus it cannot take.",
       })),
     ];
   };

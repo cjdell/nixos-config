@@ -6,9 +6,8 @@
 //! are called — the policy for each one lives in [`InverterPolicy`], and the
 //! order of that list *is* the priority order. Adding a third inverter is a
 //! config change, not a rewrite. A group may hold more than one inverter, and
-//! when it does its demand is **divided** between its members (see *Discharge*)
-//! rather than poured into the first one, because the reason this plant has two
-//! main units is that neither should carry it alone.
+//! when it does **one member leads at a time** — the wear a group used to
+//! spread across units is now spread across *hours* (see *Discharge*).
 //!
 //! `CONTROL-REVIEW.md` measured the old fixed 2:1 split as the structural
 //! defect: the small battery was asked for a third of *every* demand, so it was
@@ -16,19 +15,28 @@
 //! (water-filling) split instead, and it runs in **both directions** with the
 //! same shape:
 //!
-//! * **Discharge.** The primary group is always on line and **divides** its
-//!   demand in proportion to what each member has been *observed* to deliver:
-//!   2.2 kW through a 3.6 kW and a 3.0 kW unit is 1.2 and 1.0 kW, not 2.2
-//!   through the first. The reserve joins in only once the loop has demonstrated
-//!   the group cannot cope: the central PID must be sitting at the group's limit
-//!   with the grid still off target, sustained past a short confirmation delay.
+//! * **Discharge.** One member of the primary group **leads**: it carries the
+//!   whole demand up to the authority it has been *observed* to deliver, and
+//!   only what the lead cannot cover is filled into the group's other members,
+//!   in list order. Below the lead's authority exactly one inverter runs — an
+//!   operating inverter pays its fixed losses whatever it carries, so from
+//!   2026-11-30 (efficiency first) one unit at 2 kW is preferred over two at
+//!   1 kW. The lead role **rotates** between the group's members every
+//!   `lead_rotate_ms` (`MR_LEAD_ROTATE_MS`, default one hour) on the epoch
+//!   clock, so each unit leads in turn instead of every unit working every
+//!   evening, and a member that has stopped reporting is skipped — a dead
+//!   line must not be handed the whole demand while a healthy one stands by.
+//!   The reserve joins in only once the loop has demonstrated the group cannot
+//!   cope: the central PID must be sitting at the group's limit with the grid
+//!   still off target, sustained past a short confirmation delay.
 //!   It stays in until the demand has fallen back comfortably inside the group's
 //!   own authority (hysteresis), or it reaches its state-of-charge floor.
 //!
-//! * **Charge.** Walk the same list; each inverter absorbs what is left of the
-//!   surplus, up to the authority it has been observed to *accept* and its own
-//!   state-of-charge ceiling. Inverters with `absorb_surplus = false` are
-//!   skipped. This is what keeps the reserve usable as a *discharge* reserve:
+//! * **Charge.** Walk the same fill order — the group's lead first, then the
+//!   group's other members, then the reserve; each inverter absorbs what is
+//!   left of the surplus, up to the authority it has been observed to *accept*
+//!   and its own state-of-charge ceiling. Inverters with `absorb_surplus =
+//!   false` are skipped. This is what keeps the reserve usable as a *discharge* reserve:
 //!   the main bank takes the surplus first, and only what it cannot absorb (a
 //!   near-full pack tapering to a few hundred watts) spills down the list into
 //!   the reserve, so the reserve is full when a load spike needs it. It is also
@@ -234,14 +242,16 @@ pub struct InverterPolicy {
     /// May this inverter absorb surplus PV that higher-priority inverters
     /// cannot take? `false` means it is discharge-only outside the Go window.
     pub absorb_surplus: bool,
-    /// Is this inverter in the **primary group** — on line for every discharge
-    /// demand, dividing it with the group's other members? Everyone else is the
-    /// reserve group and joins only when the group runs out of authority
-    /// (`MR_<ID>_PRIMARY`). The loader defaults it to the first entry, so a
-    /// plant that never mentions it behaves exactly as it did when a single
-    /// primary was the whole design; [`Allocator::new`] also promotes the first
-    /// entry if nothing is marked, because a plant with no actuator on line
-    /// cannot control anything.
+    /// Is this inverter in the **primary group** — the actuator set that is on
+    /// line for every discharge demand? One member of the group **leads** at a
+    /// time and carries the demand up to its own authority; the group's other
+    /// members pick up only what the lead cannot cover. Everyone outside the
+    /// group is the reserve and joins only when the group's summed authority
+    /// runs out (`MR_<ID>_PRIMARY`). The loader defaults it to the first entry,
+    /// so a plant that never mentions it behaves exactly as it did when a
+    /// single primary was the whole design; [`Allocator::new`] also promotes
+    /// the first entry if nothing is marked, because a plant with no actuator
+    /// on line cannot control anything.
     pub primary: bool,
 }
 
@@ -282,6 +292,15 @@ pub struct AllocatorConfig {
     pub release_margin_w: f64,
     /// How long the demand must stay there before releasing (ms).
     pub release_delay_ms: u64,
+    /// How long one member of the primary group leads before the role rotates
+    /// to the next member (ms). The period is counted on the epoch clock
+    /// (`now_ms()` is Unix time), so the swap lands on the same wall-clock
+    /// boundary every day and a restart mid-period does not re-shuffle who is
+    /// leading. `0` pins the lead to the first reporting member. The Go-window
+    /// charge ignores this entirely: `split_charge` runs every bank at once
+    /// because the cheap window is short and filling the bank at full rate
+    /// outranks one inverter's fixed losses (owner's decision, 2026-11-30).
+    pub lead_rotate_ms: u64,
     /// The plant, in priority order; `InverterPolicy::primary` marks the
     /// primary group within it.
     pub inverters: Vec<InverterPolicy>,
@@ -294,6 +313,7 @@ impl Default for AllocatorConfig {
             wake_delay_ms: 1_500,
             release_margin_w: 250.0,
             release_delay_ms: 30_000,
+            lead_rotate_ms: 60 * 60 * 1_000,
             inverters: vec![
                 // The large main bank: primary actuator in both directions.
                 InverterPolicy {
@@ -394,8 +414,13 @@ pub struct InverterAllocation {
     pub charge_limit: f64,
     /// State of charge this inverter last reported (%), 0.0 when it has none.
     pub soc: f64,
-    /// True for index 0, the always-on-line actuator.
+    /// True while this inverter is in the primary group — the actuator set on
+    /// line for every discharge demand.
     pub primary: bool,
+    /// True for the primary-group member that **leads** this period: the one
+    /// carrying the demand up to its own authority while the group's other
+    /// members stand by for the overflow (`lead_rotate_ms`).
+    pub lead: bool,
     /// True while this inverter is being asked to absorb (charge).
     pub absorbing: bool,
 }
@@ -747,6 +772,11 @@ pub struct Allocator {
     engaged: bool,
     wake_since: Option<u64>,
     release_since: Option<u64>,
+    /// Index into `inverters` of the primary-group member that leads the
+    /// current `lead_rotate_ms` period. Recomputed on every `split`, so the
+    /// rotation follows the clock and not the process: a restart mid-period
+    /// hands the demand back to the same unit that was leading.
+    lead: usize,
     /// Demand the last `split_*` call could not cover.
     unmet: f64,
 }
@@ -769,6 +799,11 @@ impl Allocator {
 
         Self {
             inverters: cfg.inverters.iter().cloned().map(InverterSlot::new).collect(),
+            lead: cfg
+                .inverters
+                .iter()
+                .position(|policy| policy.primary)
+                .unwrap_or(0),
             cfg,
             engaged: false,
             wake_since: None,
@@ -819,6 +854,52 @@ impl Allocator {
             .filter(|slot| slot.policy.primary)
             .map(|slot| slot.authority.discharge_limit())
             .sum()
+    }
+
+    /// Pick the period's lead from the primary group and cache it. The role
+    /// walks the group on the epoch clock (`now_ms()` is Unix time, so with a
+    /// one-hour period the swap lands on the top of the hour and each member
+    /// leads every second hour), which is what spreads the wear now that only
+    /// one group member runs below its authority.
+    fn rotate_lead(&mut self, now: u64) {
+        if self.cfg.lead_rotate_ms == 0 {
+            return;
+        }
+        let group: Vec<usize> = (0..self.inverters.len())
+            .filter(|index| self.inverters[*index].policy.primary)
+            .collect();
+        // Prefer members that are reporting and above their floor: a line that
+        // has stopped answering must not be handed the whole demand while a
+        // healthy member stands by. When none is, rotate over the whole group
+        // so a measurement blackout cannot strand the role on nobody.
+        let pool: Vec<usize> = group
+            .iter()
+            .copied()
+            .filter(|index| self.inverters[*index].discharge_available())
+            .collect();
+        let pool = if pool.is_empty() { group } else { pool };
+        if pool.is_empty() {
+            return;
+        }
+        let slot = ((now / self.cfg.lead_rotate_ms) as usize) % pool.len();
+        self.lead = pool[slot];
+    }
+
+    /// The order the water-fill walks: the period's lead first, then the
+    /// primary group's other members in list order, then the reserve group in
+    /// list order. Discharge and charge both use it, so "one inverter before
+    /// two" holds in both directions.
+    fn fill_order(&self) -> Vec<usize> {
+        let mut order = vec![self.lead];
+        order.extend(
+            (0..self.inverters.len())
+                .filter(|index| *index != self.lead && self.inverters[*index].policy.primary),
+        );
+        order.extend(
+            (0..self.inverters.len())
+                .filter(|index| !self.inverters[*index].policy.primary),
+        );
+        order
     }
 
     /// Learn from the last tick's commands and measurements. `states` is in
@@ -927,8 +1008,10 @@ impl Allocator {
     }
 
     /// Allocate a demand that the central loop has already bounded by
-    /// [`Allocator::limits`].
-    pub fn split(&mut self, needed: f64, dt: f64) -> Allocation {
+    /// [`Allocator::limits`]. `now` is the epoch clock (`now_ms()`), used to
+    /// rotate the primary group's lead.
+    pub fn split(&mut self, needed: f64, dt: f64, now: u64) -> Allocation {
+        self.rotate_lead(now);
         let wants = if needed >= 0.0 {
             self.plan_discharge(needed)
         } else {
@@ -949,45 +1032,32 @@ impl Allocator {
         self.allocation(false)
     }
 
-    /// Cover a discharge demand (W, positive): the primary group **divides** it
-    /// in proportion to each member's observed authority, and only what the
-    /// group cannot cover is water-filled down the engaged reserve.
+    /// Cover a discharge demand (W, positive): the primary group's **lead**
+    /// takes it whole up to the authority it has been observed to deliver,
+    /// the group's other members fill only what the lead could not cover, and
+    /// the engaged reserve takes the remainder.
     ///
-    /// The proportional step is the point of the group. Water-filling two units
-    /// on the same bank would pour every evening's demand into the first and
-    /// leave the second idle until the first ran out — the exact single-unit
-    /// wear the second inverter was bought to avoid. Proportional to *authority*
-    /// rather than equal, so a member whose authority has collapsed (a pack
-    /// tapering, a line that stopped reporting) carries less of the duty by
-    /// itself instead of being commanded power it cannot deliver.
+    /// One unit below its authority is the point (2026-11-30, efficiency
+    /// first): an operating inverter pays fixed losses whatever it carries, so
+    /// 2 kW through one unit beats 1 kW through each of two. What keeps the
+    /// wear even is *time*, not simultaneity: the lead role rotates between the
+    /// group's members every `lead_rotate_ms`, so each unit leads in turn.
+    /// Above the lead's authority the fill order degrades gracefully — the
+    /// second member picks up the overflow before the reserve is ever reached,
+    /// and a lead whose authority has collapsed (tapering pack, dead line)
+    /// hands over the rest instead of being commanded power it cannot deliver.
     fn plan_discharge(&self, needed: f64) -> Vec<f64> {
         let mut remaining = needed.max(0.0);
         let mut targets = vec![0.0; self.inverters.len()];
 
-        let group: Vec<usize> = (0..self.inverters.len())
-            .filter(|index| self.inverters[*index].policy.primary)
-            .collect();
-        let authority: Vec<f64> = group
-            .iter()
-            .map(|index| self.inverters[*index].authority.discharge_limit().max(0.0))
-            .collect();
-        let total: f64 = authority.iter().sum();
-
-        if total > 0.0 {
-            let covered = remaining.min(total);
-            for (member, index) in group.iter().enumerate() {
-                let take = covered * (authority[member] / total);
-                targets[*index] = take;
-                remaining -= take;
-            }
-        }
-
-        // The reserve takes what the group could not cover, in priority order.
-        for (index, slot) in self.inverters.iter().enumerate() {
-            if slot.policy.primary || !(self.engaged && slot.discharge_available()) {
+        for index in self.fill_order() {
+            let slot = &self.inverters[index];
+            if !slot.policy.primary && !(self.engaged && slot.discharge_available()) {
                 continue;
             }
-            let take = remaining.min(slot.authority.discharge_limit()).max(0.0);
+            let take = remaining
+                .min(slot.authority.discharge_limit().max(0.0))
+                .max(0.0);
             targets[index] = take;
             remaining -= take;
         }
@@ -995,32 +1065,41 @@ impl Allocator {
         targets
     }
 
-    /// Water-fill a charging demand down the priority list (W, positive
-    /// magnitude; the returned targets are negative).
+    /// Water-fill a charging demand (W, positive magnitude; the returned
+    /// targets are negative) down the same fill order the discharge uses: the
+    /// period's lead absorbs first, then the group's other members, then the
+    /// reserve. Below the lead's acceptance authority that means one inverter
+    /// charges the bank instead of two paying two sets of fixed losses.
     ///
     /// The reserve is *not* gated on `engaged` here: it is charged precisely so
     /// that it has something to give when a spike does need it.
     fn plan_charge(&self, demand: f64) -> Vec<f64> {
         let mut remaining = demand;
-        self.inverters
-            .iter()
-            .map(|slot| {
-                if !slot.can_absorb_charge() {
-                    return 0.0;
-                }
-                let take = remaining.min(slot.authority.charge_limit()).max(0.0);
-                remaining -= take;
-                -take
-            })
-            .collect()
+        let mut targets = vec![0.0; self.inverters.len()];
+        for index in self.fill_order() {
+            let slot = &self.inverters[index];
+            if !slot.can_absorb_charge() {
+                continue;
+            }
+            let take = remaining.min(slot.authority.charge_limit()).max(0.0);
+            targets[index] = -take;
+            remaining -= take;
+        }
+        targets
     }
 
     fn allocation(&self, charging: bool) -> Allocation {
         let limits = self.limits();
+        let lead = if self.inverters[self.lead].policy.primary {
+            self.lead
+        } else {
+            usize::MAX
+        };
         let inverters: Vec<InverterAllocation> = self
             .inverters
             .iter()
-            .map(|slot| InverterAllocation {
+            .enumerate()
+            .map(|(index, slot)| InverterAllocation {
                 id: slot.policy.id.clone(),
                 name: slot.policy.name.clone(),
                 target: slot.target,
@@ -1028,6 +1107,7 @@ impl Allocator {
                 charge_limit: slot.authority.charge_limit(),
                 soc: if slot.soc.is_finite() { slot.soc } else { 0.0 },
                 primary: slot.policy.primary,
+                lead: index == lead,
                 absorbing: slot.absorbing,
             })
             .collect();
@@ -1063,6 +1143,12 @@ impl Allocator {
 
     /// Targets for the open-loop Octopus Go charging window, where the central
     /// PID does not run.
+    ///
+    /// Deliberately **not** the lead-first fill: the night charge drives every
+    /// participating bank at its own `charge_power` simultaneously, because
+    /// the cheap window is short and filling the bank at full rate outranks the
+    /// second inverter's fixed losses (owner's decision, 2026-11-30). The
+    /// single-lead efficiency rule lives in balance mode only.
     pub fn split_charge(&mut self, dt: f64) -> Allocation {
         for slot in self.inverters.iter_mut() {
             let want = match slot.policy.max_soc {
@@ -1146,11 +1232,18 @@ mod tests {
     }
 
     /// Runs the allocator's split repeatedly so the slew-limited targets reach
-    /// their settled values, as they do under the 100 Hz loop.
+    /// their settled values, as they do under the 100 Hz loop. The lead never
+    /// rotates (period start = now 0), so the first primary group member leads.
     fn settle(alloc: &mut Allocator, needed: f64, ticks: u32) -> Allocation {
+        settle_at(alloc, needed, ticks, 0)
+    }
+
+    /// As [`settle`], but at a chosen wall-clock instant, for tests of the
+    /// hourly lead rotation. `ticks` must stay inside one period.
+    fn settle_at(alloc: &mut Allocator, needed: f64, ticks: u32, now: u64) -> Allocation {
         let mut out = alloc.idle_allocation();
         for _ in 0..ticks {
-            out = alloc.split(needed, DT);
+            out = alloc.split(needed, DT, now);
         }
         out
     }
@@ -1165,7 +1258,7 @@ mod tests {
             *now += TICK_MS;
             let measured = stub.step(commanded, DT);
             alloc.observe(&[fresh(commanded, measured), stale(0.0, 0.0)], *now, DT);
-            out = alloc.split(needed, DT);
+            out = alloc.split(needed, DT, *now);
             commanded = out.target("solis");
         }
         out
@@ -1256,7 +1349,7 @@ mod tests {
                 DT,
             );
             alloc.update_reserve(0.0, 1_000.0, now);
-            let out = alloc.split(1_000.0, DT);
+            let out = alloc.split(1_000.0, DT, now);
             commanded = out.target("solis");
             assert_eq!(out.target("solax"), 0.0);
             assert_eq!(out.state, ReserveState::PrimaryOnly);
@@ -1428,7 +1521,7 @@ mod tests {
                 now,
                 DT,
             );
-            out = alloc.split(-2_000.0, DT);
+            out = alloc.split(-2_000.0, DT, now);
         }
 
         // The primary's charge authority follows its real acceptance...
@@ -1711,7 +1804,7 @@ mod tests {
             now += TICK_MS;
             let measured = stub.step(-3_600.0, DT);
             alloc.observe(&[fresh(-3_600.0, measured), stale(0.0, 0.0)], now, DT);
-            out = alloc.split(-3_600.0, DT);
+            out = alloc.split(-3_600.0, DT, now);
         }
 
         let learned = out.by_id("solis").unwrap().charge_limit;
@@ -1840,12 +1933,12 @@ mod tests {
         let mut alloc = Allocator::new(plant());
         mark_available(&mut alloc);
         // A 4 kW step commanded at a 1 ms tick may only move 4 W.
-        let out = alloc.split(4_000.0, 0.001);
+        let out = alloc.split(4_000.0, 0.001, 0);
         assert!((out.target("solis") - 4.0).abs() < 1e-9);
 
         // ... and the reserve, which dislikes sudden changes, moves slower.
         alloc.engaged = true;
-        let out = alloc.split(4_000.0, 0.001);
+        let out = alloc.split(4_000.0, 0.001, 0);
         assert!((out.target("solax") - 1.2).abs() < 1e-9);
     }
 
@@ -1977,32 +2070,92 @@ mod tests {
         cfg
     }
 
-    /// The point of the group: the duty is *shared* in proportion to what each
-    /// member can give, not poured into the first one. Water-filling here would
-    /// mean one inverter carrying every evening while the other sat idle, which
-    /// is the wear the second unit exists to avoid.
+    /// The efficiency rule of 2026-11-30: below the lead's authority exactly
+    /// one inverter runs, because an operating inverter pays fixed losses
+    /// whatever it carries. The wear the old proportional split spread across
+    /// units at once is spread across *hours* instead (below).
     #[test]
-    fn the_primary_group_divides_the_demand_in_proportion_to_authority() {
+    fn the_primary_group_runs_the_lead_alone_below_its_authority() {
         let mut alloc = Allocator::new(tandem_plant());
         mark_available(&mut alloc);
 
-        // Authority starts at each policy's rating, so 2.2 kW splits 36:30.
+        // now 0 → the epoch parity puts the first member (solis) in the lead.
         let out = settle(&mut alloc, 2_200.0, 2_000);
         assert!(
-            (out.target("solis") - 1_200.0).abs() < 1.0,
-            "the 3.6 kW unit takes its ratio: {}",
+            (out.target("solis") - 2_200.0).abs() < 1.0,
+            "the lead carries the whole demand: {}",
             out.target("solis")
         );
         assert!(
-            (out.target("solis2") - 1_000.0).abs() < 1.0,
-            "the 3.0 kW unit takes its ratio: {}",
+            out.target("solis2").abs() < 1.0,
+            "the other member stands by — not even a trickle: {}",
             out.target("solis2")
         );
-        assert_eq!(out.target("solax"), 0.0, "the reserve is still off line");
+        assert_eq!(out.target("solax"), 0.0, "the reserve is still third in line");
         assert_eq!(out.reserve_share, 0.0);
         assert_eq!(out.inverters.iter().filter(|inv| inv.primary).count(), 2);
-        // The central loop may ask for the group's total, not one unit's.
+        assert!(out.by_id("solis").unwrap().lead, "and the dashboard sees it");
+        assert!(!out.by_id("solis2").unwrap().lead);
+        // The central loop may still ask for the group's total, not one unit's.
         assert_eq!(alloc.limits().discharge, 6_600.0);
+    }
+
+    /// Above the lead's authority the second member takes the overflow before
+    /// the reserve is ever reached — lead, second reserve, third reserve, the
+    /// order the plant asked for on 2026-11-30.
+    #[test]
+    fn the_other_group_member_picks_up_only_the_overflow() {
+        let mut alloc = Allocator::new(tandem_plant());
+        mark_available(&mut alloc);
+
+        // 4 kW against a 3.6 kW lead: 3.6 through solis, 0.4 through solis2,
+        // and the Solax stays asleep because the pair covers it between them.
+        let out = settle(&mut alloc, 4_000.0, 2_000);
+        assert!(
+            (out.target("solis") - 3_600.0).abs() < 1.0,
+            "lead at its ceiling: {}",
+            out.target("solis")
+        );
+        assert!(
+            (out.target("solis2") - 400.0).abs() < 1.0,
+            "member two takes the overflow: {}",
+            out.target("solis2")
+        );
+        assert_eq!(out.target("solax"), 0.0);
+        assert_eq!(out.reserve_share, 0.0);
+    }
+
+    /// Wear is spread by *time*: the lead walks the group every
+    /// `lead_rotate_ms` on the epoch clock, so the two Solises swap the duty
+    /// hourly and neither carries every evening for good.
+    #[test]
+    fn the_lead_swaps_between_the_groups_members_every_hour() {
+        let mut alloc = Allocator::new(tandem_plant());
+        mark_available(&mut alloc);
+
+        for hour in 0..4u64 {
+            // 60 s into the period, 20 s of settling — well inside one hour,
+            // so the lead cannot change mid-window.
+            let now = hour * 3_600_000 + 60_000;
+            let out = settle_at(&mut alloc, 2_200.0, 2_000, now);
+            let (lead, standby) = if hour % 2 == 0 {
+                ("solis", "solis2")
+            } else {
+                ("solis2", "solis")
+            };
+            assert!(
+                (out.target(lead) - 2_200.0).abs() < 1.0,
+                "hour {hour}: {lead} should lead, targets {:?}",
+                out.targets()
+            );
+            assert!(
+                out.target(standby).abs() < 1.0,
+                "hour {hour}: {standby} should stand by, targets {:?}",
+                out.targets()
+            );
+            assert!(out.by_id(lead).unwrap().lead, "the flag follows: {lead}");
+            assert!(!out.by_id(standby).unwrap().lead);
+        }
     }
 
     /// What the group buys: a demand the old single-primary plant handed to the
@@ -2039,25 +2192,29 @@ mod tests {
         assert!(alloc.engaged(), "beyond the group the reserve joins");
     }
 
-    /// Proportional to *authority* rather than equal, so a member that stops
-    /// delivering — tapering pack, dead line, the failure the phantom taught us
-    /// about — automatically carries less instead of being driven blind.
+    /// A lead whose authority has collapsed — tapering pack, dead line, the
+    /// failure the phantom taught us about — hands the rest to the group's
+    /// other member instead of being driven blind past what it can deliver.
     #[test]
-    fn a_group_member_losing_authority_carries_less_of_the_duty() {
+    fn a_lead_that_lost_authority_hands_the_rest_to_the_other_member() {
         let mut alloc = Allocator::new(tandem_plant());
         mark_available(&mut alloc);
-        alloc.inverters[1].authority.discharge.value = 1_200.0;
+        alloc.inverters[0].authority.discharge.value = 1_200.0;
 
         let out = settle(&mut alloc, 2_400.0, 2_000);
         assert!(
-            (out.target("solis") - 1_800.0).abs() < 1.0,
-            "the healthy member takes 3:1: {}",
+            (out.target("solis") - 1_200.0).abs() < 1.0,
+            "the lead is capped at what it has been seen to deliver: {}",
             out.target("solis")
         );
         assert!(
-            (out.target("solis2") - 600.0).abs() < 1.0,
-            "the trailing member takes less, not more: {}",
+            (out.target("solis2") - 1_200.0).abs() < 1.0,
+            "the other member covers the rest: {}",
             out.target("solis2")
+        );
+        assert!(
+            out.by_id("solis").unwrap().lead,
+            "a collapsed lead still holds the role this hour — it just cannot carry as much"
         );
     }
 
@@ -2078,24 +2235,26 @@ mod tests {
         assert!(!alloc.policies()[1].primary, "and only the first one");
     }
 
-    /// The bug the primary group exposed: a member's command is its *share* of
-    /// the demand, so it is normally far below its own estimate, and "only
-    /// relax while the loop leans on the estimate" made a collapsed member
-    /// permanent — frozen at the floor while doing exactly what it was told.
-    /// Duty sharing is the point of the group, so a member that keeps up has to
-    /// be able to climb back.
+    /// The bug the primary group exposed (2026-11-28), still pinned, in the
+    /// rotation's new shape: a member whose authority has collapsed must not
+    /// stay starved for good. The hourly swap guarantees every member is
+    /// handed **real** demand when its hour comes round, and meeting a real
+    /// command is the demonstration the relax path needs — so the collapsed
+    /// unit climbs back while it leads, and its share of the duty climbs with
+    /// its estimate.
     #[test]
-    fn a_group_member_asked_for_less_than_its_authority_still_recovers_it() {
+    fn a_collapsed_member_recovers_its_authority_when_it_leads() {
         let mut alloc = Allocator::new(tandem_plant());
         mark_available(&mut alloc);
         alloc.inverters[1].authority.discharge.value = 300.0;
 
-        let mut now = 0;
+        // Odd epoch hour → the parity names solis2 the lead.
+        let mut now = 3_600_000;
         let mut first = 0.0;
         let mut last = 0.0;
         for step in 0..3_000 {
             now += TICK_MS;
-            let out = alloc.split(2_000.0, DT);
+            let out = alloc.split(2_000.0, DT, now);
             // A healthy unit: it delivers what it is asked for.
             let states: Vec<InverterState> = out.targets().iter().map(|t| fresh(*t, *t)).collect();
             alloc.observe(&states, now, DT);
@@ -2117,6 +2276,82 @@ mod tests {
         assert!(
             last > first,
             "so does its share of the duty: {first:.0} W then {last:.0} W"
+        );
+    }
+
+    /// The efficiency rule runs in the charge direction too: below the lead's
+    /// charge authority one inverter absorbs the surplus, not two paying two
+    /// sets of fixed losses. (The night charge is the deliberate exception —
+    /// see `the_go_window_charges_both_group_members_at_full_rate`.)
+    #[test]
+    fn the_lead_absorbs_the_surplus_before_the_other_member() {
+        let mut alloc = Allocator::new(tandem_plant());
+
+        // Even epoch hour, both members reporting: solis absorbs alone.
+        let mut out = alloc.idle_allocation();
+        for tick in 0..2_000u64 {
+            out = alloc.split(-2_500.0, DT, 60_000);
+            let states: Vec<InverterState> = out.targets().iter().map(|t| fresh(*t, *t)).collect();
+            alloc.observe(&states, 60_000 + (tick + 1) * TICK_MS, DT);
+        }
+        assert!(
+            (out.target("solis") + 2_500.0).abs() < 1.0,
+            "the lead absorbs alone: {}",
+            out.target("solis")
+        );
+        assert!(
+            out.target("solis2").abs() < 1.0,
+            "the other member stands by: {}",
+            out.target("solis2")
+        );
+
+        // Odd hour: the rotation moves the job as well as the discharge.
+        for tick in 0..2_000u64 {
+            out = alloc.split(-2_500.0, DT, 3_660_000);
+            let states: Vec<InverterState> = out.targets().iter().map(|t| fresh(*t, *t)).collect();
+            alloc.observe(&states, 3_660_000 + (tick + 1) * TICK_MS, DT);
+        }
+        assert!(
+            (out.target("solis2") + 2_500.0).abs() < 1.0,
+            "the rotation moves the absorption too: {}",
+            out.target("solis2")
+        );
+        assert!(
+            out.target("solis").abs() < 1.0,
+            "and the previous lead rests: {}",
+            out.target("solis")
+        );
+    }
+
+    /// The owner's rule for the Octopus Go window (2026-11-30): the night
+    /// charge runs **both** Solises at full rate simultaneously — filling the
+    /// bank inside the short cheap window outranks the fixed losses the
+    /// balance-mode rule trades against. The lead rotation must never
+    /// serialise this path.
+    #[test]
+    fn the_go_window_charges_both_group_members_at_full_rate() {
+        let mut alloc = Allocator::new(tandem_plant());
+        let mut now = 0;
+        alloc.observe(&[fresh(0.0, 0.0), fresh(0.0, 0.0), fresh(0.0, 0.0)], now, DT);
+
+        let mut out = alloc.idle_allocation();
+        for _ in 0..5_000 {
+            now += TICK_MS;
+            out = alloc.split_charge(DT);
+            let states: Vec<InverterState> = out.targets().iter().map(|t| fresh(*t, *t)).collect();
+            alloc.observe(&states, now, DT);
+        }
+
+        // Both at their own ceiling, in the same tick.
+        assert!(
+            out.target("solis") < -3_500.0,
+            "solis charging at its limit while the window runs: {}",
+            out.target("solis")
+        );
+        assert!(
+            out.target("solis2") < -2_900.0,
+            "solis2 charging at its own limit **at the same time**: {}",
+            out.target("solis2")
         );
     }
 
