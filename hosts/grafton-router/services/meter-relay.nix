@@ -150,6 +150,23 @@ let
     MR_SOLIS_SLEEP_STANDBY = "true";
     MR_SOLIS2_SLEEP_STANDBY = "true";
 
+    # --- Battery-refusal dark standby ---------------------------------------
+    # With an empty bank the plant proves it the only honest way: every
+    # sleep-capable primary reports fresh, awake, and (almost) zero delivered
+    # watts while `needed` keeps asking — sustained 5 min — and from then on
+    # warm standby is pure loss, so the rules flip: even the lead and the
+    # last-one-up sleep, and one unit (the rotation-parity one, so the probes
+    # rotate too) wakes every period below for a 3-minute measured probe.
+    # (Not the learned authority: a collapsed estimate chases its own floor
+    # back up while the loop commands whatever it estimates, so it oscillates
+    # — the entry signal is the watts themselves.) Sustained watts, sun on
+    # its PV input, a stale probe, or the Go window opening ends the dark
+    # immediately. This is the state the plant was in on 2026-11-30 evening
+    # (empty bank, three warm bridges, 1441 W refused) that motivated it.
+    # `0` disables; entry always needs FRESH registers — a measurement
+    # blackout is never treated as refusal.
+    MR_DARK_STANDBY_PROBE_MS = "1800000"; # probe the bank every 30 min
+
     # --- Solis: the large main bank, lead of the primary group ---------------
     # Primary group member 1 of 2 (PRIMARY defaults to the first entry; written
     # out here because the grouping is the plant's whole design). It leads on

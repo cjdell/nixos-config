@@ -90,6 +90,10 @@ pub struct ReserveTelemetry {
     /// Authority the engaged set has, and what the primary alone would have had.
     pub total_discharge_limit: f64,
     pub total_charge_limit: f64,
+    /// Battery-refusal dark standby: the whole primary group collapsed and
+    /// refused, so even the lead sleeps and the bank is only probed on a
+    /// timer (`MR_DARK_STANDBY_PROBE_MS`).
+    pub dark_standby: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]

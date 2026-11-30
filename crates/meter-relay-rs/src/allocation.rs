@@ -182,6 +182,47 @@ const STANDBY_IDLE_W: f64 = 50.0;
 /// the rotation treats anything under this as not yet dependable and starts
 /// the wake this much earlier on top of `standby_wake_before_ms`.
 const SLEEP_BOOT_MARGIN_MS: u64 = 90_000;
+// --- Battery-refusal dark standby (2026-11-30) ------------------------------
+// Warm standby pays off while the battery might yet answer. Once the plant
+// has proven it will not — every sleep-capable primary **measured at (almost)
+// zero delivered watts while actually commanded**, sustained, with the grid
+// still pulling demand nobody can serve — the plant is not waiting for a
+// transition, it is waiting for *charge*, and keeping the bridges lit
+// (~121 W AC-side on solis1, ~40 W from the bank on solis2, measured
+// 2026-11-30) buys nothing at all. So the plant goes dark: it sleeps even
+// the lead, which the ordinary rules exempt, and wakes the rotation-parity
+// unit now and then to test the bank with measured power. An answer, a
+// patch of sun, the charge window, or a stale probe wake everything through
+// the same paths the rotation already trusts.
+//
+// Deliberately the entry signal is the **measured flow, not the learned
+// authority**, even though a collapsing authority looks like the same story.
+// It is not: a collapsed unit tracks its own floor up — `value` relaxes at
+// `AUTHORITY_RELAX_W_PER_S` while the loop's command merely follows the
+// estimate (the earn-back path of 2026-11-28), so the deficit condition
+// `delivered + margin < commanded` keeps losing its own chase and `value`
+// oscillates above any fixed collapse threshold. Watts are the witness;
+// the authority is just the loop's bookkeeping about them.
+/// Measured battery power (W, either direction) that still counts as
+/// "delivering nothing": above the standby noise a refusing Generating unit
+/// measured (84 W on solis1 once is the record; battery registers idle near
+/// zero), below the smallest real command the collapsed loops make (~150 W).
+const DARK_STANDBY_RECOVER_W: f64 = 120.0;
+/// How long the whole sleep-capable group must sit at zero watts before the
+/// plant believes it. A start-up race or a BMS current-limit blip does not
+/// get the plant putting its bridges to bed; a dead bank does not lie for
+/// five straight minutes.
+const DARK_STANDBY_CONFIRM_MS: u64 = 5 * 60 * 1_000;
+const DARK_STANDBY_ANSWER_MS: u64 = 5_000;
+/// PV power (W) on a woken primary that ends dark standby: the sun is out,
+/// and a dark bridge cannot charge anything with it.
+const DARK_STANDBY_SUN_W: f64 = 50.0;
+/// Demand (W) that says the house still wants battery power; without it
+/// there is nothing being refused and nothing to prove.
+const DARK_STANDBY_NEED_W: f64 = 250.0;
+/// How long a probe stays awake (ms) — wake (~90 s boot margin) plus a
+/// sustained measurement.
+const DARK_STANDBY_PROBE_HOLD_MS: u64 = 180_000;
 
 /// What one inverter is doing this tick, as the allocator sees it.
 #[derive(Clone, Copy, Debug)]
@@ -200,6 +241,10 @@ pub struct InverterState {
     /// reachable on the bus, producing nothing. Only meaningful for a driver
     /// with a power-control register; everyone else reports `false`.
     pub asleep: bool,
+    /// PV power (W) this inverter's input is producing, NaN when the make has
+    /// no PV sensing. Dark standby reads it: a dark bridge cannot put the
+    /// sun's work into a battery.
+    pub solar: f64,
 }
 
 impl Default for InverterState {
@@ -216,6 +261,7 @@ impl InverterState {
             fresh,
             soc: f64::NAN,
             asleep: false,
+            solar: f64::NAN,
         }
     }
 
@@ -231,6 +277,12 @@ impl InverterState {
     /// treats it as a measurement gap: no authority learning, no demand.
     pub fn with_asleep(mut self, asleep: bool) -> Self {
         self.asleep = asleep;
+        self
+    }
+
+    /// Attaches this inverter's PV power (W). Pass NaN for "no PV sensing".
+    pub fn with_solar(mut self, solar: f64) -> Self {
+        self.solar = solar;
         self
     }
 }
@@ -342,6 +394,13 @@ pub struct AllocatorConfig {
     /// producing when the rotation hands it the demand
     /// (`MR_STANDBY_WAKE_BEFORE_MS`).
     pub standby_wake_before_ms: u64,
+    /// How often battery-refusal **dark standby** wakes one primary to probe
+    /// the bank (`MR_DARK_STANDBY_PROBE_MS`). Once every sleep-capable
+    /// primary's authority has collapsed to the floor and the demand is
+    /// still being refused, the plant sleeps even the lead — warm standby
+    /// behind a dead bank is pure loss — and this is how often the probe
+    /// checks whether that is still true. `0` turns dark standby off.
+    pub dark_standby_probe_ms: u64,
     /// The plant, in priority order; `InverterPolicy::primary` marks the
     /// primary group within it.
     pub inverters: Vec<InverterPolicy>,
@@ -357,6 +416,7 @@ impl Default for AllocatorConfig {
             lead_rotate_ms: 60 * 60 * 1_000,
             standby_sleep_after_ms: 10 * 60 * 1_000,
             standby_wake_before_ms: 5 * 60 * 1_000,
+            dark_standby_probe_ms: 30 * 60 * 1_000,
             inverters: vec![
                 // The large main bank: primary actuator in both directions.
                 InverterPolicy {
@@ -487,6 +547,10 @@ pub struct Allocation {
     pub reserve_share: f64,
     /// The surplus the reserve group is absorbing (W, charge only).
     pub absorbed: f64,
+    /// Battery-refusal dark standby: every sleep-capable primary collapsed
+    /// and refused, so the plant sleeps even the lead and only probes the
+    /// bank on a timer (`MR_DARK_STANDBY_PROBE_MS`).
+    pub dark_standby: bool,
     /// The demand the engaged set could not cover (W): grid error left over.
     pub unmet: f64,
 }
@@ -785,6 +849,13 @@ struct InverterSlot {
     /// clears it). Surfaced on the allocation so the dashboard can show a
     /// pending transition.
     desired_sleep: bool,
+    /// The last raw delivered-power measurement, even from a sleeping or
+    /// stale device. The dark-standby probe reads it directly: the authority
+    /// learner's smoothing is far too slow for a 3-minute test window.
+    delivered_now: f64,
+    /// PV power (W) from the last observation; NaN when the make has no PV
+    /// register.
+    solar: f64,
 }
 
 impl InverterSlot {
@@ -811,6 +882,8 @@ impl InverterSlot {
             wake_seen_at: None,
             idle_since: None,
             desired_sleep: false,
+            delivered_now: 0.0,
+            solar: f64::NAN,
         }
     }
 
@@ -862,6 +935,19 @@ pub struct Allocator {
     /// Whether the last planning tick ran in the charge (Go-window) regime.
     /// The standby policy reads it: the night charge never sleeps anything.
     charging: bool,
+    /// Set while battery-refusal **dark standby** is in force: some sleep-capable
+    /// primary's authority collapsed and stayed collapsed, so the plant sleeps
+    /// even the lead and only a scheduled probe tests whether that is still
+    /// true. The value is the instant it began, which anchors the probe clock.
+    dark_standby: Option<u64>,
+    /// When *every* sleep-capable primary was first seen collapsed together;
+    /// `DARK_STANDBY_CONFIRM_MS` of this enters dark standby.
+    collapse_since: Option<u64>,
+    /// Which probe window we are inside (`(now - dark_since) / probe period`),
+    /// so the probe's evidence resets when a new window opens.
+    probe_window: u64,
+    /// When the probe unit first held a battery answer, for the sustain test.
+    probe_ok_since: Option<u64>,
     /// Demand the last `split_*` call could not cover.
     unmet: f64,
 }
@@ -899,6 +985,10 @@ impl Allocator {
             wake_since: None,
             release_since: None,
             charging: false,
+            dark_standby: None,
+            collapse_since: None,
+            probe_window: 0,
+            probe_ok_since: None,
             unmet: 0.0,
         }
     }
@@ -1023,6 +1113,143 @@ impl Allocator {
         }
     }
 
+    /// The sleep-capable members of the primary group — everything dark
+    /// standby can put to bed, and the set whose combined refusal proves the
+    /// bank itself is out rather than one line being down.
+    fn sleep_capable(&self) -> Vec<usize> {
+        (0..self.inverters.len())
+            .filter(|index| {
+                self.inverters[*index].policy.primary
+                    && self.inverters[*index].policy.sleep_standby
+            })
+            .collect()
+    }
+
+    /// Whether the periodic probe of a dark plant is open right now: one
+    /// window per `dark_standby_probe_ms`, starting one period after the
+    /// dark instant (the collapse that got us here is itself a measurement —
+    /// the first re-test earns its wait).
+    fn probe_open(&self, now: u64) -> bool {
+        let Some(since) = self.dark_standby else {
+            return false;
+        };
+        let period = self.cfg.dark_standby_probe_ms;
+        if period == 0 {
+            return false;
+        }
+        let elapsed = now.saturating_sub(since);
+        let k = elapsed / period;
+        k >= 1 && elapsed - k * period < DARK_STANDBY_PROBE_HOLD_MS
+    }
+
+    /// Leave dark standby, waking everything through the ordinary wish path.
+    fn leave_dark(&mut self, why: &str) {
+        tracing::info!(reason = why, "dark standby over — waking the primaries");
+        self.dark_standby = None;
+        self.collapse_since = None;
+        self.probe_window = 0;
+        self.probe_ok_since = None;
+    }
+
+    /// The battery-refusal state machine. Entry needs **positive proof of
+    /// refusal** — every sleep-capable primary reporting fresh, awake, and
+    /// (almost) zero delivered watts while `needed` is still asking them for
+    /// power, nothing being absorbed (no sun on their inputs), not the
+    /// charge regime, and all of it sustained past `DARK_STANDBY_CONFIRM_MS`.
+    /// A measurement brownout is deliberately not refusal: nothing enters on
+    /// stale data, and a probe whose unit goes stale leaves immediately — a
+    /// warm plant is the safe error.
+    ///
+    /// Once dark, the latch holds on its own schedule. It ends for: the
+    /// charge window (the night must find every bank ready to take its
+    /// share), the probe measuring the battery answer (`delivered_now`, not
+    /// the smoothed authority — the test window is minutes and the smoother
+    /// is minutes too), sun appearing on a woken unit, or the probe going
+    /// blind. Between probes nothing wakes: the whole point is that a dead
+    /// bank needs no warm bridges.
+    fn tick_dark_standby(&mut self, now: u64, needed: f64) {
+        let sleepers = self.sleep_capable();
+        if let Some(since) = self.dark_standby {
+            let period = self.cfg.dark_standby_probe_ms.max(1);
+            let elapsed = now.saturating_sub(since);
+            let window = elapsed / period;
+            if window != self.probe_window {
+                self.probe_window = window;
+                self.probe_ok_since = None;
+            }
+            let probe_open = self.probe_open(now);
+            let answering = probe_open
+                && sleepers.iter().any(|index| {
+                    let slot = &self.inverters[*index];
+                    !slot.asleep && slot.delivered_now >= DARK_STANDBY_RECOVER_W
+                });
+            if probe_open {
+                self.probe_ok_since = if answering {
+                    Some(self.probe_ok_since.unwrap_or(now))
+                } else {
+                    None
+                };
+            }
+            let sun = sleepers.iter().any(|index| {
+                let slot = &self.inverters[*index];
+                !slot.asleep && slot.solar >= DARK_STANDBY_SUN_W
+            });
+            let answered = self
+                .probe_ok_since
+                .is_some_and(|ok| now.saturating_sub(ok) >= DARK_STANDBY_ANSWER_MS);
+            let blind = probe_open
+                && sleepers.iter().any(|index| {
+                    let slot = &self.inverters[*index];
+                    !slot.asleep && !slot.authority.available()
+                });
+            if self.charging {
+                self.leave_dark("the charge window opened");
+            } else if answered {
+                self.leave_dark("the probe measured the battery answering");
+            } else if sun {
+                self.leave_dark("the sun is out — a dark bridge cannot charge from it");
+            } else if blind {
+                self.leave_dark("the probing unit's measurements went stale — refusal unproven");
+            }
+            return;
+        }
+
+        if self.cfg.dark_standby_probe_ms == 0 || sleepers.is_empty() || self.charging {
+            self.collapse_since = None;
+            return;
+        }
+        let silent_bank = sleepers.iter().all(|index| {
+            let slot = &self.inverters[*index];
+            // Fresh (available) and **awake** — the zero must be measured
+            // here, not inherited frozen from before a sleep — reporting
+            // (almost) no watts in either direction, and no PV to lose by
+            // going dark.
+            slot.authority.available()
+                && !slot.asleep
+                && slot.delivered_now.abs() <= DARK_STANDBY_RECOVER_W
+                // No PV to lose. NaN (a make with no PV register) reads as
+                // "no sun", the same answer `!(NaN >= SUN)` gave: only a
+                // *measured* sun forbids the dark.
+                && (!slot.solar.is_finite() || slot.solar < DARK_STANDBY_SUN_W)
+        });
+        let demanding = needed >= DARK_STANDBY_NEED_W;
+        if silent_bank && demanding {
+            let since = *self.collapse_since.get_or_insert(now);
+            if now.saturating_sub(since) >= DARK_STANDBY_CONFIRM_MS {
+                self.dark_standby = Some(now);
+                self.probe_window = 0;
+                self.probe_ok_since = None;
+                tracing::info!(
+                    probe_period_ms = self.cfg.dark_standby_probe_ms,
+                    needed_w = needed,
+                    "battery refusing across the whole primary group — dark standby, sleeping every bridge"
+                );
+            }
+        } else {
+            self.collapse_since = None;
+        }
+    }
+
     /// True if the full-group rotation parity puts `index` in the lead at any
     /// epoch boundary within `horizon` ms of `now` — including this one.
     /// Predicted on the whole group, never the reporting pool: the wake
@@ -1074,7 +1301,13 @@ impl Allocator {
     /// whose physical effect (resume Generating) takes a minute — that is
     /// exactly why every rule above keeps `SLEEP_BOOT_MARGIN_MS` plus
     /// `standby_wake_before_ms` in hand.
-    fn update_standby(&mut self, now: u64) {
+    fn update_standby(&mut self, now: u64, needed: f64) {
+        // The dark latch decides before any per-slot wish is computed, so a
+        // charge window or an answering probe flips every wish on the same
+        // tick it is noticed.
+        self.tick_dark_standby(now, needed);
+        let dark = self.dark_standby.is_some();
+        let probe_open = self.probe_open(now);
         for index in 0..self.inverters.len() {
             if !self.inverters[index].policy.sleep_standby {
                 continue;
@@ -1095,7 +1328,15 @@ impl Allocator {
                     && self.inverters[i].authority.available()
             });
 
-            let desired = if self.inverters[index].asleep {
+            let desired = if dark {
+                // Dark standby sleeps everything it can — including the lead,
+                // which the ordinary rules exempt, and the last one up, whose
+                // wake-ness the ordinary rules demand. The group-wide
+                // collapse already proved none of them can help; only the
+                // scheduled probe stays up, and it is the rotation-parity
+                // unit, so the probes alternate along with the shifts.
+                !(probe_open && index == self.lead)
+            } else if self.inverters[index].asleep {
                 // Any of these overrides a sleep already issued or in force.
                 !(self.charging
                     || self.engaged
@@ -1136,6 +1377,11 @@ impl Allocator {
     pub fn observe(&mut self, states: &[InverterState], now: u64, dt: f64) {
         for (index, slot) in self.inverters.iter_mut().enumerate() {
             let state = states.get(index).copied().unwrap_or_default();
+            // Raw last measurements, kept current whatever the authority
+            // observer makes of them (dark standby's probe needs the reading
+            // itself, not the smoothed estimate).
+            slot.delivered_now = state.delivered;
+            slot.solar = state.solar;
             // The wake instant matters on its own: a device that has just
             // come back answers the bus a full minute before it produces, so
             // the rotation must not hand it the lead inside that boot window
@@ -1270,7 +1516,7 @@ impl Allocator {
         let covered: f64 = self.inverters.iter().map(|slot| slot.target.max(0.0)).sum();
         self.unmet = (needed - covered).max(0.0);
 
-        self.update_standby(now);
+        self.update_standby(now, needed);
         self.allocation(false)
     }
 
@@ -1380,6 +1626,7 @@ impl Allocator {
             reserve_share,
             absorbed,
             unmet: self.unmet,
+            dark_standby: self.dark_standby.is_some(),
         }
     }
 
@@ -1413,7 +1660,7 @@ impl Allocator {
         }
         self.unmet = 0.0;
 
-        self.update_standby(now);
+        self.update_standby(now, 0.0);
         self.allocation(true)
     }
 
@@ -1457,6 +1704,25 @@ mod tests {
     fn mark_available(alloc: &mut Allocator) {
         let states = vec![fresh(0.0, 0.0); alloc.policies().len()];
         alloc.observe(&states, 0, DT);
+    }
+
+    /// The tandem plant with the sleep feature armed on **both** primaries —
+    /// the shape dark standby acts on. The idle-sleep grace is stretched to
+    /// an hour so nothing sleeps before the bank has provably refused: these
+    /// tests are about refusal, not about a quiet afternoon.
+    fn dark_plant() -> AllocatorConfig {
+        let mut cfg = tandem_plant();
+        cfg.policy_mut("solis").sleep_standby = true;
+        cfg.policy_mut("solis2").sleep_standby = true;
+        cfg.standby_sleep_after_ms = 60 * 60 * 1_000;
+        cfg.dark_standby_probe_ms = 240_000; // longer than the 180 s window
+        cfg
+    }
+
+    /// A primary that answers the bus and refuses the bank: fresh readings,
+    /// zero delivered whatever it was asked for, no PV on the input.
+    fn refused(commanded: f64, asleep: bool) -> InverterState {
+        fresh(commanded, 0.0).with_solar(0.0).with_asleep(asleep)
     }
 
     /// A one-line plant: the inverter follows what it is asked for with a small
@@ -2777,6 +3043,250 @@ mod tests {
             !out.by_id("solis2").unwrap().desired_sleep,
             "a sleeper must never be the plant's only primary"
         );
+    }
+
+    /// A plant where the **bank** refuses, not one line: every sleep-capable
+    /// primary is commanded and measures (almost) zero watts, forever, while
+    /// the demand keeps asking. Once the whole group has been sitting at zero
+    /// watts, sustained, the ordinary rule "keep the lead and the last one up
+    /// warm" is no longer protection, it is 160 W of idling behind a dead
+    /// battery. So dark standby sleeps even the lead, and wakes it — and only
+    /// it, and only on the probe clock — to test the bank with real power.
+    /// Pinned end to end: refuse → confirm → dark (both) → probe wakes the
+    /// parity unit → still no watts → dark again. (Answering probe:
+    /// `a_probe_that_gets_watts_ends_dark_standby`.)
+    #[test]
+    fn a_refusing_bank_goes_dark_and_even_the_lead_sleeps() {
+        let mut alloc = Allocator::new(dark_plant());
+        mark_available(&mut alloc);
+        let mut now = 0u64;
+        let mut out = alloc.idle_allocation();
+        let mut asleep = [false, false];
+        let mut dark_at = 0u64;
+
+        // 1. Demand the bank will not serve, until the learner proves it.
+        while !out.dark_standby && now < 15 * 60 * 1_000 {
+            now += TICK_MS;
+            out = alloc.split(1_500.0, DT, now);
+            let states = vec![
+                refused(out.target("solis"), asleep[0]),
+                refused(out.target("solis2"), asleep[1]),
+                fresh(out.target("solax"), out.target("solax")),
+            ];
+            asleep[0] = out.by_id("solis").unwrap().desired_sleep;
+            asleep[1] = out.by_id("solis2").unwrap().desired_sleep;
+            alloc.observe(&states, now, DT);
+            if out.dark_standby && dark_at == 0 {
+                dark_at = now;
+            }
+        }
+        assert!(
+            out.dark_standby,
+            "sustained group-wide collapse must go dark, stopped at {now}"
+        );
+
+        // 2. Deep in the dark (entry sits at ~5 min, the first probe window
+        //    opens one period later): BOTH group members sleep — the lead
+        //    exemption and the last-one-up exemption are exactly what dark
+        //    standby lifts.
+        for _ in 0..12_000 {
+            now += TICK_MS;
+            out = alloc.split(1_500.0, DT, now);
+            let states = vec![
+                refused(out.target("solis"), asleep[0]),
+                refused(out.target("solis2"), asleep[1]),
+                fresh(out.target("solax"), out.target("solax")),
+            ];
+            asleep[0] = out.by_id("solis").unwrap().desired_sleep;
+            asleep[1] = out.by_id("solis2").unwrap().desired_sleep;
+            alloc.observe(&states, now, DT);
+        }
+        assert!(out.by_id("solis").unwrap().desired_sleep, "the lead too");
+        assert!(out.by_id("solis2").unwrap().desired_sleep);
+        assert!(asleep[0] && asleep[1], "and the devices followed");
+
+        // 3. The probe window: the rotation-parity unit (epoch 0 → solis) is
+        //    woken, and nothing else wakes.
+        let probe_at = dark_at + 240_000 + 100_000;
+        while now < probe_at {
+            now += TICK_MS;
+            out = alloc.split(1_500.0, DT, now);
+            let states = vec![
+                refused(out.target("solis"), asleep[0]),
+                refused(out.target("solis2"), asleep[1]),
+                fresh(out.target("solax"), out.target("solax")),
+            ];
+            asleep[0] = out.by_id("solis").unwrap().desired_sleep;
+            asleep[1] = out.by_id("solis2").unwrap().desired_sleep;
+            alloc.observe(&states, now, DT);
+        }
+        assert!(
+            !out.by_id("solis").unwrap().desired_sleep,
+            "the probe keeps the parity unit up"
+        );
+        assert!(
+            out.by_id("solis2").unwrap().desired_sleep,
+            "and nothing else wakes"
+        );
+        assert!(out.dark_standby, "an unanswered probe does not end the dark");
+
+        // 4. The window closes unanswered: back down, until the next probe.
+        let close_at =
+            dark_at + 240_000 + DARK_STANDBY_PROBE_HOLD_MS + 20_000;
+        while now < close_at {
+            now += TICK_MS;
+            out = alloc.split(1_500.0, DT, now);
+            let states = vec![
+                refused(out.target("solis"), asleep[0]),
+                refused(out.target("solis2"), asleep[1]),
+                fresh(out.target("solax"), out.target("solax")),
+            ];
+            asleep[0] = out.by_id("solis").unwrap().desired_sleep;
+            asleep[1] = out.by_id("solis2").unwrap().desired_sleep;
+            alloc.observe(&states, now, DT);
+        }
+        assert!(
+            out.by_id("solis").unwrap().desired_sleep,
+            "an unanswered probe goes back to the dark"
+        );
+        assert!(out.dark_standby);
+    }
+
+    /// The other side of the probe: the battery answers — real watts sustained
+    /// — and dark standby ends at once: the plant warms up and the ordinary
+    /// fill takes over again (the woken lead is commanded, the sleeping
+    /// sibling is being woken by the normal rules).
+    #[test]
+    fn a_probe_that_gets_watts_ends_dark_standby() {
+        let mut alloc = Allocator::new(dark_plant());
+        mark_available(&mut alloc);
+        let mut now = 0u64;
+        let mut out = alloc.idle_allocation();
+        let mut asleep = [false, false];
+        let mut dark_at = 0u64;
+
+        while !out.dark_standby && now < 15 * 60 * 1_000 {
+            now += TICK_MS;
+            out = alloc.split(1_500.0, DT, now);
+            let states = vec![
+                refused(out.target("solis"), asleep[0]),
+                refused(out.target("solis2"), asleep[1]),
+                fresh(out.target("solax"), out.target("solax")),
+            ];
+            asleep[0] = out.by_id("solis").unwrap().desired_sleep;
+            asleep[1] = out.by_id("solis2").unwrap().desired_sleep;
+            alloc.observe(&states, now, DT);
+            if out.dark_standby {
+                dark_at = now;
+                break;
+            }
+        }
+        assert!(out.dark_standby, "precondition: dark");
+
+        // The probe opens and this time the woken unit delivers 300 W.
+        let answer_at = dark_at + 240_000 + 100_000;
+        while now < answer_at {
+            now += TICK_MS;
+            out = alloc.split(1_500.0, DT, now);
+            let states = vec![
+                refused(out.target("solis"), asleep[0]),
+                refused(out.target("solis2"), asleep[1]),
+                fresh(out.target("solax"), out.target("solax")),
+            ];
+            asleep[0] = out.by_id("solis").unwrap().desired_sleep;
+            asleep[1] = out.by_id("solis2").unwrap().desired_sleep;
+            alloc.observe(&states, now, DT);
+        }
+        let deadline = now + 120_000;
+        while out.dark_standby && now < deadline {
+            now += TICK_MS;
+            out = alloc.split(1_500.0, DT, now);
+            // The woken unit answers everything it is asked: a battery back
+            // in service, not a half-refusal.
+            let states = vec![
+                fresh(out.target("solis"), out.target("solis"))
+                    .with_solar(0.0)
+                    .with_asleep(asleep[0]),
+                refused(out.target("solis2"), asleep[1]),
+                fresh(out.target("solax"), out.target("solax")),
+            ];
+            asleep[0] = out.by_id("solis").unwrap().desired_sleep;
+            asleep[1] = out.by_id("solis2").unwrap().desired_sleep;
+            alloc.observe(&states, now, DT);
+        }
+        assert!(
+            !out.dark_standby,
+            "watts from the probe end the dark, at {now} (dark was {dark_at})"
+        );
+        assert!(!asleep[0], "the answering lead stays up");
+        assert!(
+            out.by_id("solis").unwrap().target > 100.0,
+            "and is commanded again: {}",
+            out.by_id("solis").unwrap().target
+        );
+        // Beyond this instant the ordinary policy rules: the plant answers,
+        // the reserve state machine re-decides on its own hysteresis, and the
+        // sibling follows whichever of those wants it up next — all pinned
+        // by the standby tests above.
+    }
+
+    /// The charge regime outranks the dark latch outright: whatever the
+    /// learner concluded about refusal, the Go window must find **every**
+    /// bank awake and ready to take its share of the cheap power. One charge
+    /// tick clears the latch and every wish.
+    #[test]
+    fn the_charge_window_lifts_the_dark_latch() {
+        let mut alloc = Allocator::new(dark_plant());
+        mark_available(&mut alloc);
+        let mut now = 0u64;
+        let mut out = alloc.idle_allocation();
+        let mut asleep = [false, false];
+        while !out.dark_standby && now < 15 * 60 * 1_000 {
+            now += TICK_MS;
+            out = alloc.split(1_500.0, DT, now);
+            let states = vec![
+                refused(out.target("solis"), asleep[0]),
+                refused(out.target("solis2"), asleep[1]),
+                fresh(out.target("solax"), out.target("solax")),
+            ];
+            asleep[0] = out.by_id("solis").unwrap().desired_sleep;
+            asleep[1] = out.by_id("solis2").unwrap().desired_sleep;
+            alloc.observe(&states, now, DT);
+        }
+        assert!(out.dark_standby, "precondition: dark");
+
+        now += TICK_MS;
+        let out = alloc.split_charge(DT, now);
+        assert!(!out.dark_standby, "the window ends the latch on the spot");
+        assert!(!out.by_id("solis").unwrap().desired_sleep);
+        assert!(!out.by_id("solis2").unwrap().desired_sleep);
+    }
+
+    /// Entry needs the collapse to be **proven and total**: a unit that is
+    /// happily answering is not refusing, and a plant running on one healthy
+    /// primary plus a sick sibling never goes dark — the sick one sleeps by
+    /// the ordinary idle rules (or stays warm because it is the only one up),
+    /// and the healthy one keeps working. Only the whole group lying on the
+    /// floor together is the bank's verdict, not anybody's bad afternoon.
+    #[test]
+    fn a_plant_that_is_answering_never_goes_dark() {
+        let mut alloc = Allocator::new(dark_plant());
+        mark_available(&mut alloc);
+        let mut now = 0u64;
+        let mut ever_dark = false;
+        for _ in 0..(12 * 60 * 1000 / TICK_MS as u32) {
+            now += TICK_MS;
+            let out = alloc.split(1_500.0, DT, now);
+            // The lead serves everything; the sibling idles at its ceiling.
+            let states = vec![
+                fresh(out.target("solis"), out.target("solis")).with_solar(0.0),
+                fresh(0.0, 0.0).with_solar(0.0),
+                fresh(out.target("solax"), out.target("solax")),
+            ];
+            alloc.observe(&states, now, DT);
+            ever_dark |= out.dark_standby;
+        }
+        assert!(!ever_dark, "one answering primary rules the refusal out");
     }
 
     /// The owner's rule for the Octopus Go window (2026-11-30): the night

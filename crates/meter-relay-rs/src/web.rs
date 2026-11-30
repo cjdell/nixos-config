@@ -416,6 +416,7 @@ mod tests {
                 soc: 55.0,
                 total_discharge_limit: 5_100.0,
                 total_charge_limit: 4_600.0,
+                dark_standby: false,
             },
             lab_solar_power: 42.0,
             use_octopus_go: true,

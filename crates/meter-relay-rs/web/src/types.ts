@@ -121,6 +121,13 @@ export interface ReserveTelemetry {
   soc: number;
   total_discharge_limit: number;
   total_charge_limit: number;
+  /**
+   * Battery-refusal dark standby: every sleep-capable primary collapsed and
+   * refused, so the plant sleeps even the lead and probes the bank on a
+   * timer. A dark plant is idle on purpose, not idle because nothing is
+   * wrong.
+   */
+  dark_standby: boolean;
 }
 
 export interface StatusSnapshot {

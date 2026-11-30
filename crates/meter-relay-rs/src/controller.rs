@@ -79,6 +79,7 @@ impl InverterRuntime {
         InverterState::new(self.controller.target(), self.driver.control_power(), fresh)
             .with_soc(soc)
             .with_asleep(self.driver.is_asleep())
+            .with_solar(self.driver.readings().solar_power.unwrap_or(f64::NAN))
     }
 }
 
@@ -647,6 +648,7 @@ impl Controller {
                     soc: reserve_soc,
                     total_discharge_limit: allocation.total_discharge_limit,
                     total_charge_limit: allocation.total_charge_limit,
+                    dark_standby: allocation.dark_standby,
                 },
                 lab_solar_power: *self.lab_solar_power.lock().unwrap(),
                 use_octopus_go: self.use_octopus_go.load(Ordering::Relaxed),
@@ -1002,6 +1004,7 @@ fn initial_snapshot(law: &Arc<Mutex<ControlLaw>>, cfg: &Config) -> StatusSnapsho
             soc: 0.0,
             total_discharge_limit: 0.0,
             total_charge_limit: 0.0,
+            dark_standby: false,
         },
         lab_solar_power: 0.0,
         use_octopus_go: false,

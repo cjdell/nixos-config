@@ -433,6 +433,14 @@ function ReservePanel(props: { reserve: ReserveTelemetry; inverters: InverterTel
           <span class={`reserve-badge ${props.reserve.state}`}>
             {RESERVE_LABEL[props.reserve.state]}
           </span>
+          {props.reserve.dark_standby && (
+            <span
+              class="badge warn"
+              title="The bank refused every command, so the plant put its own bridges to sleep — even the lead — and wakes one on a timer to probe. Idle on purpose."
+            >
+              dark standby
+            </span>
+          )}
           <span class="panel-sub">
             <Tip down text={RESERVE_DETAIL[props.reserve.state]} />
           </span>

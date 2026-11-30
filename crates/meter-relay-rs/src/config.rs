@@ -491,6 +491,10 @@ impl Config {
                 "MR_STANDBY_WAKE_BEFORE_MS",
                 defaults.standby_wake_before_ms,
             )?,
+            dark_standby_probe_ms: millis(
+                "MR_DARK_STANDBY_PROBE_MS",
+                defaults.dark_standby_probe_ms,
+            )?,
             // The plant's priority order is the inverter list's order.
             inverters: inverters.iter().map(|inv| inv.policy.clone()).collect(),
         };

@@ -767,6 +767,51 @@ the wake is demanded and written on the next 5 s pass); `MR_LEAD_ROTATE_MS`
 back to `"3600000"` restores hourly; `inverters.rs`'s `power_ctrl` is the
 43007 constant in one place.
 
+### Battery-refusal dark standby: an empty bank gets no warm bridges (2026-11-30, evening)
+
+Two hours after the sleep feature shipped, the bank ran out and the plant
+exposed the gap in it: **the ordinary sleep rules deliberately refuse to
+sleep anything while the reserve is engaged or a member is being commanded
+load** — protections that are right for a brownout or an overflow, and wrong
+for an empty battery. Live at 19:5x: solis1's learned authority collapsed to
+**234 W** (the learner's own measurement of "the battery refuses"), solis2
+led with **766 W commanded against −49 W delivered**, solax sat at its 20 %
+SOC floor, `unmet` pinned at 1441 W — and all three inverters Generating,
+warm, ~160 W between them, for hours, until the Go window. The engagement
+rule had even *woken* solis1 out of a sleep that was doing fine.
+
+**Dark standby** inverts the rule exactly where the evidence justifies it.
+The entry signal is the **measured flow, not the learned authority** — and
+the tests earned that distinction: a collapsed estimate does not stay
+collapsed, because the loop commands whatever its own estimate says, so
+`delivered + margin < commanded` keeps losing the chase and `value` chases
+its floor back up at the relax rate, oscillating past any fixed collapse
+threshold. Watts are the honest witness. So: when **every sleep-capable
+primary** is reporting fresh, awake, and **(almost) zero delivered watts
+while `needed` is still asking for power** (≤ 120 W either direction), with
+no sun on their PV inputs and the charge regime closed, sustained **5
+minutes**, the plant sleeps **everything it can — including the lead and the
+last one up**, the two exemptions the ordinary rules insist on. Between
+probes nothing wakes; a dead bank needs no warm bridges.
+
+| | |
+| --- | --- |
+| Probe | one unit per period (`MR_DARK_STANDBY_PROBE_MS`, 30 min live; `0` disables dark standby entirely): the **rotation-parity** unit, so the probe duty alternates along with the shifts. It wakes ~10 min after entering the dark, runs a 3-minute window: ~90 s of boot, then the collapsed loops command it its own floor (~150 W) and read the battery register. |
+| Answers that end it | **sustained watts** (`delivered_now ≥ 120 W` for 5 s — the raw measurement, not the smoothed authority, which is far too slow for a 3-minute test), **sun** (≥ 50 W on a woken primary's PV input — a dark bridge cannot charge from the sun, and the probe is also how a dark plant notices morning), **a stale probe** (refusal unproven → warm plant is the safe error), or **the Go window opening** (the night charge must find every bank ready — one charge tick clears the latch outright). |
+| No answer | the window closes, the wish flips back, and the next probe earns its 30 min. |
+| What it can't sleep | the Solax — no documented remote on/off on that make — so an empty bank still leaves the little reserve warm; its standby draw is the remaining waste. |
+| Safety | entry requires **fresh** data on every primary (a measurement blackout is never refusal) and every one of them *awake* (the zero must be measured here, not inherited frozen from before a sleep), one answering primary rules it out (`a_plant_that_is_answering_never_goes_dark`), and the whole group must sit at zero watts for a full 5 min (start-up races and BMS blips do not get a plant put to bed). The authority freeze that comes with sleeping a unit is the same one the rotation already trusts, and on release the woken members re-enter through the start-up grace like any wake. |
+
+Pins: `a_refusing_bank_goes_dark_and_even_the_lead_sleeps` (collapse → dark
+→ probe → no watts → dark again), `a_probe_that_gets_watts_ends_dark_standby`
+(→ the plant commands the woken lead and wakes the sibling),
+`the_charge_window_lifts_the_dark_latch`, `a_plant_that_is_answering_never_goes_dark`.
+
+Telemetry: `reserve.dark_standby` on `/api/status`, and the dashboard's
+Reserve panel grows a **dark standby** badge — idle on purpose, not idle
+because something is broken. Revert: `MR_DARK_STANDBY_PROBE_MS = "0"` (an
+already-dark plant wakes on the next tick the latch reads disabled).
+
 ### Proving the command path, and what solis2 will not do (2026-11-28 afternoon)
 
 Two things were true at once and needed separating: the plant **can** command

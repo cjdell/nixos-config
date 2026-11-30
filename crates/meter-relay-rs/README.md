@@ -274,6 +274,18 @@ command before sleeping, `MR_STANDBY_WAKE_BEFORE_MS` (300000) plus a fixed
 while the reserve is engaged or waking, never the lead, never the last
 reporting primary; a sleeper counts as zero authority while it is off.
 
+Battery-refusal dark standby: when **every** sleep-capable primary is
+reporting fresh, awake, and (almost) zero delivered watts while `needed` is
+still asking them for power, sustained 5 minutes with no sun on their PV
+inputs, the rules flip — the plant sleeps even the lead and the last one up,
+and wakes the rotation-parity unit every `MR_DARK_STANDBY_PROBE_MS` (1800000;
+`0` disables dark standby) for a 3-minute measured probe. (The entry signal
+is the measured watts, not the learned authority: a collapsed estimate
+relaxes back up whenever the loop commands to it, so it oscillates; the
+flow itself is the witness.) Sustained watts, sun, a stale probe, or the
+charge window ending the latch all wake it; a measurement blackout never
+enters it.
+
 The plant itself is `MR_INVERTERS` (default `solis,solax`, in priority order),
 and each entry takes `MR_<ID>_*` overrides — `<ID>` is the id uppercased, so the
 existing `MR_SOLIS_*` / `MR_SOLAX_*` names keep working unchanged:
