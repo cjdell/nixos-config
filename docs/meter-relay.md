@@ -796,14 +796,16 @@ probes nothing wakes; a dead bank needs no warm bridges.
 
 | | |
 | --- | --- |
-| Probe | one unit per period (`MR_DARK_STANDBY_PROBE_MS`, 30 min live; `0` disables dark standby entirely): the **rotation-parity** unit, so the probe duty alternates along with the shifts. It wakes ~10 min after entering the dark, runs a 3-minute window: ~90 s of boot, then the collapsed loops command it its own floor (~150 W) and read the battery register. |
+| Probe | one unit per period (`MR_DARK_STANDBY_PROBE_MS`, 30 min live; `0` disables dark standby entirely): the **rotation-parity** unit, so the probe duty alternates along with the shifts. It wakes ~10 min after entering the dark, runs a 3-minute window: ~90 s of boot, then the collapsed loops command it — **at probe scale only (`DARK_PROBE_CAP_W` = 300 W hard cap while the latch holds)** — and read the battery register. The cap exists because the *authority* is not a safe number here: a sleeper's estimate is either frozen at pre-dark or climbing back up the re-probe ladder toward full rating (the ladder's whole job is re-finding capacity on a silent plant), and 2026-11-30 22:16 proved what that means when the probe's bank sag-answered and released the latch: the plant drove **2970 W into the sagging pack** (nudge 913 W, owner watched the voltage drop) before the BMS cut it. 300 W is above the 120 W answer threshold with headroom, and survivable depth-of-discharge even when the answer is a fluke. |
 | Answers that end it | **sustained watts** (`delivered_now ≥ 120 W` for 5 s — the raw measurement, not the smoothed authority, which is far too slow for a 3-minute test), **sun** (≥ 50 W on a woken primary's PV input — a dark bridge cannot charge from the sun, and the probe is also how a dark plant notices morning), **a stale probe** (refusal unproven → warm plant is the safe error), or **the Go window opening** (the night charge must find every bank ready — one charge tick clears the latch outright). |
 | No answer | the window closes, the wish flips back, and the next probe earns its 30 min. |
 | What it can't sleep | the Solax — no documented remote on/off on that make — so an empty bank still leaves the little reserve warm; its standby draw is the remaining waste. |
 | Safety | entry requires **fresh** data on every primary (a measurement blackout is never refusal) and every one of them *awake* (the zero must be measured here, not inherited frozen from before a sleep), one answering primary rules it out (`a_plant_that_is_answering_never_goes_dark`), and the whole group must sit at zero watts for a full 5 min (start-up races and BMS blips do not get a plant put to bed). The authority freeze that comes with sleeping a unit is the same one the rotation already trusts, and on release the woken members re-enter through the start-up grace like any wake. |
 
 Pins: `a_refusing_bank_goes_dark_and_even_the_lead_sleeps` (collapse → dark
-→ probe → no watts → dark again), `a_probe_that_gets_watts_ends_dark_standby`
+→ probe → no watts → dark again, **including the 22:16 shape: a ladder that
+climbed the sleeper's estimate to rating must still only ever command the
+probe 300 W**), `a_probe_that_gets_watts_ends_dark_standby`
 (→ the plant commands the woken lead and wakes the sibling),
 `the_charge_window_lifts_the_dark_latch`, `a_plant_that_is_answering_never_goes_dark`.
 
@@ -811,6 +813,38 @@ Telemetry: `reserve.dark_standby` on `/api/status`, and the dashboard's
 Reserve panel grows a **dark standby** badge — idle on purpose, not idle
 because something is broken. Revert: `MR_DARK_STANDBY_PROBE_MS = "0"` (an
 already-dark plant wakes on the next tick the latch reads disabled).
+
+**Same evening, 22:16–22:21, two more live lessons** (both shipped in one
+follow-up commit before the charge window):
+
+- **22:16 — the probe must command probe scale.** The sagging bank
+  sag-answered a probe (≥ 120 W for 5 s → a correct release), the latch
+  dropped, and the plant instantly handed solis2 **2970 W** — because what
+  a loop commands is its *learned authority*, and a sleeping unit's
+  estimate is either frozen at pre-dark or re-climbing the re-probe ladder
+  toward full rating (the ladder's entire job is re-finding capacity on a
+  silent plant — exactly the wrong instinct against an empty battery).
+  Owner watched the pack voltage drop; the relay's force-target API held
+  solis2 at 0 while the fix built. Fix: `DARK_PROBE_CAP_W` = 300 W hard cap
+  on every sleep-capable primary's discharge (fill, `limits()`,
+  `primary_discharge_limit()`, and the telemetry's limit figure) **while
+  the latch holds**; pinned by pushing a test sleeper's ladder to 3000 W
+  and asserting the probe still only gets 300.
+- **22:21 — the latch must be able to re-form around a bridge that died.**
+  solis1 vanished from the stats bus while remote-off (every wake write
+  timing out) *after* the latch released, and entry then demanded every
+  sleeper awake-and-measured — so it could never re-form and the punching
+  lead sat warm forever. Both Solises hang off **one BMS**: an awake member
+  measured refusing *proves* the refusal for the off ones. Entry now needs
+  one **witness** (awake, fresh, zero watts, no sun) plus every other
+  sleep-capable member simply *off*; a sleeper's ordinary "wake because
+  the reserve is engaged" wish is exempted while that same sleeper is
+  unreachable (its absence is already excluded from the limits — babysitting
+  it is pure loss, and this stops the 8 s write-retry storm against a dead
+  bus); and the probe-designation fallback prefers **reachable** members
+  (`fresh_now`) over the parity unit, so the probe goes to the bridge whose
+  wake writes actually land. Pinned by
+  `an_unreachable_sleeping_sibling_does_not_block_the_latch_refusing_member_needs`.
 
 ### Proving the command path, and what solis2 will not do (2026-11-28 afternoon)
 

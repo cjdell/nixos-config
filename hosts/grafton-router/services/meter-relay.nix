@@ -156,7 +156,10 @@ let
     # watts while `needed` keeps asking — sustained 5 min — and from then on
     # warm standby is pure loss, so the rules flip: even the lead and the
     # last-one-up sleep, and one unit (the rotation-parity one, so the probes
-    # rotate too) wakes every period below for a 3-minute measured probe.
+    # rotate too) wakes every period below for a 3-minute measured probe,
+    # hard-capped at 300 W while the latch holds (a sleeper's learned
+    # authority is frozen or re-climbing toward its rating — the 22:16 probe
+    # drove 2970 W into the sagging bank before DARK_PROBE_CAP_W existed).
     # (Not the learned authority: a collapsed estimate chases its own floor
     # back up while the loop commands whatever it estimates, so it oscillates
     # — the entry signal is the watts themselves.) Sustained watts, sun on

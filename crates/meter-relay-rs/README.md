@@ -274,17 +274,23 @@ command before sleeping, `MR_STANDBY_WAKE_BEFORE_MS` (300000) plus a fixed
 while the reserve is engaged or waking, never the lead, never the last
 reporting primary; a sleeper counts as zero authority while it is off.
 
-Battery-refusal dark standby: when **every** sleep-capable primary is
-reporting fresh, awake, and (almost) zero delivered watts while `needed` is
-still asking them for power, sustained 5 minutes with no sun on their PV
-inputs, the rules flip — the plant sleeps even the lead and the last one up,
+Battery-refusal dark standby: when the **bank itself** refuses — at least one
+sleep-capable primary measured fresh, awake, and (almost) zero delivered
+watts while `needed` is still asking it for power, every other sleep-capable
+member already off or measured refusing too (shared BMS: one witness proves
+the refusal for the sleepers, so a bridge the bus cannot even reach never
+blocks the latch), sustained 5 minutes with no sun on awake members' PV
+inputs — the rules flip — the plant sleeps even the lead and the last one up,
 and wakes the rotation-parity unit every `MR_DARK_STANDBY_PROBE_MS` (1800000;
-`0` disables dark standby) for a 3-minute measured probe. (The entry signal
-is the measured watts, not the learned authority: a collapsed estimate
-relaxes back up whenever the loop commands to it, so it oscillates; the
-flow itself is the witness.) Sustained watts, sun, a stale probe, or the
-charge window ending the latch all wake it; a measurement blackout never
-enters it.
+`0` disables dark standby) for a 3-minute measured probe, **capped to 300 W
+while the latch holds** (`DARK_PROBE_CAP_W` — a sleeper's learned authority
+is either frozen at pre-dark or re-climbing its re-probe ladder toward full
+rating, and that is not a number to command an empty battery with; see the
+22:16 trace in `docs/meter-relay.md`). (The entry signal is the measured
+watts, not the learned authority: a collapsed estimate relaxes back up
+whenever the loop commands to it, so it oscillates; the flow itself is the
+witness.) Sustained watts, sun, a stale probe, or the charge window ending
+the latch all wake it; a measurement blackout never enters it.
 
 The plant itself is `MR_INVERTERS` (default `solis,solax`, in priority order),
 and each entry takes `MR_<ID>_*` overrides — `<ID>` is the id uppercased, so the
