@@ -598,35 +598,41 @@ let
   mmprojDefault = "/home/cjdell/Models/mmproj-Qwen3.8-Flash-Next-BF16.gguf";
   mmproj = m.mmproj or mmprojDefault;
 
-  # 393216 = 1.5x the model's native 262144 window, raised from it on
-  # 2026-10-15 because live traffic reached 211,459 tokens (81% of 256K).
-  # Measured ceilings for this box (94 GB RAM, 32 GB R9700) are in
-  # docs/strata.md.  Two things make the step up cheap here:
-  #   * VRAM cost is ZERO. With --kv-resident 32768 only 32768 cells per QSA
-  #     layer live in VRAM whatever --max-context is (the log line is
-  #     "KV streaming: 32768 of 262144 cells per QSA layer in VRAM, the K/V in
-  #     3.09 GiB of pinned RAM"), and the expert cache is sized off *free*
-  #     VRAM, so a bigger context neither needs VRAM nor steals expert slots.
-  #   * the int8 KV is allocated up front at max-context and lives in host
-  #     RAM: 12 QSA layers x 1056 B = 12,672 B/token, so 3.09 GiB at 262144 ->
-  #     4.64 GiB here (+1.55). Box-used goes ~58.5 -> ~60 GiB of 94. (The
-  #     13.7 KB/token figure quoted in docs/strata.md counts the draft layer;
-  #     12,672 B/token is what reproduces the engine's own 3.09 GiB.)
-  # What it DOES cost: YaRN. The GGUF carries qwen4exp.context_length and NO
-  # rope.scaling.type, and the engine's default is "the model file's rope keys,
-  # else none" - so raising --max-context alone is raw 1.5x *extrapolation*
-  # with no warning. The --rope-scaling yarn / --rope-scale 1.5 pair in
-  # engineArgs below is MANDATORY, not tuning (--yarn-orig-ctx already defaults
-  # to 262144). YaRN rescales every position, so it changes the 0-262144 region
-  # we run 100% of traffic in, and "K in the cache is post-RoPE, so one run one
-  # scaling" - it is fixed at startup and no A/B within a run is possible.
-  # Prefill falls off with depth (measured on IQ3_S: 1393 t/s at 121K, 1184 at
-  # 255K, 728 at 486K, 376 at 931K; ingest ~ depth^1.75), which INTERPOLATES to
-  # ~870 t/s / ~7.4 min for a full fresh 384K prompt - unmeasured here, and it
-  # only applies to prompts that actually go past 262144, never to the 60-210K
-  # requests we actually serve. 524288 was rejected: 2x YaRN and ~11 min.
-  # (Flash-Next; own-path entries carry their own context - the models map.)
-  flashContext = 393216;
+  # 262144 = the model's native trained window. REVERTED from 393216 on
+  # 2026-11-30 to get the YaRN tax off every request: the 384K window existed
+  # only as 1.5x YaRN, and YaRN rescales EVERY position, so 100% of traffic -
+  # including 2K-token requests - ran on interpolated geometry to keep a deep
+  # band (262-384K) alive that 9.4% of requests used (max 376,805 over the
+  # 79,753-request log of that era). Owner's call: quality over raw depth -
+  # long sessions get COMPRESSED instead, and compression is now cheap: engine
+  # 0.1.70 reads fresh prompts of 20K-231K at 2,925-3,210 tok/s (measured live
+  # in /var/lib/strata/strata.log the day of the revert; the 1184 t/s at 255K
+  # in docs/strata.md is the 2026-10-04 IQ3_S/old-engine figure, stale ~2.6x).
+  # ~32 s to re-read 100K compressed tokens. opencode picks the new limit up
+  # by itself: users/cjdell/opencode/plugins/auto-context.ts sets the context
+  # limit from meta.n_ctx on /models, so its auto-compress fires below 262144
+  # within its 60 s poll - but any client with a hardcoded 384K must be
+  # re-pointed or it starts hitting window-edge rejections.
+  # History in case the trade is revisited: raised to 393216 on 2026-10-15
+  # when traffic hit 211,459 (81% of the window). Its costs were small: VRAM
+  # ZERO with --kv-resident 32768 (only 32768 cells/layer resident whatever
+  # --max-context is; the expert cache is sized off *free* VRAM), int8 KV at
+  # 12,672 B/token (12 QSA layers x 1056 B; docs/strata.md's 13.7 KB/token
+  # counts the draft layer) = 3.09 GiB at 262144 -> 4.64 at 393216, box-used
+  # ~58.5 -> ~60 GiB of 94. The one thing that is NOT small is the rope
+  # geometry, and "K in the cache is post-RoPE, so one run one scaling" - it
+  # is fixed at startup and no A/B within a run is possible.
+  # The --rope-scaling yarn / --rope-scale pair in engineArgs is now emitted
+  # only for ctx > 262144 and is MANDATORY there, not tuning: the GGUF carries
+  # qwen4exp.context_length and NO rope.scaling.type, so a raised --max-context
+  # without it is raw extrapolation with no warning (--yarn-orig-ctx defaults
+  # to 262144). At any ctx past that the scale is derived as ctx/262144.
+  # 524288 was rejected then and stays rejected: 2x YaRN.
+  # (Flash-Next; own-path entries carry their own context - the models map.
+  # coder-iq1m carries no `context` of its own, so it follows flashContext too
+  # - the conditional rope flag is also what keeps the IQ1_M pack from ever
+  # inheriting a YaRN rescale it never needed.)
+  flashContext = 262144;
   context = m.context or flashContext;
 
   # Mirrors setup.py's args for the 2-shard native IQ3_XXS pack (setup.py:4224),
@@ -675,15 +681,21 @@ let
         mtpDir
         "--max-context"
         (toString ctx)
-        # Required by the 393216 above - see the comment there. The engine reads
-        # rope scaling from the model file first and this GGUF declares none, so
-        # without these two flags the extra 131072 tokens are pure extrapolation.
-        # Confirm it engaged in /var/lib/strata/strata.log:
-        #   "rope scaling yarn, factor 1.5 (freq_scale ..., mscale ...), --max-context 393216 against a trained context of 262144"
+      ]
+      # YaRN only when the window exceeds the trained 262144 (see flashContext:
+      # live ctx is 262144 and this is EMPTY by design - the point of the
+      # 2026-11-30 revert was to stop rescaling positions we never need to).
+      # Where it does fire it is MANDATORY, not tuning: the GGUF declares no
+      # rope scaling, so a raised ctx without this pair is raw extrapolation.
+      # Confirm it engaged in /var/lib/strata/strata.log when non-empty:
+      #   "rope scaling yarn, factor <scale> (freq_scale ..., mscale ...), --max-context <N> against a trained context of 262144"
+      ++ lib.optionals (ctx > 262144) [
         "--rope-scaling"
         "yarn"
         "--rope-scale"
-        "1.5"
+        (toString (ctx / 262144))
+      ]
+      ++ [
         "--kv"
         "int8"
         "--kv-resident"
@@ -1128,8 +1140,9 @@ let
   # DFlash2 drafts (generate.cpp:6850: an explicit --draft dflash2 + --batch
   # pair turns STRATA_BATCH_DF2 on per card - ours does; STRATA_BATCH_DF2=0
   # opts out). The pinned-RAM side is the one to watch here: with KV streaming
-  # each slot's whole-KV cache takes pinned RAM, ~4.9 GiB at our 393216 ctx,
-  # and this box has a -cram OOM history. Analysis + measurements:
+  # each slot's whole-KV cache takes pinned RAM, ~3.3 GiB at our 262144 ctx
+  # (was ~4.9 at the 393216 era), and this box has a -cram OOM history.
+  # Analysis + measurements:
   # docs/strata-batching.md.
   #
   # OWN-PATH exception (Qwen3.6): `"parallel"` there means serve's own-path
