@@ -232,6 +232,23 @@ systemctl status meter-relay && journalctl -u meter-relay -f
   10 W (`crates/meter-relay-rs/CONTROL-DESIGN.md` §2); the regression is
   `a_slow_charging_plant_is_not_throttled_to_its_own_lag`. A relay restart still
   clears a collapsed estimate as a stopgap.
+- **A load step is not a refusal — but the estimator used to think it was
+  (fixed 2026-11-30).** With the kitchen running, the load falls and the
+  command cuts to a few hundred watts, the inverters start coasting down, and
+  then an oven or kettle steps on: the command jumps while delivery is still
+  *falling* from the previous, lower command. The refusal clock started on the
+  gap, delivery could not beat the peak it was falling *from* within the 3 s
+  confirm, and `AuthorityLimit` collapsed to `delivered + 150 W` — **991 W on a
+  3.6 kW Solis**, at exactly the moment the house needed it. The plant then
+  recovered at 60 W/s (~24 s for that gap) and imported ~2 kW throughout.
+  `observe` now restarts the refusal clock when the command rises faster than
+  twice the probe rate (`AUTHORITY_STEP_RATE_W_PER_S`, 120 W/s), so a new
+  demand gets the same ramp window a startup command gets, while a silent plant
+  during the 60 W/s probe still collapses. Replaying that hour's 100 Hz Solis
+  trace through the estimator: 27 collapses → 7, all within 130 W of the
+  ceiling. Regressions:
+  `a_load_step_after_a_coast_down_does_not_collapse_the_estimate`,
+  `a_refusal_during_the_probe_still_collapses`.
 - **The main bank still has no discharge floor, and `MR_SOLIS_MIN_SOC` will not
   give it one.** The Solis exposes no SOC register, so the relay cannot see the
   pack's state of charge at all (`"percentage": null`); it discharges until the

@@ -76,6 +76,29 @@ const AUTHORITY_EARN_MIN_W: f64 = 20.0;
 const AUTHORITY_GRACE_MS: u64 = 15_000;
 /// How fast a collapsed authority estimate may probe back up (W/s).
 const AUTHORITY_RELAX_W_PER_S: f64 = 60.0;
+/// A command that rises faster than this is a **new demand**, not the estimate's
+/// own probe, and the refusal clock is restarted for it (W/s).
+///
+/// This is the fix for the 2026-11-30 field failure, which is what a kitchen
+/// actually looks like: the load falls, the central loop cuts the command to a
+/// few hundred watts and the inverters start coasting down; then the oven or
+/// kettle steps on, the command jumps towards full authority while the delivery
+/// is still *falling* from the old, lower command. The old rule started the
+/// refusal clock the moment the gap appeared, the delivery could not exceed the
+/// peak it was falling *from* inside the confirm window, and the estimate
+/// collapsed to `delivered + 150 W` — measured at 991 W on a 3.6 kW unit,
+/// 2.6 kW of authority lost at exactly the moment the house needed it. It then
+/// clawed back at `AUTHORITY_RELAX_W_PER_S`, which is 24 s for that gap, so the
+/// grid imported ~2 kW throughout (14:04:38→14:05:24). Replaying the hour's
+/// 100 Hz command/measurement traces through this rule cuts the meaningful
+/// collapses from 27 to 7 (the 7 are all near the ceiling, ≤130 W low).
+///
+/// The threshold must stay clearly **above** `AUTHORITY_RELAX_W_PER_S`: the
+/// estimate's own probe raises the command at exactly that rate, and a plant
+/// that refuses during the probe must still collapse (see
+/// `a_refusal_during_the_probe_still_collapses`). At 2× the probe rate a real
+/// step (hundreds of W/s) is unmistakable.
+const AUTHORITY_STEP_RATE_W_PER_S: f64 = 2.0 * AUTHORITY_RELAX_W_PER_S;
 /// Delivery must rise by at least this much inside a deficit run for the gap to
 /// count as the plant *catching up* rather than refusing (W).
 ///
@@ -426,6 +449,9 @@ struct AuthorityLimit {
     /// delivery keeps rising past this the gap is the plant following a moving
     /// command, not a refusal.
     deficit_baseline: f64,
+    /// The command seen on the previous tick, for spotting a *step* (a new
+    /// demand) as opposed to the estimate's own slow probe.
+    prev_commanded: f64,
     /// Until this time a gap is a ramp, not a refusal (see AUTHORITY_GRACE_MS).
     grace_until: u64,
     /// Highest command the re-probe ladder has reached since the plant last
@@ -446,6 +472,7 @@ impl AuthorityLimit {
             deficit_since: None,
             hold_until: 0,
             deficit_baseline: 0.0,
+            prev_commanded: 0.0,
             grace_until: 0,
             reprobe_high: 0.0,
             reprobe_at: 0,
@@ -495,6 +522,20 @@ impl AuthorityLimit {
         // only just handed: keep the stall clock pushed out and track where its
         // delivery has got to, but draw no conclusion from the gap.
         if now < self.grace_until {
+            self.deficit_since = Some(now);
+            self.deficit_baseline = delivered;
+        }
+
+        // A command that rose materially faster than the estimate's own probe
+        // is a *new demand* (a load step, or the split moving this unit's
+        // share), not a refusal of the old one: the plant has not had time to
+        // act on it yet, and may still be coasting down towards the previous,
+        // lower command. Give it a fresh stall clock, exactly as a command at
+        // startup does. Threshold is a rate so it is independent of the tick
+        // size; see AUTHORITY_STEP_RATE_W_PER_S for the field failure.
+        let rising = commanded - self.prev_commanded;
+        self.prev_commanded = commanded;
+        if rising > AUTHORITY_STEP_RATE_W_PER_S * dt {
             self.deficit_since = Some(now);
             self.deficit_baseline = delivered;
         }
@@ -1548,6 +1589,114 @@ mod tests {
             reached <= 60_000,
             "recovery took {reached} ms: the probe must run at its own rate, not the plant's"
         );
+    }
+
+    /// A load step that lands while the plant is still coasting down from a
+    /// *previous, lower* command must not be read as a refusal. This is the
+    /// 2026-11-30 field trace (14:04:38): the load fell, the command dropped to
+    /// ~400 W, the oven then stepped on and the command rose to ~1.5 kW while
+    /// the Solis's delivery was still falling from ~1.3 kW. The old rule
+    /// started the stall clock on the gap, delivery could not beat the peak it
+    /// was falling *from* within the confirm window, and the estimate collapsed
+    /// to 991 W on a 3.6 kW unit — 2.6 kW of authority lost exactly when the
+    /// house needed it, then ~24 s to claw back.
+    ///
+    /// The step-rate exemption in `observe` gives the new demand a fresh ramp
+    /// window, just as a command at startup gets one.
+    #[test]
+    fn a_load_step_after_a_coast_down_does_not_collapse_the_estimate() {
+        let mut limit = AuthorityLimit::new(3_600.0);
+        let dt = TICK_MS as f64 / 1000.0;
+        let tau = 2.0;
+        // The Solis polls its phantom meter about every 2 s, so a new command
+        // reaches its own loop with that transport delay; the measured
+        // delivery then follows with the unit's own lag. 2.5 s + a 2 s time
+        // constant is the shape that reproduces the field collapse.
+        let delay_ticks = 250;
+        let mut in_flight: std::collections::VecDeque<f64> = std::collections::VecDeque::new();
+        let mut now = 0u64;
+        let mut delivered = 1_300.0f64;
+        let mut commanded = 1_300.0f64;
+        let mut collapses = 0u32;
+
+        let mut tick = |commanded: f64, delivered: &mut f64, collapses: &mut u32| {
+            in_flight.push_back(commanded);
+            let seen = if in_flight.len() > delay_ticks {
+                in_flight.pop_front().unwrap()
+            } else {
+                commanded
+            };
+            *delivered += (seen - *delivered) * (dt / tau).min(1.0);
+            let before = limit.limit();
+            limit.observe(commanded, *delivered, now, dt);
+            now += TICK_MS;
+            if limit.limit() + 1.0 < before {
+                *collapses += 1;
+            }
+        };
+
+        // A few seconds settled at ~1.3 kW: the rising delivery sets the
+        // progress baseline high, exactly as the real plant did.
+        for _ in 0..500 {
+            tick(commanded, &mut delivered, &mut collapses);
+        }
+        // The load falls and the command cuts to 400 W. The plant is still
+        // coasting down from 1.3 kW when ...
+        commanded = 400.0;
+        for _ in 0..200 {
+            tick(commanded, &mut delivered, &mut collapses);
+        }
+        // ... the oven steps on. The command ramps +1.1 kW over 3 s, the shape
+        // the central loop and the per-inverter slew produce, then holds.
+        for _ in 0..300 {
+            commanded += 1_100.0 * dt / 3.0;
+            tick(commanded, &mut delivered, &mut collapses);
+        }
+        for _ in 0..3_000 {
+            tick(commanded, &mut delivered, &mut collapses);
+        }
+
+        assert_eq!(
+            collapses, 0,
+            "a new demand landing on a coasting plant is not a refusal"
+        );
+        assert!(
+            limit.limit() > 3_500.0,
+            "authority must stay at the rating through the step, got {}",
+            limit.limit()
+        );
+    }
+
+    /// The exemption above is a *rate* test, so it must not cover the estimate's
+    /// own probe: a plant that answers none of a slowly rising command is still
+    /// refusing, and the estimate must collapse.
+    #[test]
+    fn a_refusal_during_the_probe_still_collapses() {
+        let mut limit = AuthorityLimit::new(3_600.0);
+        limit.value = AUTHORITY_MARGIN_W;
+        let dt = TICK_MS as f64 / 1000.0;
+        let mut now = 0u64;
+        let mut commanded = AUTHORITY_MARGIN_W;
+        let mut collapsed = false;
+
+        for _ in 0..2_000 {
+            // The open-loop Go charge asks for whatever the estimate permits.
+            commanded = commanded.max(limit.limit());
+            limit.observe(commanded, 0.0, now, dt);
+            now += TICK_MS;
+            if limit.limit() + 1.0 < commanded {
+                collapsed = true;
+                break;
+            }
+        }
+
+        assert!(
+            collapsed,
+            "a plant delivering nothing while the probe rises must collapse, \
+             estimate ended at {}",
+            limit.limit()
+        );
+        assert!(limit.limit() <= AUTHORITY_MARGIN_W + 1.0);
     }
 
     #[test]

@@ -156,6 +156,25 @@ field on 2026-09-26 and 2026-10-01:
   6 W/s ramp's progress in a confirm window, so the probe now runs at its own
   rate and the plant ramps at whatever rate it can actually sustain.
 
+* **A command step is a new demand, not a refusal.** Measured 2026-11-30
+  14:04:38, with the kitchen running: the load fell, the central loop cut the
+  command to ~400 W and the Solis began coasting down from ~1.3 kW; the oven
+  then stepped on and the command rose to ~1.5 kW while the delivery was still
+  *falling*. The stall clock had started on the gap, delivery could not beat
+  the peak it was falling *from* inside the 3 s confirm window, and the
+  estimate collapsed to `delivered + 150 W` — **991 W on a 3.6 kW unit**, so
+  the plant could be asked for only ~2.6 kW of a 6.6 kW group for the next
+  ~24 s while the grid imported ~2 kW. Replaying that hour's 100 Hz
+  command/measurement traces through the estimator gives 27 collapses without
+  the rule and 7 with it, all 7 within 130 W of the ceiling. `observe` now
+  restarts the stall clock whenever the command rises faster than
+  `AUTHORITY_STEP_RATE_W_PER_S` (120 W/s, twice the probe rate); the probe
+  itself rises at `AUTHORITY_RELAX_W_PER_S` (60 W/s), so a plant that answers
+  none of a probe still collapses (pinned by
+  `a_refusal_during_the_probe_still_collapses`). A load step landing on a
+  coasting plant is the regression:
+  `a_load_step_after_a_coast_down_does_not_collapse_the_estimate`.
+
 Those estimates *are* the central loop's output clamp, refreshed every tick
 (`ControlLaw::tick_balance` → `Allocator::limits`):
 
@@ -295,6 +314,8 @@ reading the rule:
 | `a_load_step_does_not_collapse_the_estimate` | the plant's own response time read as a shortfall |
 | `a_lagging_plant_is_not_mistaken_for_a_refusing_one` | a transport delay + lag read as refusal (2026-09-23: the loop clamped to a fraction of a 3.6 kW rating with ~1 kW of import held for minutes) |
 | `a_slow_charging_plant_is_not_throttled_to_its_own_lag` | a *slow* ramp read as refusal (2026-10-01: the Solis charge limit crawled 1.4→3.6 kW at 6 W/s, ~7 min, in the Go window and midday PV) |
+| `a_load_step_after_a_coast_down_does_not_collapse_the_estimate` | a load step landing while the plant is still coasting down from a lower command read as refusal (2026-11-30: 991 W on a 3.6 kW Solis at 14:04:38, ~2 kW imported for 24 s) |
+| `a_refusal_during_the_probe_still_collapses` | the step-rate exemption must not cover the estimate's own 60 W/s probe — a plant answering none of it is still refusing |
 | `a_slow_tick_does_not_slow_the_authority_probe` | the probe integrated over the PID's clamped step instead of real time (2026-09-26: a 17-minute ramp) |
 | `a_silent_plant_is_offered_a_command_it_can_act_on` | a device pinned at the margin floor forever because it will not act on so small a command (2026-09-26: the reserve dead at 150 W for five hours) |
 | `authority_collapses_when_the_battery_refuses_charge` | a genuine refusal must still collapse — the anti-windup the estimator exists for |
