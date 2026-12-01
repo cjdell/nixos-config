@@ -424,6 +424,30 @@ static 8.5p/15p numbers are gone. HA's cost sensor prices each energy delta at
 the price entity's *live state*, so the tariff now changes where everything
 else changes: a commit to `services/meter-relay.nix`.
 
+**The naming pass (2026-12-01): `sensor.inverter_*` → `sensor.solis1_*`.**
+`MR_SOLIS_NAME` had already made every friendly name say Solis1 while the
+entity ids still said the bare "Inverter" — ambiguous once a second Solis
+existed, and it is what the energy dashboard's battery row and the Lovelace
+cards display. `MR_SOLIS_HA_PREFIX` is now `solis1`, the authority entity
+follows its lead unit's prefix (published by `publish_reserve` as
+`{prefix}_authority`, friendly `{name} Authority`), and the HA side was
+renamed in lockstep while the container was stopped: the four Riemann-sum
+helpers (config-entry `title`, `options.name`, `options.source`), the entity
+registry, `.storage/energy`, `automations.yaml`, the configuration.yaml
+voltage-difference template, the Lovelace dashboards, and the recorder's
+`statistics_meta` rows — metadata ids move in place, so all kWh history
+follows the entities (verified: 3992 kWh of discharge on the renamed
+`sensor.solis1_battery_discharge_energy`, not a fresh 0.00). Internal ids
+(`solis`), `MR_SOLIS_*` variables and `/api` ids are unchanged. The old REST
+entities vanished on the restart by themselves. One trap paid while learning
+this: a whole-storage jq must use `|= map(...)` or `walk(...)` — a streaming
+`(.data.entities[] | select ... | .entity_id = ...)` program emits *only the
+matched rows* and `cat` over a `.storage` file with a JSON stream corrupts
+it beyond HA's tolerance (it quarantines the file and starts with an empty
+registry: every custom name, area link and one automation gone until the
+`/tmp/ha-solis1-rename-backup-*` restore). The two dead
+`sensor.inverter_ac_energy_cost*` leftovers were deliberately left alone.
+
 **Read the truth from the AC side.** When a Solis looks like it is charging,
 confirm with 33151 (or, for the S6, the balance above) before believing the
 battery block. The `Meter Active Power` block (33128-33131) is only the
