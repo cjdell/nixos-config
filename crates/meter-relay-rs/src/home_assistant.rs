@@ -51,6 +51,24 @@ impl HomeAssistant {
         }
     }
 
+    /// Delete an entity this service published in an earlier build and has
+    /// now retired. Home Assistant answers 404 when it is already gone,
+    /// which counts as success — the call is safe to repeat.
+    pub async fn forget(&self, id: &str) {
+        let url = format!("{}/api/states/sensor.{}", self.api, id);
+        match self
+            .client
+            .delete(&url)
+            .bearer_auth(&self.token)
+            .send()
+            .await
+        {
+            Ok(res) if res.status().is_success() || res.status() == reqwest::StatusCode::NOT_FOUND => {}
+            Ok(res) => tracing::warn!(id, status = %res.status(), "Home Assistant entity delete failed"),
+            Err(err) => tracing::warn!(id, "Home Assistant delete request failed: {err}"),
+        }
+    }
+
     /// Fire one of Home Assistant's `notify` services — mobile push from
     /// here. Accepts `notify.mobile_app_x` or the bare `mobile_app_x`.
     pub async fn notify(&self, service: &str, title: &str, message: &str) {

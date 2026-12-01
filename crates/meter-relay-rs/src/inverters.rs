@@ -327,7 +327,23 @@ impl InverterDriver for SolisInverter {
 
     fn readings(&self) -> InverterReadings {
         InverterReadings {
-            battery_power: self.battery_power(),
+            // Retired 2026-12-01 for AC-measured units: on this firmware the
+            // 33133/33134/33149 block is not a measurement of THIS inverter
+            // at all — it is the shared bank's BMS figure echoed over CAN
+            // (33134 is byte-for-byte the bank current; 33149's sign follows
+            // the wandering 33135 status word). Measured 2026-11-30: it read
+            // −6260 W while the unit itself charged 3033 W. NaN is the
+            // deliberate "does not exist here": serde_json nulls it in the
+            // API, the dashboard has no figure left to show, Home Assistant
+            // never receives it, and anything that casts a power without
+            // checking will fail loudly instead of steering on a sibling's
+            // work — which is the oscillation this register caused on
+            // 2026-11-28. The control loop never read it for AC units
+            // (`control_power` → inverting power); nothing else may either.
+            battery_power: match self.source {
+                PowerSource::Battery => self.battery_power(),
+                PowerSource::Ac => f64::NAN,
+            },
             solar_power: Some(self.get_solar_power()),
             battery_voltage: Some(self.get_battery_voltage()),
             solar_voltage: Some(self.get_solar_voltage2()),
@@ -514,6 +530,29 @@ mod tests {
         let ac = SolisInverter::new(cache, PowerSource::Ac);
         assert!(battery.control_power() > 0.0 && ac.control_power() > 0.0);
         assert_eq!(battery.control_power(), ac.control_power());
+    }
+
+    /// The battery block of an AC-measured Solis is the shared bank's CAN
+    /// echo, not a measurement of *itself* (live 2026-11-30: the block read
+    /// −6260 W while the unit charged 3033 W, and steering on it limit-cycled
+    /// the plant on 2026-11-28). Retired outright on 2026-12-01: `readings()`
+    /// publishes no figure at all for AC-measured units — Home Assistant's
+    /// battery trio, the API's telemetry field, and anything else derived
+    /// from it all hang off this one choice — while the honest sibling
+    /// keeps its own number.
+    #[test]
+    fn an_ac_measured_unit_publishes_no_battery_power_at_all() {
+        let cache = cache_with(&[(33135, 1)]);
+        store_i32(&cache, 33149, 6_260);
+        store_i32(&cache, 33151, 3_033);
+        let ac = SolisInverter::new(Arc::clone(&cache), PowerSource::Ac);
+        assert!(
+            ac.readings().battery_power.is_nan(),
+            "the CAN echo must not surface as this unit's power"
+        );
+        assert_eq!(ac.readings().inverting_power, Some(3_033.0));
+        let battery = SolisInverter::new(cache, PowerSource::Battery);
+        assert_eq!(battery.readings().battery_power, 6_260.0);
     }
 
     /// The battery register's sign depends on the status word; the AC-port

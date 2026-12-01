@@ -386,9 +386,17 @@ Two traps make this worse:
 **What the relay publishes now** (`sensor.<prefix>_inverting_power`, polled
 from 33151 n2): the unit's own AC-port power, which is the only per-unit
 measurement that is not the BMS. On the HA Overview dashboard both Solises show
-that as *actual (AC port)*; the two `battery_power` rows stay, labelled
+that as *actual (AC port)*. ~~The two `battery_power` rows stay, labelled
 `battery register` / `battery register (CAN echo)`, because the difference is the
-diagnostic. `inverting_power` is also in `/api/status` as `inverting_power`.
+diagnostic.~~ **Retired outright 2026-12-01** (owner call: a figure no part of
+the plant acts on does not belong on a dashboard — see the retirement note in
+the crate README and `SolisInverter::readings`): AC-source units publish no
+battery power at all (the driver returns NaN as the single choke point; the HA
+trio `sensor.solis2_battery_power` / `…_charge_power` / `…_discharge_power`
+and the dashboard's amber phantom note are gone, and `retire_phantom_battery_entities`
+deletes the HA entities older builds created at startup). `inverting_power` is
+also in `/api/status` as `inverting_power`. The raw registers remain reachable
+for diagnosis over `/api/modbus` (33133/33134/33135/33149).
 
 **Read the truth from the AC side.** When a Solis looks like it is charging,
 confirm with 33151 (or, for the S6, the balance above) before believing the
@@ -557,9 +565,10 @@ no part of the plant acts on. `/api/status` now carries `control_power` (what th
 loops measure) and `power_source` (`battery` | `ac`) per inverter, and every
 panel figure — headline number, charging/discharging/idle badge, the "refusing"
 note, the reserve sums, the chart series — reads `control_power`. An AC-source
-unit says so and shows the phantom as an amber note ("battery register reads
-1771 W — that is the shared bank"), so the diagnostic stays visible without
-being load-bearing. Note the AC figure is legitimately **larger** than the DC one
+unit says so. ~~shows the phantom as an amber note ("battery register reads
+1771 W — that is the shared bank")~~ — that note, and the figure behind it, were
+retired everywhere on 2026-12-01 (see "What the relay publishes now" above):
+the relay now publishes no battery power for AC-source units at all. Note the AC figure is legitimately **larger** than the DC one
 when discharging (1579 W at the wall from 1804 W out of the bank here) — that is
 conversion loss, not missing power, and the panel's Tip says which end is which.
 

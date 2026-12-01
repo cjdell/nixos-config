@@ -196,7 +196,14 @@ a CAN-managed bank, so `33134` is the bank's current and `33149`'s sign comes
 from a status word that moves) limit-cycled **±3.9 kW at ~66 s** overnight
 2026-11-28 and dragged the plant's grid flow with it. `MR_<ID>_POWER_SOURCE=ac`
 measures that unit by its AC port instead, which is honest and — for a unit with
-no PV strings and no load output — complete. The switch is only safe because
+no PV strings and no load output — complete. Since 2026-12-01 the echo is
+**ignored everywhere, not just for steering**: `SolisInverter::readings()`
+publishes `battery_power: NaN` for any AC-source unit — one choke point behind
+Home Assistant's battery trio, the `/api/status` figure (serialized `null`), and
+every dashboard number — and a startup pass deletes the HA entities older builds
+created (`retire_phantom_battery_entities`; the REST-pushed integration has no
+retained discovery to un-publish them). The registers stay raw-readable over
+`/api/modbus` for diagnosis. The switch is only safe because
 both registers mean *positive = discharging*; `inverters.rs` pins that in tests
 and skips the battery register's status-word negation on the AC branch, because
 applying both would flip a loop's feedback positive. Prove it closed-loop after

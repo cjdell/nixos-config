@@ -72,7 +72,11 @@ export interface InverterTelemetry {
   present: boolean;
   /** True when this inverter's registers have stopped refreshing. */
   stale: boolean;
-  battery_power: number;
+  /** The unit's own battery-register figure. `null` when its battery block
+   *  is a CAN echo of the shared bank (the S6): the figure does not describe
+   *  this inverter, so the relay refuses to invent one — `control_power`
+   *  (the AC port) is the measurement there. */
+  battery_power: number | null;
   /**
    * The figure the control loops measure this inverter by — its battery
    * register, or its AC port when that register is the BMS's CAN figure rather

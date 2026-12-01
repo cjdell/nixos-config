@@ -608,7 +608,38 @@ impl Controller {
         }
     }
 
+    /// One-shot Home Assistant cleanup: delete the battery-power trio of any
+    /// unit whose battery block is a CAN echo rather than a measurement (the
+    /// S6). The HA integration here pushes states over REST, so there is no
+    /// retained-discovery mechanism to un-publish a retired entity — the
+    /// entities a previous build created have to be deleted explicitly, or
+    /// they sit there forever showing the shared bank's watts as if they were
+    /// this unit's. Idempotent: a 404 is success.
+    async fn retire_phantom_battery_entities(&self) {
+        for inverter in &self.inverters {
+            if inverter.driver.readings().battery_power.is_finite() {
+                continue;
+            }
+            let prefix = inverter.cfg.ha_prefix.as_str();
+            let names: [&str; 3] = if inverter.cfg.driver == "solis" {
+                [
+                    "battery_power",
+                    "battery_charge_power",
+                    "battery_discharge_power",
+                ]
+            } else {
+                ["power", "charge_power", "discharge_power"]
+            };
+            for name in names {
+                let entity = format!("{prefix}_{name}");
+                tracing::info!(entity, "retiring phantom battery entity from Home Assistant");
+                self.ha.forget(&entity).await;
+            }
+        }
+    }
+
     async fn publish_loop(self: Arc<Self>) {
+        self.retire_phantom_battery_entities().await;
         let mut interval = tokio::time::interval(PUBLISH_INTERVAL);
         interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut publish_tick: u32 = 0;
@@ -818,6 +849,11 @@ impl Controller {
     async fn publish_inverter(&self, inverter: &InverterRuntime) {
         let readings = inverter.driver.readings();
         let power = readings.battery_power;
+        // A non-finite battery figure means the battery block on this unit is
+        // not a measurement of it (the S6's CAN echo — see
+        // `SolisInverter::readings`). The trio is not published at all, and
+        // `retire_phantom_battery_entities` deletes whatever an older build
+        // left in Home Assistant.
         let charge = if power < 0.0 { -power } else { 0.0 };
         let discharge = if power > 0.0 { power } else { 0.0 };
 
@@ -834,26 +870,29 @@ impl Controller {
             }
         };
 
-        let mut numeric: Vec<(String, String, f64, &'static str)> = vec![
-            (
-                field("power", "battery_power"),
-                format!("{name} Battery Power"),
-                power,
-                "W",
-            ),
-            (
-                field("charge_power", "battery_charge_power"),
-                format!("{name} Battery Charge Power"),
-                charge,
-                "W",
-            ),
-            (
-                field("discharge_power", "battery_discharge_power"),
-                format!("{name} Battery Discharge Power"),
-                discharge,
-                "W",
-            ),
-        ];
+        let mut numeric: Vec<(String, String, f64, &'static str)> = Vec::new();
+        if power.is_finite() {
+            numeric.extend([
+                (
+                    field("power", "battery_power"),
+                    format!("{name} Battery Power"),
+                    power,
+                    "W",
+                ),
+                (
+                    field("charge_power", "battery_charge_power"),
+                    format!("{name} Battery Charge Power"),
+                    charge,
+                    "W",
+                ),
+                (
+                    field("discharge_power", "battery_discharge_power"),
+                    format!("{name} Battery Discharge Power"),
+                    discharge,
+                    "W",
+                ),
+            ]);
+        }
 
         let mut optional = |value: Option<f64>,
                             generic: &str,

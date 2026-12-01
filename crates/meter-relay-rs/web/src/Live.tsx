@@ -305,18 +305,6 @@ function InverterPanel(props: { inv: InverterTelemetry }) {
         </span>
       </div>
 
-      <Show when={props.inv.power_source === "ac"}>
-        <div class="battery-note">
-          battery register reads {fmt(props.inv.battery_power)} W — that is the
-          shared bank (the other inverters' work), which is exactly why this unit
-          is not measured by it.
-          <Tip
-            down
-            text="The S6's 33133/33134/33149 block mirrors the BMS over CAN: 33134 is byte-for-byte the bank current, and 33149's sign comes from a status word that moves. Driven by that figure the per-inverter loop sees its sibling's power as its own error and the plant limit-cycles (measured 2026-11-28: ±3.9 kW at ~66 s). Kept here as the diagnostic, never as the measurement."
-          />
-        </div>
-      </Show>
-
       <Show when={refusing()}>
         <div class="battery-note">
           assigned {fmt(-props.inv.target)} W of absorption it is not taking — a
