@@ -403,6 +403,27 @@ deletes the HA entities older builds created at startup). `inverting_power` is
 also in `/api/status` as `inverting_power`. The raw registers remain reachable
 for diagnosis over `/api/modbus` (33133/33134/33135/33149).
 
+**solis2 in the HA energy dashboard (2026-12-01).** The battery trio stayed
+retired — the dashboard's kWh comes from the AC port instead: the relay splits
+the signed inverting power into `sensor.solis2_ac_charge_power` /
+`sensor.solis2_ac_discharge_power` (never both non-zero; the sign pin is
+`the_ac_split_puts_the_watts_on_the_side_the_port_is_actually_on`), two UI
+"Riemann sum integral" helpers integrate those into
+`sensor.solis2_ac_charge_energy` / `…_discharge_energy`, and `.storage/energy`
+carries a battery row over the pair (`stat_rate` = `sensor.solis2_inverting_power`).
+The `_ac_` in the names is load-bearing: these are port measurements, not the
+retired register. The same change wired the tariff: `sensor.energy_current_price_per_kwh`
+is now `MR_PRICE_IMPORT_DAY` (0.3425, 05:30–00:30) / `MR_PRICE_IMPORT_NIGHT`
+(0.094, the same 00:30–05:30 Go window the charge regime uses) and a new
+`sensor.energy_export_price_per_kwh` (`MR_PRICE_EXPORT`, 0.12), both with a
+`measurement` state class so the recorder keeps price history — a price sensor
+without one has no long-term stats at all. `.storage/energy` references them as
+`entity_energy_price` / `entity_energy_price_export` (HA renders export cost
+through the auto-generated `sensor.meter_export_energy_compensation`); the old
+static 8.5p/15p numbers are gone. HA's cost sensor prices each energy delta at
+the price entity's *live state*, so the tariff now changes where everything
+else changes: a commit to `services/meter-relay.nix`.
+
 **Read the truth from the AC side.** When a Solis looks like it is charging,
 confirm with 33151 (or, for the S6, the balance above) before believing the
 battery block. The `Meter Active Power` block (33128-33131) is only the
