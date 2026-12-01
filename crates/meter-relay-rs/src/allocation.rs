@@ -1417,10 +1417,22 @@ impl Allocator {
             // limits and the fill, so it is not the reason the reserve is
             // engaged; waking the bridges that CAN serve load merely to
             // babysit a bridge that answers nobody is pure loss.
-            let engaged = self.engaged
-                && !(self.inverters[index].asleep && !self.inverters[index].authority.available());
-            let waking = self.wake_since.is_some()
-                && !(self.inverters[index].asleep && !self.inverters[index].authority.available());
+            //
+            // Reachability is what the BUS says (`fresh_now`), never
+            // `authority.available()`: `observe` deliberately marks every
+            // sleeper unseen — that is how its watts leave the group limits —
+            // so a guard written against availability could never let a
+            // sleeper's wake overrides fire at all, reachable or not. That
+            // was the 2026-12-01 evening fault: solis2 slept from 05:40 while
+            // demand ran past the awake group's authority, the reserve fired
+            // and flapped, and the plant pinned at lead + Solax importing a
+            // kilowatt the standing 3.6 kW unit sitting next to it could
+            // have carried — the `engaged || waking` wake never arrived
+            // because a sleeper is, by construction, never `available`.
+            let unreachable_sleeper =
+                self.inverters[index].asleep && !self.inverters[index].fresh_now;
+            let engaged = self.engaged && !unreachable_sleeper;
+            let waking = self.wake_since.is_some() && !unreachable_sleeper;
 
             let desired = if dark {
                 // Dark standby sleeps everything it can — including the lead,
@@ -3147,6 +3159,131 @@ mod tests {
         assert!(
             !out.by_id("solis2").unwrap().desired_sleep,
             "a sleeper must never be the plant's only primary"
+        );
+    }
+
+    /// The wake whose absence cost a kilowatt of import all evening on
+    /// 2026-12-01: standby sleep put the standing primary to bed at 05:40,
+    /// evening demand ran past what the awake group could deliver, and the
+    /// reserve fired — but the sleeper stayed asleep until midnight, because
+    /// the reserve-activity wake was guarded on `authority.available()`,
+    /// which `observe` marks false for **every** sleeper (that is exactly how
+    /// its watts leave the group limits). Reachability of a sleeper is the
+    /// bus signal, never authority. Pinned here end to end: sleep on the
+    /// quiet morning, sustained shortfall past the awake group's authority
+    /// wakes the reserve **and** the sleeper, and the woken unit carries the
+    /// overflow once its readings return.
+    #[test]
+    fn unmet_demand_past_the_awake_group_wakes_the_standing_sleeper() {
+        let mut cfg = tandem_plant();
+        cfg.policy_mut("solis2").sleep_standby = true;
+        cfg.standby_sleep_after_ms = 10_000;
+        let mut alloc = Allocator::new(cfg);
+        mark_available(&mut alloc);
+
+        // Quiet morning: the lead carries 800 W and the standby member sleeps.
+        let mut out = alloc.idle_allocation();
+        let mut now = 0u64;
+        let mut asleep = false;
+        for _ in 0..1_500 {
+            now += TICK_MS;
+            out = alloc.split(800.0, DT, now);
+            asleep |= out.by_id("solis2").unwrap().desired_sleep;
+            let states = vec![
+                fresh(out.target("solis"), out.target("solis")),
+                fresh(0.0, 0.0).with_asleep(asleep),
+                fresh(0.0, 0.0),
+            ];
+            alloc.observe(&states, now, DT);
+        }
+        assert!(
+            out.by_id("solis2").unwrap().asleep,
+            "precondition: solis2 is asleep and answers the bus at zero"
+        );
+        assert!(
+            alloc.limits().discharge < 4_000.0,
+            "and contributes nothing to it: {}",
+            alloc.limits().discharge
+        );
+
+        // Evening: the loop leans on everything the awake plant has and the
+        // grid stays 700 W off target. The reserve must engage — and wake the
+        // standing unit with it.
+        let mut woke = false;
+        for _ in 0..1_500 {
+            now += TICK_MS;
+            let needed = alloc.limits().discharge;
+            alloc.update_reserve(700.0, needed, now);
+            out = alloc.split(needed, DT, now);
+            if !out.by_id("solis2").unwrap().desired_sleep {
+                woke = true;
+            }
+            let states = vec![
+                fresh(out.target("solis"), out.target("solis")),
+                // Physically asleep until the wake write lands — but answering.
+                fresh(0.0, 0.0).with_asleep(!woke),
+                fresh(out.target("solax"), out.target("solax")),
+            ];
+            alloc.observe(&states, now, DT);
+        }
+        assert!(
+            alloc.engaged(),
+            "sustained demand past the awake group engages the reserve"
+        );
+        assert!(
+            woke,
+            "and the same sustained shortfall demands the sleeper's wake"
+        );
+
+        // Past the boot margin its fresh readings rejoin the group and it
+        // carries the overflow the lead alone could not.
+        for _ in 0..1_000 {
+            now += TICK_MS;
+            let needed = alloc.limits().discharge;
+            alloc.update_reserve(700.0, needed, now);
+            out = alloc.split(needed, DT, now);
+            let states = vec![
+                fresh(out.target("solis"), out.target("solis")),
+                fresh(out.target("solis2"), out.target("solis2")),
+                fresh(out.target("solax"), out.target("solax")),
+            ];
+            alloc.observe(&states, now, DT);
+        }
+        assert!(
+            out.target("solis2") > 100.0,
+            "the woken member takes the overflow: {}",
+            out.target("solis2")
+        );
+    }
+
+    /// The guard the fix keeps: a sleeper the bus has lost entirely — the
+    /// 22:21 shape, solis1 vanished from the stats bus while dark standby was
+    /// off — must keep its sleep even with the reserve engaged. It is not the
+    /// reason the reserve is engaged (its absence already sits out of the
+    /// limits and the fill), and an unverifiable wake wish would be rewritten
+    /// forever against a register nobody answers.
+    #[test]
+    fn a_sleeper_off_the_bus_stays_asleep_while_the_reserve_is_engaged() {
+        let mut cfg = tandem_plant();
+        cfg.policy_mut("solis2").sleep_standby = true;
+        let mut alloc = Allocator::new(cfg);
+        alloc.engaged = true;
+        mark_available(&mut alloc);
+
+        let mut out = alloc.idle_allocation();
+        for i in 0..100u64 {
+            let now = (i + 1) * TICK_MS;
+            let states = vec![
+                fresh(800.0, 800.0),
+                stale(0.0, 0.0).with_asleep(true), // asleep AND silent
+                fresh(500.0, 500.0),
+            ];
+            alloc.observe(&states, now, DT);
+            out = alloc.split(800.0, DT, now);
+        }
+        assert!(
+            out.by_id("solis2").unwrap().desired_sleep,
+            "the reserve is no reason to wake a bridge that answers nobody"
         );
     }
 

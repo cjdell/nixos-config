@@ -1022,6 +1022,78 @@ this feature ate became a constant with a name and a test
 (`DARK_PROBE_CAP_W`, the witness rule, the no-storm invariant) before
 the charge window opened.
 
+### The sleeper that could not be woken (2026-12-01 evening) — standby sleep vs. the reserve
+
+The complaint was "the inverters are not sufficiently responding to demand",
+and the status API said it in one line: the central PID pinned at
+`max_output: 4996` with the grid **707 W in** — 3496 W of learned Solis1
+authority plus the Solax's full 1500 W, and not one watt more available. Peak
+error that evening: 2.2 kW. Meanwhile solis2, a 3 kW unit answering the bus in
+good health, sat remote-off (`asleep: true, desired_sleep: true`) since 05:40
+and would have stayed there until the midnight rotation.
+
+The journal told the rest. The reserve state machine (`waking` → `solis_only`
+→ `reserve`) flapped repeatedly through the evening — that was
+`update_reserve` doing its job correctly: with the sleeper excluded (by
+design) from `primary_discharge_limit`, the group looked like a 3.5 kW plant,
+so every excursion past 3.5 kW pulled the Solax in, and every lull released
+it. What never happened was the recovery the standby-sleep design promised:
+`update_standby` lists "reserve activity" as a **wake-now** override for a
+sleeping member — the whole point of engaging the last-resort inverter is
+that a standing 3 kW primary should be woken to take the load back.
+
+The override could not fire, and the cause was a guard using availability as
+a proxy for reachability:
+
+```rust
+let engaged = self.engaged
+    && !(self.inverters[index].asleep && !self.inverters[index].authority.available());
+```
+
+That guard's intent (the 22:21 shape from the day before) was: a sleeper the
+relay **cannot reach at all** — wake writes timing out — must not hold the
+plant warm, and must not receive an unverifiable write retried forever. But
+`InverterAuthority::observe` marks *every* sleeper `unseen` — that is exactly
+how a sleeper's watts leave the group limits — so `authority.available()` is
+**false for every sleeper by construction**, reachable or not. The guard was
+always true, and `engaged || waking` was dead for sleepers: only the charge
+window, the daily rotation, the sibling going dark, or a dark-standby probe
+could wake one. So the plant spent the evening capped at lead + Solax while
+the missing kilowatt slept thirty centimetres away, the reserve's only role
+being to flap around the shrunken group limit.
+
+**The fix** (`update_standby`): reachability is what the *bus* says
+(`fresh_now`, the same signal the dark-standby entry test uses), never
+authority —
+
+```rust
+let unreachable_sleeper =
+    self.inverters[index].asleep && !self.inverters[index].fresh_now;
+let engaged = self.engaged && !unreachable_sleeper;
+let waking = self.wake_since.is_some() && !unreachable_sleeper;
+```
+
+A sleeper answering the bus now wakes the moment the reserve is needed; the
+22:21 write-storm defence survives unchanged for sleepers that are silent on
+the bus. Two tests pin both halves:
+`unmet_demand_past_the_awake_group_wakes_the_standing_sleeper` (sleep on the
+quiet morning → sustained shortfall → reserve **and** sleeper wake → woken
+unit carries the overflow) and
+`a_sleeper_off_the_bus_stays_asleep_while_the_reserve_is_engaged`.
+
+**The invariant to keep:** a sleeper is never `authority.available()` — it is
+`fresh_now`. Anything written against availability will, for a sleeper, mean
+silent forever. And the ordering is load-bearing in both directions: sleepers
+contribute zero to the group limit (so the reserve starts early and the plant
+never believes in cover it lacks), and reserve activity is a wake trigger
+(so "early" is bounded by one wake-boot cycle, not by the clock).
+
+Two leftovers spotted in the same logs, unfixed by choice: HA `404`s reading
+`sensor.solis1_authority`/`solax_authority` (the 2026-12-01 naming pass —
+reads of the relay's own entities after the rename) and `plug_01_energy_power`
+(a plug entity that no longer exists) — both harmless WARN spam at ~1/s, worth
+a quiet cleanup.
+
 ### Proving the command path, and what solis2 will not do (2026-11-28 afternoon)
 
 Two things were true at once and needed separating: the plant **can** command
