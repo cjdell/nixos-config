@@ -18,6 +18,10 @@
 #   qwen27b.nix         - Qwen3.8-27B dense on llama.cpp HIP (256K ctx, UD-Q5_K_XL,
 #                         --kv-offload for parking ctx in system RAM) — a swap-table
 #                         engine like the Strata partners: no subdomain of its own
+#   deepseek.nix        - DeepSeek-V4.1-Flash-1017 on Strata's retired strata-dsv41
+#                         engine (248.5 GiB on /models-nvme, which it mounts) — the
+#                         same kind of swap lane; engine + serve from the v0.2.13
+#                         feed assets, packaged by ./strata-dsv41-package.nix
 #   sd-server.nix       - Flux-schnell stable-diffusion.cpp server + sd. subdomain
 #                         (started by gpu-mode, NOT at boot)
 #   gpu-mode.nix        - the `gpu-mode` command: lease the R9700 to llm / sd /
@@ -70,6 +74,11 @@
     # parking ctx in system RAM when switching conversations. Also joins the
     # swap table + gpu-mode lease list.
     ./qwen27b.nix
+    # The DeepSeek-V4.1-Flash-1017 lane: Strata's RETIRED strata-dsv41 engine
+    # (prebuilt 0.2.13 feed assets, ./strata-dsv41-package.nix) reading a
+    # Project Maya-format pack of 248.5 GiB on /models-nvme, which this module
+    # also mounts. Same swap-table + gpu-mode lease membership.
+    ./deepseek.nix
     # ./ollama-bridge.nix
     ./recallium.nix
     # SD shares the card with Strata via the gpu-mode lease (./gpu-mode.nix):

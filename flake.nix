@@ -555,6 +555,17 @@
         (mkPkgs nixpkgs).callPackage ./hosts/zen3-nixos/ai/strata-inkling-package.nix
           { };
 
+      # The DeepSeek-V4.1-Flash engine: the RETIRED `dsv41` feed component
+      # (strata-dsv41 0.1.59, HIP/gfx1201) plus the 0.2.13 serve layer that
+      # speaks its protocol — prebuilt release tarballs, nothing to compile:
+      # nix build .#strata-dsv41
+      # (hosts/zen3-nixos/ai/deepseek.nix callPackages the same file; the 248.5
+      # GiB of weights and the Maya-format pack are NOT built — see
+      # scripts/fetch-deepseek-v41.sh and scripts/pack-deepseek-v41.sh).
+      packages.x86_64-linux.strata-dsv41 =
+        (mkPkgs nixpkgs).callPackage ./hosts/zen3-nixos/ai/strata-dsv41-package.nix
+          { };
+
       # Build the Qwen3.6-35B-A3B own-path engine at 0.2.21 (strata-q36 +
       # serve) on its own: nix build .#strata-q36
       # (hosts/zen3-nixos/ai/strata.nix callPackages the same file for the

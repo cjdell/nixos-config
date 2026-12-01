@@ -1,0 +1,223 @@
+# DeepSeek-V4.1-Flash-1017 on Strata's retired `strata-dsv41` engine — a
+# strata-swap lane beside the Qwen / Coder / q36 / Inkling / qwen27b engines.
+#
+# WHAT THIS IS.  A 744 GB MoE (748 B parameters, 3B active) at 248.5 GiB of
+# quantised weights: 144.6 GiB of IQ2_XS experts + a 103 GiB n-gram "Engram"
+# conditional-memory table + mmproj.  It reaches :8080 like every other lane:
+# name it in `"model"` and ./strata-swap.py drains the live engine, stops it,
+# waits for the VRAM, and starts this unit.  No subdomain of its own.
+#
+# WHY THE PACK IS NOT IN THE STORE.  Like every lane here, the weights stay on
+# disk (./strata.nix says why).  They live on /models-nvme — a CT1000P3SSD8 with
+# its own PCIe lanes — because this model reads experts and Engram rows at RANDOM
+# during prefill and the boot SSD, which also serves /nix/store, sustains ~1.1
+# GiB/s of 4K random reads.  See docs/deepseek-v41.md.
+#
+# THE MEMORY REALITY, from the community's published runs on THIS card, not from
+# an estimate (all Project Maya numbers, docs quoted in docs/deepseek-v41.md):
+#
+#   1x R9700, 128 GB RAM, Maya-S                        21.4 tok/s   (#213)
+#   1x R9700, 126 GB RAM, Maya-XS v2, 256K              23.9 tok/s   (#1010)
+#   2x RX 9070 16 GB, 89 GB RAM, Maya-S24, 128K, tuned  33.0 tok/s   (#934)
+#   2x R9700, 64 GB RAM, Maya-S24                       44.1 tok/s   (#395)
+#
+# zen3-nixos has 96 GB DDR4 on 2 channels (~51 GB/s) — below every single-card
+# row above and one channel-pair short of the RAM these runs lean on, with half
+# the cards of the two-card rows.  So: a background/judge lane, expected in the
+# 10-20 tok/s band, NOT the 40+ a second R9700 would buy.  Anything the console
+# is waiting on should stay on a Flash-Next lane.
+#
+# WHY 65536 CONTEXT.  Maya's own rule (docs/SETUP.md): "the default 262144 where
+# VRAM + RAM hold the model, else 65536".  248.5 GiB does not hold in 96 GB, so
+# the else applies; raising it buys depth this machine cannot feed.
+#
+# WHY THE ENGINE IS NOT TUNED.  Every flag below is either the documented default
+# or a documented requirement — no invented values.  The two knobs worth trying
+# once it runs are recorded in docs/deepseek-v41.md: `--ssd-cache GB|auto` (a
+# RAM store of whole experts read past the page cache, for "a 64 GB PC beside a
+# 120-270 GB GGUF", which is exactly this box) and `--vram-experts 0..1`.
+#
+# THE PACK.  The engine reads `--pack <dir>` in Project Maya's format (its own
+# usage line is `maya-ds4 --pack <model>/maya-ds4`), which upstream's retired
+# Terminal used to build.  scripts/pack-deepseek-v41.sh does it with Maya's MIT
+# tools/ds4/pack_gguf.py — stdlib-only, "no weights copied": it writes ds4.txt
+# (geometry), tensors.txt (tensor -> file/offset), engram.bin (the hash tables)
+# and tokenizer/ next to the GGUFs.  ConditionPathExists below gates the unit on
+# that pack, so a host without it simply refuses the swap instead of starting an
+# engine that would fail mid-request.
+#
+# ⚠️ SWAP COST, said plainly: switching TO this lane frees ~94 GB of RAM from the
+# Flash-Next engine and then reads tens of GB before the first token, and
+# switching back pays the Flash-Next load (~94 GB GGUF) again.  Minutes, each
+# way.  The shim already tolerates it (proxy_read_timeout 3600s).
+{ pkgs, ... }:
+let
+  engine = pkgs.callPackage ./strata-dsv41-package.nix { };
+
+  # Engine slots: 8091 strata, 8092 coder, 8093 q36, 8094 inkling, 8095 qwen27b,
+  # 8096/8097/8099 the q36 depth lanes — 8098 is the hole.  strata.nix asserts
+  # every swap port and id is distinct, so a collision is a build error, not a
+  # surprise at swap time.
+  port = 8098;
+
+  # What a client puts in "model".  serve's /v1/models echoes model_name, so the
+  # shim's table and the engine agree on the spelling by construction.
+  alias = "deepseek-v4.1-flash-1017";
+
+  models = "/models-nvme/deepseek-v41";
+  pack = "${models}/maya-ds4";
+  # The DSpark drafter, beside the model by pack_gguf.py's own convention
+  # (<model>/../dspark/dspark.json).  7.42 GB; it is what the published AMD
+  # numbers' "+35 %" runs on.  Revert by setting dspark = "off" here — the pack
+  # keeps its geometry either way and the engine drafts nothing.
+  drafter = "/models-nvme/dspark/dspark.json";
+  dspark = "auto";
+
+  # The five IQ2_XS shards + the Engram set the pack indexes (the "-of-00006"
+  # name is an artifact: the repository ships five).  The mmproj is deliberately
+  # NOT here and NOT in the pack: Maya needs `vision_pack.py`'s folder for
+  # pictures, not llama.cpp's mmproj, so this lane is text-only (--vision off).
+  weightFiles = [
+    "${models}/DeepSeek-V4.1-Flash-1017-GSQ-RCO-IQ2_XS-00001-of-00006.gguf"
+    "${models}/DeepSeek-V4.1-Flash-1017-GSQ-RCO-IQ2_XS-00002-of-00006.gguf"
+    "${models}/DeepSeek-V4.1-Flash-1017-GSQ-RCO-IQ2_XS-00003-of-00006.gguf"
+    "${models}/DeepSeek-V4.1-Flash-1017-GSQ-RCO-IQ2_XS-00004-of-00006.gguf"
+    "${models}/DeepSeek-V4.1-Flash-1017-GSQ-RCO-IQ2_XS-00005-of-00006.gguf"
+    "${models}/DeepSeek-V4.1-Flash-Engram-IQ4_NL.gguf"
+  ];
+
+  runConfig = pkgs.writeText "strata-dsv41.json" (
+    builtins.toJSON {
+      exe = "${engine}/bin/strata-dsv41";
+      backend = "hip";
+      # The one key that switches serve's whole DeepSeek dialect: DSML tool
+      # calls, its own eos, the effort words, deepseek_slot_env() and the
+      # no-arena rule (serve/server.py:3878, 4301, frontend.py:150).
+      arch = "deepseek41";
+      cwd = models;
+      # serve tokenises prompts ITSELF and pipes token ids to the engine, so it
+      # needs vocab.json/merges.txt/token_type.json — and it reads the pack's
+      # tokenizer.json for the pre-tokenizer and special ids because, in its own
+      # comment, "DeepSeek's differ".  The pack's tokenizer/ is the only correct
+      # value: the CLI default (<serve ROOT>/pack/full/tokenizer) is a Qwen one.
+      tokenizer = "${pack}/tokenizer";
+      model_name = alias;
+      # Also anchors ds4-slots/ (the engine's conversation parking: it sets a
+      # conversation aside when another request takes the model and takes it
+      # back at its checkpoints — agent turns that do not re-read their prompts).
+      # Capped at STRATA_DS4_SLOT_GB = 2 by default, in /var/lib (the boot SSD
+      # has the space; /home does not).
+      log = "/var/lib/deepseek/deepseek.log";
+      args = [
+        "--pack"
+        pack
+        "--max-context"
+        "65536"
+        "--dspark"
+        dspark
+        "--vision"
+        "off"
+      ];
+      allowed_hosts = [
+        "strata.ai.chrisdell.info"
+        "llama.ai.chrisdell.info"
+        "llm.ai.chrisdell.info"
+      ];
+    }
+  );
+in
+{
+  # The disk these weights live on, declared HERE rather than in
+  # hardware-configuration.nix on purpose: that file is what `nixos-generate-config`
+  # rewrites, and AGENTS.md's own gotcha is that this host's two NVMe kernel
+  # names SWAP BETWEEN BOOTS — an entry naming /dev/nvme1n1 is a bug waiting for
+  # one reboot. So: UUID of the one partition on the CT1000P3SSD8 (serial
+  # 2304E6A26DB6), formatted and labelled `models-nvme` on 2026-12-01.
+  #
+  # `nofail` is load-bearing: this is a data disk on the fleet's build server and
+  # the AI stack boots without it. A dead 1 TB drive should cost this lane, not
+  # the boot.
+  fileSystems."/models-nvme" = {
+    device = "UUID=5153337f-47f3-4351-87f5-8191d800c186";
+    fsType = "ext4";
+    options = [
+      "noatime"
+      "nofail"
+    ];
+  };
+
+  # The swap table entry (./strata.nix builds strata-swap.json from this and
+  # asserts id/port uniqueness across every engine).  `kind` stays the default
+  # "strata": this lane's serve layer IS a strata-server (the 0.2.13 one), so it
+  # answers /v1/status loaded/in_flight exactly like the main lane — which is
+  # also why the shim can drain/swap it with no new dialect.
+  ai.swapEngines = [
+    {
+      id = alias;
+      unit = "deepseek";
+      port = port;
+      # NOT a measurement of what the engine needs: `--vram-experts 1` (the
+      # default) sizes the expert cache from whatever IS free, so a card that is
+      # only partly released does not fail — it quietly runs a smaller cache,
+      # i.e. the "it works but it is slow and nobody can tell why" failure.  30
+      # GiB of 32,567 MiB idle (amd-smi, 2026-11-24) means the shim waits for the
+      # Flash-Next engine to be really gone instead of merely stopped-in-name.
+      vramMinMiB = 30000;
+    }
+  ];
+
+  systemd.services.deepseek = {
+    description = "Strata strata-dsv41 0.1.59 server (DeepSeek-V4.1-Flash-1017, IQ2_XS pack on /models-nvme) on the R9700 — strata-swap lane";
+    documentation = [
+      "https://github.com/Niko1221/Strata/releases/tag/v0.2.13"
+      "https://github.com/mw00/project-maya"
+      "https://huggingface.co/ISTA-DASLab/DeepSeek-V4.1-Flash-1017-GSQ-RCO-GGUF"
+    ];
+    after = [ "network.target" ];
+
+    # The weights are on a separate disk.  Without this the unit is merely
+    # refused (ConditionPathExists is false with the mount absent) and the swap
+    # answers "model not available" with nothing in the journal to say so;
+    # RequiresMountsFor makes it wait for /models-nvme instead.
+    unitConfig.RequiresMountsFor = [ "/models-nvme" ];
+    unitConfig.ConditionPathExists = [
+      "${pack}/ds4.txt"
+      "${pack}/tensors.txt"
+      "${pack}/engram.bin"
+      "${pack}/tokenizer/vocab.json"
+      drafter
+    ]
+    ++ weightFiles;
+
+    environment = {
+      # Only the R9700 is HIP-visible (the console GPU's gfx803 is out of ROCm),
+      # same pin as ./strata.nix and ./inkling.nix.
+      HIP_VISIBLE_DEVICES = "0";
+    };
+
+    serviceConfig = {
+      ExecStart = ''
+        ${engine}/bin/strata-server-dsv41 --engine strata --config ${runConfig} \
+          --host 127.0.0.1 --port ${toString port}
+      '';
+      StateDirectory = "deepseek";
+      Restart = "on-failure";
+      # Longer than inkling's 5 s on purpose: a restart here re-reads tens of GB
+      # from /models-nvme, so a crash loop is a 200 GB/s-of-disk burn, not a blip.
+      RestartSec = 30;
+      # Teardown gives back a pinned RAM tier of tens of GB; a SIGKILL in the
+      # middle of that leaves the page cache thrashing for the next engine.
+      TimeoutStopSec = 180;
+      # The inkling lesson, which applies verbatim: systemd can report the unit
+      # "Deactivated successfully" while the ENGINE it spawned is still holding
+      # the card and its RAM tier, and the next engine then starts with nothing
+      # free.  Pattern names the deployed argv including the model path, so it
+      # cannot match an operator's own pgrep/grep line (inkling.nix: that killed
+      # the shell that ran the stop).  It matches the real argv[0], which is the
+      # package's lib/ path, because the wrapper execs the binary in place.
+      ExecStopPost = "-${pkgs.procps}/bin/pkill -f 'strata-dsv41/strata-dsv41 --serve --pack ${models}'";
+      # Engine watchdog aborts dump cores; 248 GB of them would end this host.
+      LimitCORE = 0;
+    };
+  };
+}
