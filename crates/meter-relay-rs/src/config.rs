@@ -112,6 +112,9 @@ pub struct Config {
     /// default of +50 therefore means "hold ~50 W of export").
     pub meter_target_power: f64,
 
+    /// Tariff the Home Assistant energy dashboard prices energy at.
+    pub tariff: TariffSettings,
+
     pub control: ControlConfig,
 }
 
@@ -191,6 +194,25 @@ pub struct AlertSettings {
     /// (`MR_ALERT_REPEAT_MS`, default 30 min) — a once-only message is a
     /// message that can be missed.
     pub repeat_ms: u64,
+}
+
+/// Per-kWh prices, in GBP, published for Home Assistant's energy dashboard.
+///
+/// The relay publishes the live import price and the fixed export price on
+/// entities; `.storage/energy` references them as `entity_energy_price` /
+/// `entity_energy_price_export`. That is why these live here: when they were
+/// static numbers in the dashboard's storage they silently kept the previous
+/// tariff, and the hardcoded pair in `publish_meter` drifted the same way.
+#[derive(Clone, Copy, Debug)]
+pub struct TariffSettings {
+    /// `MR_PRICE_IMPORT_DAY`: the rate outside the cheap window (05:30–00:30).
+    pub import_day: f64,
+    /// `MR_PRICE_IMPORT_NIGHT`: the rate inside the cheap window (00:30–05:30,
+    /// see `util::is_octopus_go_time_range` — the same window that drives the
+    /// battery charge regime).
+    pub import_night: f64,
+    /// `MR_PRICE_EXPORT`: what exported energy is paid at.
+    pub export: f64,
 }
 
 /// Make/model defaults: the meter port it connects to, the slave address it is
@@ -533,6 +555,16 @@ impl Config {
             // bias (efficiency decision, 2026-11-30; the old 50 W export is in
             // git history).
             meter_target_power: number("MR_METER_TARGET_POWER", 0.0)?,
+            // The Octopus Go tariff live since 2026-12: 34.25p/kWh 05:30–00:30,
+            // 9.40p/kWh 00:30–05:30, 12.00p/kWh export. Declared again in
+            // hosts/grafton-router/services/meter-relay.nix; these defaults are
+            // the tariff itself, not the stale 8.5p/29.84p pair the code used
+            // to hardcode.
+            tariff: TariffSettings {
+                import_day: number("MR_PRICE_IMPORT_DAY", 0.3425)?,
+                import_night: number("MR_PRICE_IMPORT_NIGHT", 0.094)?,
+                export: number("MR_PRICE_EXPORT", 0.12)?,
+            },
             control,
         })
     }

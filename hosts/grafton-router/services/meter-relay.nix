@@ -115,6 +115,19 @@ let
     # have used. The old 50 W export bias is one value away in git history.
     MR_METER_TARGET_POWER = "0";
 
+    # --- Tariff (the Home Assistant energy dashboard's price entities) ------
+    # The relay publishes the live import price and this export price as
+    # sensor.energy_current_price_per_kwh / sensor.energy_export_price_per_kwh,
+    # and .storage/energy prices the grid through them (entity_energy_price /
+    # entity_energy_price_export). 34.25p/kWh from 05:30 to 00:30, 9.40p/kWh in
+    # the Octopus Go window 00:30–05:30 — the same window the charge regime
+    # uses — and 12.00p/kWh paid on export. These replace the stale static
+    # 8.5p/15p that lived in the dashboard's storage: a tariff change now
+    # touches this file, not a hidden JSON blob.
+    MR_PRICE_IMPORT_DAY = "0.3425";
+    MR_PRICE_IMPORT_NIGHT = "0.094";
+    MR_PRICE_EXPORT = "0.12";
+
     # --- Central loop -------------------------------------------------------
     MR_PID_KP = "0.9";
     MR_PID_KI = "0.3";

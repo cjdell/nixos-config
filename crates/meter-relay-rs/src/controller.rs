@@ -6,11 +6,11 @@ use anyhow::{bail, Context};
 use tokio::time::MissedTickBehavior;
 
 use crate::allocation::{Allocation, InverterState, ReserveState};
-use crate::config::{Config, InverterConfig};
+use crate::config::{Config, InverterConfig, TariffSettings};
 use crate::control::ControlLaw;
 use crate::diagnostics::{ConnectionState, ConnectionStats, Diagnostics, Role};
 use crate::discovery::Assignment;
-use crate::home_assistant::HomeAssistant;
+use crate::home_assistant::{HomeAssistant, PRICE_UNIT};
 use crate::influx::InfluxWriter;
 use crate::inverter_controller::InverterController;
 use crate::inverters::{self, Inverter, InverterDriver, PowerSource};
@@ -782,13 +782,27 @@ impl Controller {
             .send("meter_export_power", "Meter Export Power", export, "W")
             .await;
 
-        let price = if is_octopus_go_time_range() { 0.085 } else { 0.2984 };
+        // Live per-kWh prices. Home Assistant's energy dashboard references
+        // these two entities as its import/export price sources, so the
+        // tariff lives in this process (the config module) rather than in
+        // static numbers buried in the dashboard's storage — which is exactly
+        // how the old 8.5p/15p survived two tariff changes.
+        let tariff = self.cfg.tariff;
+        let import_price = current_import_price(tariff, is_octopus_go_time_range());
         self.ha
             .send(
                 "energy_current_price_per_kwh",
                 "Energy Current Price Per kWh",
-                price,
-                "GBP/kWh",
+                import_price,
+                PRICE_UNIT,
+            )
+            .await;
+        self.ha
+            .send(
+                "energy_export_price_per_kwh",
+                "Energy Export Price Per kWh",
+                tariff.export,
+                PRICE_UNIT,
             )
             .await;
     }
@@ -892,6 +906,27 @@ impl Controller {
                     "W",
                 ),
             ]);
+        } else if let Some(inverting) = readings.inverting_power {
+            // An AC-measured unit (the S6): the battery trio stays retired —
+            // its register is the shared bank's CAN echo — but the AC port is
+            // the unit's own measurement, and on that unit every AC watt is a
+            // battery watt (no PV, no load output). The energy dashboard
+            // needs a directional statistic per battery, so the split of the
+            // signed inverting power goes out as two always-positive sensors;
+            // the `_ac_` in the names says which port measured them.
+            let (ac_charge, ac_discharge) = ac_charge_discharge(inverting);
+            numeric.push((
+                format!("{prefix}_ac_charge_power"),
+                format!("{name} AC Charge Power"),
+                ac_charge,
+                "W",
+            ));
+            numeric.push((
+                format!("{prefix}_ac_discharge_power"),
+                format!("{name} AC Discharge Power"),
+                ac_discharge,
+                "W",
+            ));
         }
 
         let mut optional = |value: Option<f64>,
@@ -1015,6 +1050,25 @@ impl Controller {
     }
 }
 
+/// The import price the dashboard should be pricing at right now (GBP/kWh).
+/// The cheap window is the Octopus Go window — the same one the battery
+/// charge regime runs in, which is the point of the tariff.
+fn current_import_price(tariff: TariffSettings, cheap: bool) -> f64 {
+    if cheap {
+        tariff.import_night
+    } else {
+        tariff.import_day
+    }
+}
+
+/// Splits a signed AC-port power (W) into `(charge, discharge)`, both ≥ 0.
+/// The convention the plant runs on: positive = to grid = discharging,
+/// negative = from grid = charging — the same sign [`Inverter::control_power`]
+/// guarantees for either source.
+fn ac_charge_discharge(inverting: f64) -> (f64, f64) {
+    (inverting.min(0.0).abs(), inverting.max(0.0))
+}
+
 fn initial_snapshot(law: &Arc<Mutex<ControlLaw>>, cfg: &Config) -> StatusSnapshot {
     let (pid, allocation) = {
         let law = law.lock().unwrap();
@@ -1082,5 +1136,34 @@ fn empty_inverter(share: &crate::allocation::InverterAllocation, pid: crate::pid
         absorbing: false,
         request_interval_ms: 0.0,
         pid,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The plant publishes these prices as Home Assistant's energy-dashboard
+    /// price entities, and the dashboard has to land on the user's tariff:
+    /// 34.25p/kWh 05:30-00:30, 9.40p/kWh 00:30-05:30, 12.00p export.
+    #[test]
+    fn the_published_import_price_follows_the_cheap_window() {
+        let tariff = TariffSettings {
+            import_day: 0.3425,
+            import_night: 0.094,
+            export: 0.12,
+        };
+        assert_eq!(current_import_price(tariff, true), 0.094);
+        assert_eq!(current_import_price(tariff, false), 0.3425);
+    }
+
+    /// The sign convention behind the solis2 energy split: the AC register is
+    /// "+" toward the grid, so a discharging unit fills the discharge leg and a
+    /// charging one the charge leg — never both, and never the wrong one.
+    #[test]
+    fn the_ac_split_puts_the_watts_on_the_side_the_port_is_actually_on() {
+        assert_eq!(ac_charge_discharge(2_400.0), (0.0, 2_400.0));
+        assert_eq!(ac_charge_discharge(-3_033.0), (3_033.0, 0.0));
+        assert_eq!(ac_charge_discharge(0.0), (0.0, 0.0));
     }
 }

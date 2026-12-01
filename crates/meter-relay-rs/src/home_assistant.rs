@@ -1,5 +1,26 @@
 use serde_json::json;
 
+/// The unit the energy-dashboard price entities carry: Home Assistant accepts
+/// `<currency>/kWh` for `entity_energy_price` (validate.py: `endswith` over
+/// `f"{currency}/kWh"`), and this installation's currency is GBP.
+pub const PRICE_UNIT: &str = "GBP/kWh";
+
+/// The `device_class` / `state_class` to declare for a given unit.
+///
+/// A price sensor is the one non-power sensor that must declare a state
+/// class: without one the recorder keeps no long-term statistics, so the
+/// dashboard can price new energy but cannot re-read what the tariff was for
+/// any past interval. `money` is deliberately NOT used as the device class —
+/// it only accepts a bare currency, and a mismatched device class is what
+/// makes HA reject the state outright.
+fn classes(unit: &str) -> (serde_json::Value, serde_json::Value) {
+    match unit {
+        "W" => (json!("power"), json!("measurement")),
+        PRICE_UNIT => (serde_json::Value::Null, json!("measurement")),
+        _ => (serde_json::Value::Null, serde_json::Value::Null),
+    }
+}
+
 #[derive(Clone)]
 pub struct HomeAssistant {
     client: reqwest::Client,
@@ -27,12 +48,13 @@ impl HomeAssistant {
     async fn send_state(&self, id: &str, name: &str, value: serde_json::Value, unit: &str) {
         let url = format!("{}/api/states/sensor.{}", self.api, id);
 
+        let (device_class, state_class) = classes(unit);
         let body = json!({
             "state": value,
             "attributes": {
                 "unit_of_measurement": if unit.is_empty() { serde_json::Value::Null } else { json!(unit) },
-                "device_class": if unit == "W" { json!("power") } else { serde_json::Value::Null },
-                "state_class": if unit == "W" { json!("measurement") } else { serde_json::Value::Null },
+                "device_class": device_class,
+                "state_class": state_class,
                 "friendly_name": name,
             }
         });
