@@ -84,6 +84,10 @@ rec {
   TAILSCALE_PORT = 41641; # tailscale wireguard (all nodes)
   MDNS_PORT = 5353;
   HOME_ASSISTANT_PORT = 8123; # Home Assistant (host-network container)
+  # meter-relay's web UI + /api. Single source of truth for the reverse-proxy
+  # row in http.nix; services/meter-relay.nix's MR_WEB_PORT is the same number
+  # and the two must move together.
+  METER_RELAY_PORT = 8484;
 
   # ---------------------------------------------------------------------------
   # DNS

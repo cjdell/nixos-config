@@ -293,7 +293,9 @@ Full details: **`docs/dsh-harness.md`**.
 
 ## meter-relay-rs (grafton-router, live)
 
-The solar-inverter meter relay on **grafton-router** is built from the Rust crate at `crates/meter-relay-rs` in this repo. It reads the grid meter over serial Modbus RTU, re-serves those registers to the inverters, nudges them with per-inverter PIDs so grid export tracks `MR_METER_TARGET_POWER`, charges the batteries in the Octopus Go window, publishes to Home Assistant + InfluxDB, and serves a Solid.js dashboard on `:8484`.
+The solar-inverter meter relay on **grafton-router** is built from the Rust crate at `crates/meter-relay-rs` in this repo. It reads the grid meter over serial Modbus RTU, re-serves those registers to the inverters, nudges them with per-inverter PIDs so grid export tracks `MR_METER_TARGET_POWER`, charges the batteries in the Octopus Go window, publishes to Home Assistant + InfluxDB, and serves a Solid.js dashboard on `:8484`
+(`https://meter.home.chrisdell.info` from our networks — allow-listed nginx vhost,
+no login, SSE-aware).
 
 - **The endpoint→role mapping is discovered at startup** (the ports are not stable). `MR_*_PORT`/`MR_STATS_PORT` are **hints**; at startup `src/discovery.rs` *listens* for each inverter's own meter polls and *probes* only the endpoints that stayed silent. `MR_DISCOVERY_STRICT=true` (the deployed setting) refuses to start when a required connection cannot be placed.
 - **Every connection reconnects on its own** (250 ms backoff doubling to 10 s). `/api/connections` and the diagnostics page make drops visible.

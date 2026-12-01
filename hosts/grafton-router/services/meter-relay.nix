@@ -9,6 +9,10 @@
 let
   inherit (import ../../../utils/convert.nix { inherit lib; }) convertToEnvFile;
 
+  # Networking constants — only for METER_RELAY_PORT, so the web port this
+  # process binds and the port http.nix proxies to cannot drift apart.
+  net = import ../networking/constants.nix;
+
   # Built from crates/meter-relay-rs via its nix/package.nix (folded into this
   # repo's flake — no separate meter-relay-rs input any more): a self-contained
   # Rust binary — serial grid meter, Modbus TCP to the inverters, PID load
@@ -311,7 +315,7 @@ let
     # --- Dashboard ----------------------------------------------------------
     # MR_WEB_DIR is set by the package wrapper to the bundled dashboard in the
     # store; don't set it here or it will shadow the store path.
-    MR_WEB_PORT = "8484";
+    MR_WEB_PORT = toString net.METER_RELAY_PORT;
 
     # Raw Modbus passthrough (`/api/modbus`) rides the stats bus the poll loop
     # already owns, so looking at — or nudging — a register no longer costs a
@@ -574,4 +578,66 @@ in
   environment.etc."meter-relay/alert.env".text = convertToEnvFile (
     lib.filterAttrs (name: _: lib.hasPrefix "MR_ALERT_" name || name == "MR_HOME_ASSISTANT_API") plant
   );
+
+  # ---------------------------------------------------------------------------
+  # Dashboard over HTTPS: https://meter.home.chrisdell.info
+  #
+  # Why a vhost when the plain-HTTP URL now works from the VPN: since 2026-12-01
+  # tailscale0 is in the input chain's trustedIfaces (networking/firewall.nix),
+  # so http://192.168.49.1:8484 does answer for a tailnet member — but only for
+  # one, only over the tunnel, and only in plaintext with no access control at
+  # all. nginx fronts the same dashboard on 443, which the firewall already
+  # allows from anywhere, with the allow-list below deciding who gets in: that
+  # is a bookmark that works from the LAN, VLAN10, WireGuard and the tailnet
+  # alike, with TLS. The dashboard has no login of its own, so that allow-list
+  # IS the authentication story — the same shape as the hass-rs dashboard
+  # (services/hass-rs.nix); do not remove rows.
+  #
+  # No DNS work: Route 53 already wildcards *.home.chrisdell.info at
+  # home.chrisdell.info (the r53-ddns timer in http.nix keeps that on this
+  # box's WAN address) and the `chrisdell.info` cert already carries
+  # *.home.chrisdell.info, so the name resolves and validates on first switch.
+  #
+  # Tailnet IPv6 is NOT in the list on purpose: nginx matches a source address
+  # and nothing else, and the tailnet's fd7a:115c:a1e0::/48 is the same range
+  # leighhack's tailnet uses (TAILNET_V6_SUBNET in networking/constants.nix —
+  # the collision firewall.nix NATs around). 100.64.0.0/10 is our headscale's
+  # pool and is what a VPN client presents here.
+  #
+  # The SPA is hash-routed (web/src/App.tsx), so no try_files fallback — but it
+  # keeps an EventSource open on /api/events (web/src/App.tsx:87 → src/web.rs:62),
+  # which is why the proxy settings below are what they are: buffering would hold
+  # the events until the stream closed, and the default 60 s read timeout would
+  # cut an idle SSE stream once a minute. proxy_http_version 1.1 with an empty
+  # Connection header is what keeps that one upstream connection alive; do NOT
+  # swap in proxyWebsockets — its `Connection $connection_upgrade` resolves to
+  # "close" for a request that never upgrades, which would tear the stream down.
+  #
+  # Note what else this vhost therefore carries: /api/modbus (POST) and
+  # /api/inverter/<id>/target (POST) are write endpoints that command the plant,
+  # and there is no login in front of them. The allow-list is the only gate.
+  services.nginx.virtualHosts."meter.home.chrisdell.info" = {
+    useACMEHost = "chrisdell.info";
+    forceSSL = true;
+
+    locations."/" = {
+      proxyPass = "http://127.0.0.1:${toString net.METER_RELAY_PORT}";
+      recommendedProxySettings = true;
+
+      extraConfig = ''
+        allow ${net.LAN_SUBNET};
+        allow ${net.VLAN10_SUBNET};
+        allow ${net.WIREGUARD_SUBNET};
+        allow ${net.TAILSCALE_SUBNET};
+        allow ${net.LAN_IPV6_SUBNET};
+        deny all;
+
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 24h;
+      '';
+    };
+  };
 }

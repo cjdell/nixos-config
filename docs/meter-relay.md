@@ -16,7 +16,12 @@ with per-inverter PIDs so grid export tracks `MR_METER_TARGET_POWER`, charges th
 batteries in the Octopus Go window, publishes to Home Assistant + InfluxDB, and
 serves a Solid.js dashboard on `:8484` (`/api/status`, `/api/history`,
 `/api/events` SSE, `/api/connections`, legacy `/stats`) with a second
-`/#/diagnostics` page.
+`/#/diagnostics` page. From inside our networks the bookmark is
+`https://meter.home.chrisdell.info` — an nginx vhost (`services/meter-relay.nix`)
+with no login of its own, so its LAN/VLAN10/WireGuard/tailnet allow-list *is* the
+access control, and it turns SSE buffering off because the dashboard holds an
+`EventSource` open. `/api/modbus` and `/api/inverter/<id>/target` are POST write
+endpoints behind that same allow-list.
 
 - **The endpoint→role mapping is discovered at startup, because the ports are
   not stable.** The inverter-pi (`192.168.49.30`, `ser2net`) bridges three (soon
