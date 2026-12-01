@@ -342,6 +342,8 @@ Full details (0.1.43/0.1.44/0.2.12 answer-changing defaults, the #879 audit, the
 
 Full write-up: **`docs/leighhack-tailscale.md`**. Diagnose with `sudo ~/nixos-config/scripts/check-hackspace-tailscale.sh`.
 
+**Since 2026-12-01 `tailscale0` is in the router's `trustedIfaces`** (`hosts/grafton-router/networking/firewall.nix`): the tailnet is LAN-equal *at the router itself*, not just for transit to other hosts — which it always was for transit, via the approved `192.168.49.0/24` subnet route. Consequences accepted deliberately: **tailnet membership is the credential** for the router's own ports, headscale runs `policy.path = /dev/null` (allow-all) and has a **second user (`jack`)**, and Mosquitto on `:1883` is anonymous with `readwrite #`, so a tailnet member can drive house control including `switch.jk_bms_*`. Postgres stays shut (no `100.64.0.0/10` row in `pg_hba`). Tightening anything else is app-layer (auth or a loopback bind); **revocation happens in headscale, never in nftables**. Per-port dashboards that must not ride that trust go behind an allow-listed 443 nginx vhost instead (see `services/meter-relay.nix`, `services/hass-rs.nix`).
+
 ## Known gotchas on this host
 
 - **`/nix/store` is bind-mounted read-only** for everything except `nix-daemon` — delete paths with `nix store delete <path>`, not `rm -rf`.

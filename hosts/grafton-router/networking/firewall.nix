@@ -9,14 +9,35 @@ let
   # `{ "lan", "vlan10" }` — quoted nftables set of interface names
   ifaceSet = names: "{ ${lib.concatMapStringsSep ", " (n: "\"${n}\"") names} }";
 
-  # Everything we trust implicitly on input (no further rules needed)
-  # Note: tailscale0 is deliberately NOT here — tailnet members get only the
-  # explicit service rules in input-allow, not blanket trust.
+  # Everything we trust implicitly on input (no further rules needed).
+  #
+  # tailscale0 joined 2026-12-01. It used to be excluded on purpose ("tailnet
+  # members get only the explicit service rules in input-allow"), but the
+  # tailnet has always been LAN-equal for *transit* — forward-allow's "VPN to
+  # LAN" pair plus the approved 192.168.49.0/24 subnet route — so every member
+  # could already reach every port on every other house host. The router being
+  # the single box that answered on a short allow-list bought nothing except
+  # unreachable dashboards over the VPN (the :8484 case that surfaced it). Note
+  # this is also *tighter* than what it replaces: the old `ip saddr 100.64.0.0/10`
+  # rows believed the CGNAT address class on ANY interface, whereas iifname is
+  # only ever set by our own tailscaled for peers it authenticated.
+  #
+  # What was accepted knowingly: on this interface tailnet membership *is* the
+  # credential, headscale runs policy.path = /dev/null (allow-all) and has a
+  # second user (`jack`). So members now also reach Mosquitto on
+  # 192.168.49.1:1883 — anonymous, `readwrite #` (services/mosquitto.nix), i.e.
+  # house control including switch.jk_bms_* — plus kanidm :8998, headscale
+  # :8801, InfluxDB :8086, the conmon-published container ports and the
+  # un-fronted UIs. Postgres :5432 stays refused regardless: pg_hba has no
+  # 100.64.0.0/10 row (services/postgres.nix). Tightening any of the rest is an
+  # app-layer job (give it auth, or bind it to loopback) — the input chain no
+  # longer does it, and revoking a member happens in headscale, not here.
   trustedIfaces = ifaceSet [
     "lo"
     c.LAN_INTERFACE
     c.VLAN10_INTERFACE
     c.PODMAN_INTERFACE
+    c.TAILSCALE_INTERFACE
   ];
 
   # Internal bridges that may talk to each other (mDNS etc.)
@@ -84,15 +105,12 @@ in
 
         chain input-allow {
           # --- SSH: private networks only -------------------------------------------
+          # No Tailscale rows here any more (was: ssh, DNS for the MagicDNS split,
+          # Home Assistant): tailscale0 is accepted by interface in the input
+          # chain above, so those were unreachable dead code the moment that
+          # moved. Keep an eye on that pairing if trustedIfaces ever shrinks.
           ip saddr ${c.WIREGUARD_SUBNET} tcp dport ${toString c.SSH_PORT} accept comment "ssh from WireGuard VPN"
           ip saddr ${c.LAN_SUBNET}       tcp dport ${toString c.SSH_PORT} accept comment "ssh from LAN"
-          ip saddr ${c.TAILSCALE_SUBNET} tcp dport ${toString c.SSH_PORT} accept comment "ssh from Tailscale"
-
-          # --- Tailscale: explicit services only (no blanket trust) -----------------
-          # headscale's MagicDNS split sends grafton.lan queries to the router
-          ip saddr ${c.TAILSCALE_SUBNET} udp dport ${toString c.DNS_PORT} accept comment "DNS from Tailscale (MagicDNS split)"
-          ip saddr ${c.TAILSCALE_SUBNET} tcp dport ${toString c.DNS_PORT} accept comment "DNS from Tailscale (MagicDNS split)"
-          ip saddr ${c.TAILSCALE_SUBNET} tcp dport ${toString c.HOME_ASSISTANT_PORT} accept comment "Home Assistant from Tailscale"
 
           # --- Public services --------------------------------------------------------
           tcp dport ${toString c.HTTP_PORT}       accept comment "HTTP from anywhere"
