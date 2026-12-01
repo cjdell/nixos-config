@@ -198,12 +198,15 @@ let
     MR_SOLIS_KP = "0.3"; # gentle: it does not like abrupt commands
     MR_SOLIS_NUDGE_LIMIT = "3600";
     MR_SOLIS_REVERSE = "true"; # reads the phantom meter negated
-    MR_SOLIS_HA_PREFIX = "inverter";
+    MR_SOLIS_HA_PREFIX = "solis1";
     # Official display name (2026-12-01): "Solis1" — the bare brand name read
     # as both "the Solis brand" and "this unit" on the dashboard, in HA
     # friendly names, and in alert pushes while a second Solis exists. The
-    # internal id stays `solis`: it is the entity prefix (sensor.inverter_*),
-    # every MR_SOLIS_* variable, the /api ids, and the docs' shorthand.
+    # internal id stays `solis`: `MR_SOLIS_*` vars, the `/api` ids and the
+    # plant order are unchanged — and since 2026-12-01 the entity prefix
+    # follows the display name too (sensor.solis1_*, renamed in lockstep with
+    # the HA helpers, the energy config, Lovelace and the statistics metadata;
+    # the old `sensor.inverter_*` ids are in git history).
     MR_SOLIS_NAME = "Solis1";
     MR_SOLIS_MAX_DISCHARGE = "3600";
     MR_SOLIS_MAX_CHARGE = "3600";

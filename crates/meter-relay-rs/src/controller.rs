@@ -828,14 +828,19 @@ impl Controller {
                 "W",
             )
             .await;
-        self.ha
-            .send(
-                "inverter_authority",
-                "Inverter Authority",
-                allocation.total_discharge_limit,
-                "W",
-            )
-            .await;
+        // The primary group's summed authority. Historically published as the
+        // bare `sensor.inverter_authority` — since the 2026-12-01 naming pass
+        // it carries the lead unit's own prefix and display name, so HA shows
+        // "Solis1 Authority" rather than an anonymous "Inverter". The first
+        // plant entry *is* the primary group's first line, so its prefix is
+        // the natural namespace; a plant with no inverters cannot exist here.
+        if let Some(primary) = self.inverters.first() {
+            let entity = format!("{}_authority", primary.cfg.ha_prefix);
+            let label = format!("{} Authority", primary.name());
+            self.ha
+                .send(&entity, &label, allocation.total_discharge_limit, "W")
+                .await;
+        }
 
         // The Solax's own authority. That entity id is what the dashboard and
         // any automations have always used, so it follows the inverter *called*

@@ -234,9 +234,11 @@ struct DriverDefaults {
 
 fn driver_defaults(driver: &str) -> anyhow::Result<DriverDefaults> {
     match driver {
-        // Solis wants a gentle P term, reads the meter reversed, and has
-        // published its readings as `sensor.inverter_*` since the TypeScript
-        // service.
+        // Solis wants a gentle P term, reads the meter reversed, and since the
+        // TypeScript service has published its readings under a legacy prefix.
+        // grafton-router overrides it to `solis1` (2026-12-01 naming pass:
+        // "inverter" stopped identifying anything once a second Solis existed);
+        // the default keeps a stock plant's historical ids.
         "solis" => Ok(DriverDefaults {
             port: 2000,
             slave: 2,
