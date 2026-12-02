@@ -336,6 +336,40 @@ The serving engine is **Strata** (a separate stack from llama.cpp), on **v0.2.23
 
 Full details (0.1.43/0.1.44/0.2.12 answer-changing defaults, the #879 audit, the fp16-overflow clamps, the hang-watchdog class, the 0.2.17 port notes, the swap shim contract): **`docs/strata.md`**.
 
+## DeepSeek-V4.1-Flash-1017 lane (`deepseek.service` — staged 2026-12-02, weights still landing)
+
+`hosts/zen3-nixos/ai/deepseek.nix` + `./strata-dsv41-package.nix`: id
+`deepseek-v4.1-flash-1017` on `:8098`, **248.5 GiB** of weights on a second NVMe
+(`/models-nvme`, UUID `5153337f…`, declared by this module, not by
+`hardware-configuration.nix`). Full backstory: **`docs/deepseek-v41.md`**.
+
+- **The engine is a retired, never-open-sourced Strata component** (`strata-dsv41`
+  0.1.59 = Project Maya's `maya-ds4`, upstream's own comment says so). It has no
+  CMake target and no source in any tree: the ONLY way to get it is the two
+  **v0.2.13** release assets, pinned by that release's own `SHA256SUMS.txt`, and
+  mirrored to GEN8 `/sas-24tb/ds-downloads/strata-dsv41-v0.2.13/` because nothing
+  obliges upstream to keep serving them. Don't "upgrade" this lane to 0.2.23 —
+  0.2.14+ *refuses* DeepSeek configs in the launcher, and reinstalling 0.2.13
+  doesn't help (upstream #6048).
+- **The control tarball is not optional**: the engine binary has no HTTP side at
+  all, so `strata-server-dsv41` is the 0.1.59 Python serve, and serve/engine are
+  protocol-paired (same rule as `execFor` in `strata.nix`).
+- **Two version-number collisions to not confuse**: this engine's `0.1.59` is a
+  different component from Flash-Next's `0.1.59.1` engine, and the `dsv41`
+  `--arch deepseek41` route exists in **both** the 0.1.59 serve we run and the
+  0.2.x one we don't.
+- **It is a `swapEngines` entry like inkling/qwen27b**, so `gpu-mode` stops it
+  for `sd`/`game`/`off`; it is NOT `wantedBy` anything. Expect **10–20 tok/s**
+  (96 GB RAM, 2 channels — published rows on the same ISA with 128 GB get
+  21.4–23.9), so treat it as a background lane. A swap to/from it costs minutes.
+- **Not switched on yet**: the pack (`scripts/pack-deepseek-v41.sh`, Maya's
+  pinned `pack_gguf.py`) and the 248.5 GiB pull are in flight; until
+  `maya-ds4/ds4.txt` exists the unit refuses to start by `ConditionPathExists`,
+  which is why the swap answers "unavailable" rather than dying mid-request.
+- **Never start a second `scripts/fetch-deepseek-v41.sh` while the first is
+  running** — same `.part` files, overlapping `wget -c` writes = right size,
+  wrong bytes. Use `--extras-only` for the drafter/packer.
+
 ## grafton-router has TWO tailscale connections (and only one is monitored)
 
 `tailscale status` on grafton-router shows the **grafton** tailnet (our headscale at `tailscale.home.chrisdell.info`, `100.64.0.0/24`, magicDNS `grafton.tailscale`). The **leighhack** tailnet (theirs, `tailscale.leighhack.org`, `10.3.0.0/16`, `int.leighhack.org`) is a *different* connection: it runs inside the `grafton-hackspace-client` microVM and is reached via a hand-written `ip route 10.3.0.0/16 via 192.168.49.15`. **A perfectly healthy `tailscale status` says nothing about leighhack.** When leighhack is down, what actually breaks is DNS: `adguard.nix` forwards `[/int.leighhack.org/]10.3.1.1:53`, so the symptom is "a page won't load", not "a VPN is down".
