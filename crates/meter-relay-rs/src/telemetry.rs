@@ -4,7 +4,7 @@ use std::sync::{Arc, RwLock};
 use serde::Serialize;
 use tokio::sync::broadcast;
 
-use crate::allocation::ReserveState;
+use crate::allocation::{ReserveState, SunWatch};
 use crate::pid::PidSnapshot;
 
 /// One inverter's dashboard row.
@@ -31,10 +31,10 @@ pub struct InverterTelemetry {
     /// The standby policy's pending wish: sleep requested but not yet in
     /// force, or wake requested but the device has not come back yet.
     pub desired_sleep: bool,
-    /// True for the unit the PV array is wired to (`MR_<ID>_PV`): the standby
-    /// policy never sleeps it — a remote-off bridge discards its own harvest
-    /// and cannot see the sunrise either — so this explains why it is always
-    /// the one row that stays warm.
+    /// True for the unit the PV array is wired to (`MR_<ID>_PV`): kept warm
+    /// through the whole sun window — a remote-off bridge discards its own
+    /// harvest and cannot see the sunrise either — and the standby draw is
+    /// only reclaimed at night, dark or no dark.
     pub pv: bool,
     pub present: bool,
     /// True when the registers behind this inverter have stopped refreshing.
@@ -108,6 +108,13 @@ pub struct StatusSnapshot {
     /// One entry per inverter, in the plant's priority order.
     pub inverters: Vec<InverterTelemetry>,
     pub reserve: ReserveTelemetry,
+    /// The PV sun window as the allocator saw it: which source answered
+    /// (`"ha"` | `"computed"`) and with which instants; `null` when neither
+    /// did — and then the window is fail-safe-open and the harvest bridge
+    /// never sleeps. This is what explains the PV unit's schedule on the
+    /// dashboard without guessing, including *why* it differs from a dark
+    /// standby story (`reserve.dark_standby`).
+    pub sun: Option<SunWatch>,
     pub lab_solar_power: f64,
     pub use_octopus_go: bool,
     pub charging: bool,

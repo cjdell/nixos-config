@@ -484,6 +484,25 @@ impl Config {
         };
 
         let defaults = AllocatorConfig::default();
+        // Site coordinates for the computed PV sun window — the *offline*
+        // tier behind Home Assistant's `sun.sun`, so the harvest bridge's
+        // sleep schedule stays honest with Home Assistant down or absent
+        // (2026-12-02). Half a pair is an impossible-to-see-once-shipped
+        // misconfiguration, so it is a startup refusal, not a fallback.
+        let pv_solar_location = match (
+            optional_number("MR_PV_SUN_LAT")?,
+            optional_number("MR_PV_SUN_LON")?,
+        ) {
+            (Some(lat), Some(lon)) if lat.abs() <= 90.0 && lon.abs() <= 180.0 => Some((lat, lon)),
+            (Some(lat), Some(lon)) => {
+                bail!("MR_PV_SUN_LAT/MR_PV_SUN_LON out of range: {lat}, {lon}")
+            }
+            (Some(_), None) | (None, Some(_)) => bail!(
+                "MR_PV_SUN_LAT and MR_PV_SUN_LON come in pairs — the computed sun \
+                 window needs the site's full coordinates"
+            ),
+            (None, None) => None,
+        };
         let allocator = AllocatorConfig {
             // The reserve gate is plant-level, not per-inverter: it decides when
             // the reserve *group* joins in. The MR_SOLAX_* spellings are still
@@ -519,6 +538,8 @@ impl Config {
                 "MR_DARK_STANDBY_PROBE_MS",
                 defaults.dark_standby_probe_ms,
             )?,
+            pv_solar_location,
+            pv_sun_margin_ms: millis("MR_PV_SUN_MARGIN_MS", defaults.pv_sun_margin_ms)?,
             // The plant's priority order is the inverter list's order.
             inverters: inverters.iter().map(|inv| inv.policy.clone()).collect(),
         };

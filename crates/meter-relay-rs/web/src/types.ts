@@ -134,12 +134,31 @@ export interface ReserveTelemetry {
   dark_standby: boolean;
 }
 
+/**
+ * The PV sun window as the allocator saw it this tick: `"ha"` — Home
+ * Assistant's `sun.sun` (the preferred source); `"computed"` — the sunrise
+ * equation from the site's coordinates (MR decides on its own, HA absent or
+ * silent). `next_rising_ms`/`next_setting_ms` are the window's UTC instants.
+ */
+export interface SunWatch {
+  source: "ha" | "computed";
+  next_rising_ms: number;
+  next_setting_ms: number;
+}
+
 export interface StatusSnapshot {
   ts: number;
   central: CentralTelemetry;
   /** One entry per inverter, in the plant's priority order. */
   inverters: InverterTelemetry[];
   reserve: ReserveTelemetry;
+  /**
+   * The PV sun window as the allocator saw it: which source answered and
+   * with which instants. `null` when neither Home Assistant's `sun.sun` nor
+   * the computed fallback answered — and then the window is fail-safe-open
+   * and the PV unit never sleeps.
+   */
+  sun: SunWatch | null;
   lab_solar_power: number;
   use_octopus_go: boolean;
   charging: boolean;

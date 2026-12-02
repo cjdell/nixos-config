@@ -1133,39 +1133,96 @@ harvests, and overflow-filling never touches its PV. **Sleep was the
 killer.**
 
 **The fix** (`InverterPolicy::pv`, `MR_<ID>_PV`, set on solis1 in the
-module): a PV-connected member is never a sleep candidate under either
-policy — `update_standby` pins its `desired_sleep` to false (explicitly,
-so a restart over a surviving remote-off actually *writes the wake*),
-and it is never a dark-standby sleep or probe target. It keeps rotating
-the **lead** role normally — that was never the problem. Kept warm it is
-not merely a loss: it is the always-awake witness whose refusal the dark
-*entry* still demands, whose freshness keeps `other_up` honest, and whose
-`solar` reading is the sunrise exit dark standby can actually see. It is
-also `available()`-true by construction (a warm unit reports), so nothing
-else in the estimator machinery needs to know the flag exists.
+module): a PV-connected member is never a sleep candidate **while the sun
+window is open** — `update_standby` pins its `desired_sleep` to false
+(explicitly, so a restart over a surviving remote-off actually *writes the
+wake*), and it is never a dark-standby sleep or probe target inside the
+window. It keeps rotating the **lead** role normally — that was never the
+problem. Kept warm it is not merely a loss: it is the awake witness whose
+refusal the dark *entry* still demands, whose freshness keeps `other_up`
+honest, and whose `solar` reading is the sunrise exit dark standby can
+actually see. It is also `available()`-true by construction (a warm unit
+reports), so nothing else in the estimator machinery needs to know the flag
+exists.
 
-The cost is stated honestly: solis1's measured ~121 W AC idle draw comes
-back on the days it used to sleep. Whether any of it can be won back
-depends on a hardware question not yet answered: **does a Solis remote-off
-via 43007 still report PV *voltage*** (panels energize the MPPT inputs
-even with the AC side off)? If yes, a future `solar_voltage`-while-asleep
-override could sleep the PV unit at night and wake it within one poll of
-first light. If the PV relay opens with the remote-off, the never-sleep
-rule is the physics ceiling and the standby draw is simply the price of
-harvesting.
+### Night is not a harvest: the PV unit sleeps outside the sun window (same day)
 
-Two tests pin it: `a_pv_unit_is_never_a_sleep_candidate_when_the_rotation_
-puts_it_on_standby` (same clock and plant where the non-PV unit *does*
-sleep, so the exemption cannot silently become "nothing sleeps"), and
-`dark_standby_keeps_the_pv_unit_warm_and_its_sun_opens_the_latch` (the
-warm unit survives a whole probe window having never once wanted sleep,
-then sun on its input ends the dark). Note what the exit does *not* do:
-ending the dark is not itself a wake override — the sleeper comes back
-for the charge window, its lead turn, or a dry plant, on the ordinary
-rules — what the exit guarantees is that the bridge the sun needs is
-already warm when it ends. The `pv` flag is now in `/api/status`
-(`pv: true` per inverter) so the dashboard can explain why one row is
-always the warm one.
+The never-sleep rule costs solis1's measured ~121 W AC idle draw through
+the whole night, and at night that wattage protects nothing. The owner's
+follow-up: *"we know what hours of the day to expect sunlight"* — and the
+constraint that shapes the design: *"HA can tell us where the sun is. we
+must be careful to have sensible defaults (in general) for when HA is not
+available though. MR must still be capable of running independantly if
+need be."*
+
+**`Allocator::pv_watch`** is the single source of truth for "must the PV
+unit be warm right now", and it is a strict fallback ladder — the absence
+of a better source falls through, never overrides:
+
+1. **Home Assistant `sun.sun`** while its feed is fresh (the controller
+  's `sun_loop` polls every 5 min; `SUN_FEED_MAX_AGE_MS` = 20 min tolerates
+   several missed polls). HA publishes the *next* rising and *next* setting
+   — both always in the future at read time — so at the decision instant
+   `next_setting < next_rising` means the sun is currently up. That
+   ordering trick is also why this tier needs no day-pairing arithmetic,
+   and therefore cannot be corrupted by any timezone or DST. A failed read
+   never clears the feed; it simply ages, and the ladder falls through on
+   its own — a Home Assistant outage is structurally invisible to the
+   plant.
+2. **Computed from `MR_PV_SUN_LAT`/`MR_PV_SUN_LON`** (`sun_events`): the
+   classic sunrise equation (~1–2 min at mid-latitudes), UTC instants, no
+   clock or timezone anywhere in it. This is the tier that keeps the
+   contract honest: MR decides its own sun hours with HA down or absent.
+   Both coordinates or neither — half a pair is a startup refusal, not a
+   silent fallback. The `sun_events` unit test pins it against printed
+   almanac values (±10 min) for this site in December and June, plus the
+   polar edges — those legs caught a real sign error (east longitude
+   *subtracts* from the transit day-fraction; invisible at London's −0.12°
+   and blatant at Svalbard's 15.6°).
+3. **Neither source → the window is fail-safe open.** A sleep decision is
+   never made on no sun information at all; plants with neither HA nor
+   written-down coordinates behave exactly like the pre-window build (PV
+   unit never sleeps). That is the sensible default the owner asked for:
+   the *new* behaviour (night sleep) always requires a positive answer
+   from a real source.
+
+`MR_PV_SUN_MARGIN_MS` (live: 15 min) pads the computed window on both
+sides — it is harvest insurance, and it is what guarantees the bridge is
+warm and producing *before* first light (the wake is a register write plus
+a ~60 s boot; `standby_wake_before_ms` sits on top). The array still makes
+hundreds of W below the horizon line, far above the ~121 W the idle bridge
+costs, so the margin is free money in both directions.
+
+Inside the window the PV unit is untouchable — standby policy and dark
+standby both, and the window wake fires **even while a dark latch holds**.
+That last clause is the one physics rule dark standby never had: a latch
+that formed at night (when the PV unit *is* a legal sleep candidate, dark
+included) used to have no guaranteed way to notice the morning. The woken
+PV unit is now reliably the awake member whose `solar` reading opens the
+latch. Outside the window it is an ordinary sleep candidate again — idle
+reclaimed, and if the night is dark, dark standby beds it like everyone
+else.
+
+The two original tests stay, now named as what they are: the failsafe tier
+itself (no feed, no location → the rotation never sleeps the PV unit) and
+a daylight dark-latch ending on the warm unit's sun. Five more cover the
+window design: the almanac pin above;
+`the_pv_unit_sleeps_at_night_and_is_warm_before_sunrise` (sleeps at 01:00Z,
+woken inside the margin before dawn, never offered sleep all day on its
+off-day, re-joins the ordinary rules after dusk+margin);
+`the_ha_sun_feed_outranks_the_failsafe_in_both_directions` (a fresh HA
+"night" allows the sleep the failsafe would refuse; a fresh HA "day" holds
+it warm with no location configured);
+`a_stale_sun_feed_falls_through_to_the_computed_window` (HA is boss while
+HA is answering; a stale feed is no feed); and
+`dark_standby_never_holds_the_pv_unit_through_sunrise` (night dark takes
+the PV unit too → the window pull it out of the latch before sunrise → its
+own sun reading ends the dark → no relapse behind the measured sun).
+
+`/api/status` gained a top-level `sun` object (`source: "ha"|"computed"`,
+the two window instants; `null` = fail-safe-open), and the dashboard shows
+it as a Sun-window KPI, so the PV unit's schedule — and which source is
+running the plant's night — is visible without reading code.
 
 ### Proving the command path, and what solis2 will not do (2026-11-28 afternoon)
 

@@ -61,8 +61,10 @@ let
     # (MR_LEAD_ROTATE_MS) so neither Solis wears down faster, and a member on
     # standby is put to sleep outright (MR_<ID>_SLEEP_STANDBY) rather than
     # paying idle losses — except the unit the PV array hangs off
-    # (MR_SOLIS_PV), which is never slept: remote-off kills its harvest,
-    # and it cannot see the sunrise while asleep (2026-12-02). The Solax stays
+    # (MR_SOLIS_PV) while the sun window is open (MR_PV_SUN_*): remote-off
+    # kills its harvest and it cannot see the sunrise while asleep
+    # (2026-12-02); at night it sleeps like anyone else and its ~121 W idle
+    # draw is reclaimed. The Solax stays
     # the third in line and only reserve, waking past the pair's combined
     # authority.
     MR_INVERTERS = "solis,solis2,solax";
@@ -165,20 +167,41 @@ let
     # reporting, so the night charge always finds every bank awake. Measured
     # idle draw: solis1 ~121 W from the AC side, solis2 ~40 W from the bank.
     # ⚠ MR_<ID>_PV marks the unit the **PV array is wired to** (solis1, the
-    # only one with panels — 2026-12-02): it outranks the sleep flag and is
-    # never a sleep candidate, standby policy or dark. The flaw it closes:
-    # the daily rotation makes the PV unit the *standing* member every odd
-    # day, its next lead turn a whole day away, so every sleep gate passed
-    # from about dawn — and no wake override knows the sun is up (the charge
-    # regime comes at night, the plant stays calm on its battery, and a
-    # sleeping MPPT reads nothing). Sleeping it would discard that day's
-    # harvest every second day. Kept warm it also becomes dark standby's
-    # always-awake sunrise witness. It still rotates the LEAD role normally.
+    # only one with panels — 2026-12-02): it is never a sleep candidate while
+    # the **sun window** is open — standby policy or dark, no latch outranks
+    # the sun. The flaw it closes: the daily rotation makes the PV unit the
+    # *standing* member every odd day, its next lead turn a whole day away,
+    # so every sleep gate passed from about dawn — and no wake override knows
+    # the sun is up (the charge regime comes at night, the plant stays calm
+    # on its battery, and a sleeping MPPT reads nothing). Sleeping it discards
+    # that day's harvest every second day. At *night* it sleeps like anyone
+    # else — ~121 W of idle draw is worth reclaiming when nothing can be
+    # harvested — and the window's wake fires even under a dark latch, so it
+    # is the always-warm sunrise witness dark standby's exit can read. It
+    # still rotates the LEAD role normally.
     MR_STANDBY_SLEEP_AFTER_MS = "600000"; # 10 min of genuinely nothing
     MR_STANDBY_WAKE_BEFORE_MS = "300000"; # + a 90 s boot margin, in the relay
     MR_SOLIS_SLEEP_STANDBY = "true";
     MR_SOLIS_PV = "true";
     MR_SOLIS2_SLEEP_STANDBY = "true";
+
+    # --- The PV sun window (what "night" means for the harvest bridge) -------
+    # The window's source ladder: Home Assistant's `sun.sun` while its feed
+    # is fresh (polled every 5 min; a failed read simply ages the feed out) —
+    # then these coordinates, by the classic sunrise equation, so the plant
+    # decides its own sun hours with Home Assistant down or absent (owner's
+    # rule 2026-12-02: MR must stay capable independently) — and with neither
+    # source, the window is fail-safe OPEN: the PV unit never sleeps, the
+    # pre-window behaviour, never a sleep decided on no sun information.
+    # Same site as services/hass-rs.nix declares for Home Assistant. The
+    # margin is harvest insurance on each side of the astronomical window
+    # (the wake is a register write plus a ~60 s boot, and the array still
+    # makes hundreds of W below the horizon line — far above the ~121 W the
+    # idle bridge costs). LAT/LON come in pairs: half of one is a startup
+    # refusal, not a fallback.
+    MR_PV_SUN_LAT = "51.4964";
+    MR_PV_SUN_LON = "-0.1224";
+    MR_PV_SUN_MARGIN_MS = "900000"; # 15 min, the default, written out
 
     # --- Battery-refusal dark standby ---------------------------------------
     # With an empty bank the plant proves it the only honest way: every

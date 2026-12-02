@@ -54,9 +54,11 @@
 //!   nothing to do for `standby_sleep_after_ms` is put fully off through the
 //!   driver's remote on/off, and battery-refusal *dark standby* extends that
 //!   even to the lead. One exemption is physics, not policy: the unit the PV
-//!   array is wired to (`InverterPolicy::pv`) is never a sleep candidate —
-//!   the day it sleeps is the day's harvest, and a sleeper cannot see the
-//!   sunrise. Kept warm it is instead dark standby's reliable sun witness.
+//!   array is wired to (`InverterPolicy::pv`) is never a sleep candidate
+//!   **while the sun window is open** — remote-off would discard its harvest,
+//!   and a sleeper cannot see the sunrise. At night it sleeps like anyone
+//!   else, and the window itself keeps it warm before dawn even under a dark
+//!   latch, so the always-awake PV unit is what ends the dark at sunrise.
 //!
 //! Authority is learned, not assumed. Each inverter carries one estimate per
 //! direction, revised down when it is asked for its limit and delivers less
@@ -345,19 +347,25 @@ pub struct InverterPolicy {
     /// sleeps anything: the night charge runs every bank at full rate.
     pub sleep_standby: bool,
     /// The **PV array is wired to this unit** (`MR_<ID>_PV`). A PV-connected
-    /// unit is never a sleep candidate — neither the standby policy nor dark
-    /// standby may write its remote-off. The physics (owner's lesson,
-    /// 2026-12-02): a remote-off bridge kills its MPPTs, so the day it sleeps
-    /// is a day of harvest thrown away — and with the daily lead rotation the
-    /// PV unit *is* the standing member on its off-day, idle at target ≈ 0
-    /// from dawn (its next lead turn is 24 h away, so `far` is true all day),
-    /// while none of the wake overrides knows the sun is up: the charge
-    /// regime comes at night and the plant stays calm on the battery. It also
-    /// cannot report the sun — a sleeper's solar register reads nothing — so
-    /// it cannot wake itself. Kept warm, it is the opposite asset: the
-    /// always-awake witness whose `solar` reading is what dark standby's
-    /// sunrise exit can actually see. It still rotates the **lead** role
-    /// normally; being second while awake never touched its harvest.
+    /// unit is never a sleep candidate while the **sun window** is open —
+    /// standby policy nor dark standby may write its remote-off between
+    /// dawn-minus-margin and dusk-plus-margin ([`Allocator::pv_watch`] is the
+    /// window's source of truth: Home Assistant first, computed from
+    /// [`AllocatorConfig::pv_solar_location`] second, "always open" as the
+    /// no-information failsafe). The physics (owner's lesson, 2026-12-02): a
+    /// remote-off bridge kills its MPPTs, so the *daylit* hours it sleeps are
+    /// harvest thrown away — and with the daily lead rotation the PV unit
+    /// *is* the standing member on its off-day, idle at target ≈ 0 from dawn
+    /// (its next lead turn is 24 h away, so `far` is true all day), while
+    /// none of the wake overrides knows the sun is up: the charge regime
+    /// comes at night and the plant stays calm on the battery. It also
+    /// cannot report the sun — a sleeper's solar register reads nothing —
+    /// so it cannot wake itself. Outside the window (night) it sleeps like
+    /// any other member and its idle draw is reclaimed; the window wake,
+    /// unlike the rotation wake, fires even while a dark latch holds, which
+    /// makes it the awake witness whose `solar` reading is what dark
+    /// standby's sunrise exit can actually see. It still rotates the **lead**
+    /// role normally; being second while awake never touched its harvest.
     pub pv: bool,
     /// Is this inverter in the **primary group** — the actuator set that is on
     /// line for every discharge demand? One member of the group **leads** at a
@@ -431,6 +439,22 @@ pub struct AllocatorConfig {
     /// producing when the rotation hands it the demand
     /// (`MR_STANDBY_WAKE_BEFORE_MS`).
     pub standby_wake_before_ms: u64,
+    /// Site coordinates for the **computed sun window** — the offline fallback
+    /// tier behind Home Assistant's `sun.sun` (`MR_PV_SUN_LAT` /
+    /// `MR_PV_SUN_LON`, both or neither). They only ever serve one question:
+    /// during which hours could the PV unit's array produce, so it must not be
+    /// remote-off then. `None` removes the computed tier — and with no HA feed
+    /// either, the PV unit falls back to never sleeping at all (see
+    /// [`Allocator::pv_watch`]).
+    pub pv_solar_location: Option<(f64, f64)>,
+    /// Lead/lag padding on every side of the sun window
+    /// (`MR_PV_SUN_MARGIN_MS`). The window answers "could there be harvest",
+    /// not "is there sun right now", so the padding is the harvest insurance:
+    /// it is what guarantees the PV unit is warm and producing *before* first
+    /// light (the wake is a register write plus a ~60 s boot, and
+    /// `standby_wake_before_ms` is a separate, smaller lead on top) and that
+    /// it is not judged asleep while the sky is still bright.
+    pub pv_sun_margin_ms: u64,
     /// How often battery-refusal **dark standby** wakes one primary to probe
     /// the bank (`MR_DARK_STANDBY_PROBE_MS`). Once every sleep-capable
     /// primary's authority has collapsed to the floor and the demand is
@@ -453,6 +477,11 @@ impl Default for AllocatorConfig {
             lead_rotate_ms: 60 * 60 * 1_000,
             standby_sleep_after_ms: 10 * 60 * 1_000,
             standby_wake_before_ms: 5 * 60 * 1_000,
+            pv_solar_location: None,
+            // 15 min of harvest insurance on each side of the window: at this
+            // site latitude the array still makes hundreds of W below the
+            // horizon line, far above the ~121 W the idle bridge costs.
+            pv_sun_margin_ms: 15 * 60 * 1_000,
             dark_standby_probe_ms: 30 * 60 * 1_000,
             inverters: vec![
                 // The large main bank: primary actuator in both directions.
@@ -592,6 +621,12 @@ pub struct Allocation {
     /// and refused, so the plant sleeps even the lead and only probes the
     /// bank on a timer (`MR_DARK_STANDBY_PROBE_MS`).
     pub dark_standby: bool,
+    /// The PV sun window as the allocator saw it this tick: which tier
+    /// answered (`"ha"` | `"computed"`) and with which instants; `null` when
+    /// neither did — and then the window is fail-safe-open, i.e. the PV unit
+    /// never sleeps. The dashboard reads this to explain the PV unit's
+    /// schedule without guessing.
+    pub sun_watch: Option<SunWatch>,
     /// The demand the engaged set could not cover (W): grid error left over.
     pub unmet: f64,
 }
@@ -968,6 +1003,105 @@ impl InverterSlot {
     }
 }
 
+/// How long the Home Assistant sun feed may go unrefreshed before the
+/// allocator stops believing it. The controller's pump polls every 5 min, so
+/// this tolerates several missed polls (a Home Assistant restart, a hiccup
+/// on the REST API) before the PV window falls back to the computed tier —
+/// and it is deliberately finite: a feed frozen at last night's values must
+/// not hold the PV unit asleep through a sunrise.
+const SUN_FEED_MAX_AGE_MS: u64 = 20 * 60 * 1_000;
+
+/// What Home Assistant's `sun.sun` said at the instant the controller last
+/// heard it. `next_rising`/`next_setting` are the two "next" instants HA
+/// publishes (always in the future at read time); the pair's *ordering* at
+/// the decision instant says whether the sun is currently up — before a
+/// sunrise, `rising < setting`; between sunrise and sunset, the setting
+/// comes first — which is exactly why no day-pairing arithmetic (or
+/// timezone, or DST) is needed anywhere in this path.
+#[derive(Clone, Copy, Debug)]
+struct SunFeed {
+    next_rising_ms: u64,
+    next_setting_ms: u64,
+    seen_ms: u64,
+}
+
+/// The effective PV sun window as the dashboard sees it: which tier answered
+/// the question this tick, and with which instants.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct SunWatch {
+    /// `"ha"` — Home Assistant's `sun.sun`; `"computed"` — the sunrise
+    /// equation from `MR_PV_SUN_LAT/LON`; never a value when neither tier
+    /// answered (then the window is fail-safe-open and `Allocation::sun_watch`
+    /// is `null`).
+    pub source: &'static str,
+    pub next_rising_ms: u64,
+    pub next_setting_ms: u64,
+}
+
+/// Today's sunrise/sunset (UTC epoch ms) for a site, by the standard
+/// sunrise-equation approximation (Wikipedia / NOAA): ~1–2 min accuracy at
+/// mid-latitudes, far inside `pv_sun_margin_ms`. The inputs are a
+/// Julian-day transform and trig — no clock, no timezone, no DST anywhere:
+/// the window's *instants* are what matter, and epoch ms is the only clock
+/// the plant runs on.
+///
+/// Polar edges, handled explicitly because silence would be a bug:
+/// sun never rises → `Some((0, 0))`, a window that is never open (no
+/// harvest to protect, sleep allowed); sun never sets → the window simply
+/// contains the instant that asked (± a day) — there is no horizon crossing
+/// to name, and containing `now` is the only contract `pv_watch` relies on.
+pub(crate) fn sun_events(lat_deg: f64, lon_deg: f64, now_ms: u64) -> Option<(u64, u64)> {
+    const DAY_MS: f64 = 86_400_000.0;
+    const JD_UNIX_EPOCH: f64 = 2_440_587.5;
+    const JD_J2000: f64 = 2_451_545.0;
+    // Observer's-horizon depression for a sunrise/sunset limb contact:
+    // 0.833° = atmospheric refraction (~34') + the sun's apparent radius (~16').
+    const HORIZON_DEG: f64 = -0.833;
+
+    let jd = now_ms as f64 / DAY_MS + JD_UNIX_EPOCH;
+    // Days since J2000 counted to the solar noon nearest `now` — one day's
+    // drift at midnight is harmless: the returned pair still brackets the
+    // only daylight interval any single `now` can belong to.
+    let n = (jd - JD_J2000 + 0.0008).round();
+    // East-positive longitude: the sun crosses the meridian *earlier* the
+    // further east you stand (15.6°E ⇒ solar noon ≈ 10:57Z, not 13:02Z — the
+    // sign here was caught by the polar-day leg of the almanac test, where
+    // a window centred on the wrong noon stops covering the midnight hours).
+    let j_star = n - lon_deg / 360.0;
+    // Mean anomaly and the equation-of-centre correction: the classic form
+    // states these in *degrees* with degree-scaled coefficients, so the
+    // radians conversion happens exactly once, after the ecliptic longitude.
+    let m_deg = 357.5291 + 0.98560028 * j_star;
+    let m = m_deg.to_radians();
+    let c_deg = 1.9148 * m.sin() + 0.0200 * (2.0 * m).sin() + 0.0003 * (3.0 * m).sin();
+    // 180° = mean-longitude offset, 102.9372° = perihelion longitude.
+    let lambda = (m_deg + c_deg + 180.0 + 102.9372).to_radians();
+    let j_transit = JD_J2000 + j_star + 0.0053 * m.sin() - 0.0069 * (2.0 * lambda).sin();
+    let decl = (lambda.sin() * 23.44_f64.to_radians().sin()).asin();
+    let lat = lat_deg.to_radians();
+    let cos_w0 =
+        (HORIZON_DEG.to_radians().sin() - lat.sin() * decl.sin()) / (lat.cos() * decl.cos());
+    if cos_w0 > 1.0 {
+        return Some((0, 0)); // polar night
+    }
+    // Midnight sun: there is no horizon crossing to report, and any pair
+    // anchored to a transit is a fiction that the day-snap above can place
+    // off by a day at the wrong hour. The only promise pv_watch relies on
+    // is that each `now` falls inside its own window — so return exactly
+    // that: a window containing the instant that asked, ± a full day.
+    if cos_w0 < -1.0 {
+        let asked = now_ms as f64;
+        return Some((
+            (asked - DAY_MS).max(0.0) as u64,
+            (asked + DAY_MS).max(0.0) as u64,
+        ));
+    }
+    let w0 = cos_w0.acos();
+    let rise = (j_transit - w0 / std::f64::consts::TAU - JD_UNIX_EPOCH) * DAY_MS;
+    let set = (j_transit + w0 / std::f64::consts::TAU - JD_UNIX_EPOCH) * DAY_MS;
+    Some((rise.max(0.0) as u64, set.max(0.0) as u64))
+}
+
 /// The allocator: decides who supplies or absorbs what, and learns what each
 /// inverter can actually deliver.
 pub struct Allocator {
@@ -999,6 +1133,15 @@ pub struct Allocator {
     probe_ok_since: Option<u64>,
     /// Demand the last `split_*` call could not cover.
     unmet: f64,
+    /// Home Assistant's last sun reading, fed by the controller's pump. A
+    /// stale or absent feed falls through in [`Allocator::pv_watch`].
+    sun_feed: Option<SunFeed>,
+    /// The sun window's verdict at the last `update_standby`: must the PV
+    /// unit be warm right now? Recomputed every tick (both `split` and
+    /// `split_charge` route through `update_standby`).
+    pv_warm: bool,
+    /// Which tier answered that verdict, for the dashboard (`Allocation`).
+    sun_watch: Option<SunWatch>,
 }
 
 impl Allocator {
@@ -1039,6 +1182,11 @@ impl Allocator {
             probe_window: 0,
             probe_ok_since: None,
             unmet: 0.0,
+            // No feed, no answer yet: the failsafe is "the window is open",
+            // which keeps the PV unit warm until a real source says otherwise.
+            sun_feed: None,
+            pv_warm: true,
+            sun_watch: None,
         }
     }
 
@@ -1180,10 +1328,11 @@ impl Allocator {
     /// The sleep-capable members of the primary group — everything dark
     /// standby can put to bed, and the set whose combined refusal proves the
     /// bank itself is out rather than one line being down. A `pv` member is
-    /// deliberately **still in this set**: it is never written to sleep
-    /// (`update_standby` pins its wish to awake), but its measured awake
-    /// refusal is a dark entry witness, and it is the awake one whose
-    /// `solar` reading the sunrise exit reads.
+    /// deliberately **still in this set**: dark standby may only bed it while
+    /// the sun window is closed (night), and the window wake pins its wish
+    /// to awake *even under the latch* — so at sunrise the PV unit is the
+    /// awake member whose `solar` reading the exit reads, which is what
+    /// makes the exit reachable at all (a sleeper reports no sun).
     fn sleep_capable(&self) -> Vec<usize> {
         (0..self.inverters.len())
             .filter(|index| {
@@ -1389,6 +1538,80 @@ impl Allocator {
         (k0..=k1).any(|k| (k % n) as usize == pos)
     }
 
+    /// Must the PV-connected unit be warm right now, and which source says
+    /// so — the fallback ladder for the whole plant, and the only place the
+    /// ladder lives. The tiers are strict: the absence of a better source
+    /// falls through to the next, and the absence of *every* source is the
+    /// safe answer **warm** — a sleep decision is never made on no sun
+    /// information at all (plants with neither HA nor a written-down site
+    /// location behave exactly like the pre-window build: the PV unit never
+    /// sleeps).
+    ///
+    /// 1. **Home Assistant `sun.sun`**, fresh within `SUN_FEED_MAX_AGE_MS`.
+    ///    HA publishes the *next* rising and the *next* setting — always both
+    ///    in the future at read time — so at the decision instant
+    ///    `next_setting < next_rising` means the sun is currently **up**
+    ///    (setting is the next event) and otherwise the next event is the
+    ///    rise. Warm = up, or within `pv_sun_margin_ms` of that coming
+    ///    sunrise. No day-pairing arithmetic is needed for that — which is
+    ///    exactly why no timezone or DST can corrupt this path either. The
+    ///    dusk side needs no padding in this tier: HA flips the pair at the
+    ///    event, and the evening sleep is dominated by
+    ///    `standby_sleep_after_ms` of genuine idleness anyway.
+    /// 2. **Computed from `pv_solar_location`** ([`sun_events`]): pure
+    ///    astronomy, no service involved — MR stays capable on its own. The
+    ///    margin applies on **both** sides here, since a computed window has
+    ///    no event flip to lean on.
+    /// 3. Neither → the window is fail-safe **open**.
+    fn pv_watch(&self, now: u64) -> (bool, Option<SunWatch>) {
+        let margin = self.cfg.pv_sun_margin_ms;
+        if let Some(feed) = self.sun_feed {
+            if now.saturating_sub(feed.seen_ms) <= SUN_FEED_MAX_AGE_MS {
+                let up_now = feed.next_setting_ms < feed.next_rising_ms;
+                let warm = up_now || feed.next_rising_ms <= now.saturating_add(margin);
+                return (
+                    warm,
+                    Some(SunWatch {
+                        source: "ha",
+                        next_rising_ms: feed.next_rising_ms,
+                        next_setting_ms: feed.next_setting_ms,
+                    }),
+                );
+            }
+        }
+        if let Some((lat, lon)) = self.cfg.pv_solar_location {
+            if let Some((rise, set)) = sun_events(lat, lon, now) {
+                // The polar-night sentinel (0, 0) lands in no `now` here:
+                // a window that closed in 1970 is closed.
+                let warm =
+                    now.saturating_add(margin) >= rise && now <= set.saturating_add(margin);
+                return (
+                    warm,
+                    Some(SunWatch {
+                        source: "computed",
+                        next_rising_ms: rise,
+                        next_setting_ms: set,
+                    }),
+                );
+            }
+        }
+        (true, None)
+    }
+
+    /// Hand the allocator Home Assistant's `sun.sun` instants — the
+    /// controller's pump calls this on every successful read. It is *not*
+    /// cleared on a failed read: an aging feed simply passes
+    /// `SUN_FEED_MAX_AGE_MS` and the ladder falls through on its own, so a
+    /// Home Assistant that is down for the evening cannot even flicker the
+    /// PV unit's sleep decision while the computed tier is healthy.
+    pub fn set_sun_feed(&mut self, next_rising_ms: u64, next_setting_ms: u64, seen_ms: u64) {
+        self.sun_feed = Some(SunFeed {
+            next_rising_ms,
+            next_setting_ms,
+            seen_ms,
+        });
+    }
+
     /// The standby-sleep policy: decide what the **physical** power state of
     /// every `sleep_standby` group member should be. The allocator only
     /// states the wish — writing the driver's power-control register is the
@@ -1417,11 +1640,19 @@ impl Allocator {
     /// exactly why every rule above keeps `SLEEP_BOOT_MARGIN_MS` plus
     /// `standby_wake_before_ms` in hand.
     ///
-    /// One member is exempt from all of it: a unit with the PV array on its
-    /// input ([`InverterPolicy::pv`]) is never a sleep candidate under either
-    /// policy — remote-off would discard its harvest every day it slept
-    /// (2026-12-02, see the field's doc).
+    /// One member is exempt while the sun window is open: a unit with the PV
+    /// array on its input ([`InverterPolicy::pv`]) is not a sleep candidate
+    /// between dawn-minus-margin and dusk-plus-margin under either policy
+    /// (remote-off would discard its harvest — 2026-12-02, see the field's
+    /// doc); at night it re-joins the ordinary rules, the wake-before-dawn
+    /// included. [`Allocator::pv_watch`] is the window's source of truth.
     fn update_standby(&mut self, now: u64, needed: f64) {
+        // The sun window is recomputed every tick: the PV exemption below and
+        // the dashboard's `Allocation::sun_watch` both read it.
+        let (warm, watch) = self.pv_watch(now);
+        self.pv_warm = warm;
+        self.sun_watch = watch;
+
         // The dark latch decides before any per-slot wish is computed, so a
         // charge window or an answering probe flips every wish on the same
         // tick it is noticed.
@@ -1432,12 +1663,15 @@ impl Allocator {
             if !self.inverters[index].policy.sleep_standby {
                 continue;
             }
-            if self.inverters[index].policy.pv {
-                // The PV exemption (see InverterPolicy::pv and the doc above):
-                // the wish is pinned to awake, never merely skipped — if the
-                // plant restarted over a remote-off that survived from an
-                // older config, `sleep_loop` reads this false and writes the
-                // wake value, so the flag also *repairs* the physical state.
+            if self.inverters[index].policy.pv && self.pv_warm {
+                // The sun-window exemption (see InverterPolicy::pv and the doc
+                // above): the wish is pinned to awake, never merely skipped —
+                // if the plant restarted over a remote-off that survived from
+                // an older config, `sleep_loop` reads this false and writes
+                // the wake value, so the window also *repairs* the physical
+                // state before first light. At night (`!pv_warm`) a PV member
+                // is an ordinary sleep candidate: nothing is harvested in the
+                // dark, and the idle draw is worth reclaiming.
                 self.inverters[index].desired_sleep = false;
                 continue;
             }
@@ -1791,6 +2025,7 @@ impl Allocator {
             absorbed,
             unmet: self.unmet,
             dark_standby: self.dark_standby.is_some(),
+            sun_watch: self.sun_watch.clone(),
         }
     }
 
@@ -3150,8 +3385,11 @@ mod tests {
     /// regime comes at night, the plant stays calm on its battery, and a
     /// sleeping unit cannot report its own solar register. The day it slept
     /// would be a day of harvest thrown away. So a `pv` member is never a
-    /// sleep candidate — and the contrast is pinned in the same clock: the
-    /// unit without PV sleeps exactly as before.
+    /// sleep candidate while the sun window is open — and the contrast is
+    /// pinned in the same clock: the unit without PV sleeps exactly as before.
+    /// No HA feed and no site location are set here either, which makes this
+    /// test also the pin of the **failsafe tier**: with no sun information at
+    /// all, the window is open and the PV unit never sleeps.
     #[test]
     fn a_pv_unit_is_never_a_sleep_candidate_when_the_rotation_puts_it_on_standby() {
         let mut cfg = tandem_plant();
@@ -3562,15 +3800,20 @@ mod tests {
     }
 
     /// Dark standby is a battery story, but it must still respect the one
-    /// physical rule: the unit the PV array is wired to is never put off,
-    /// latch or no latch — and kept warm it becomes the exit the latch can
-    /// actually trust. A sleeper reports no sun (a remote-off MPPT reads
-    /// nothing), so a dusk-latched dark could otherwise sit straight through
-    /// the next morning with only sleepers on the bus to notice; the warm PV
-    /// unit is the awake witness whose `solar` reading `tick_dark_standby`
-    /// already reads for its sunrise exit. Pinned end to end: refuse → dark →
-    /// the PV unit stays warm through a whole probe window while its sibling
-    /// sleeps → sun measured on the warm unit's input opens the latch.
+    /// physical rule: while the sun window is open the unit the PV array is
+    /// wired to is never put off, latch or no latch — and kept warm it
+    /// becomes the exit the latch can actually trust. A sleeper reports no
+    /// sun (a remote-off MPPT reads nothing), so a dark latched while it is
+    /// light out could otherwise sit straight through the following hours
+    /// with only sleepers on the bus to notice; the warm PV unit is the awake
+    /// witness whose `solar` reading `tick_dark_standby` already reads for
+    /// its sunrise exit. Pinned end to end: refuse → dark → the PV unit stays
+    /// warm through a whole probe window while its sibling sleeps → sun
+    /// measured on the warm unit's input opens the latch. This plant has no
+    /// HA feed and no site location, so it runs on the **failsafe tier**: the
+    /// window is permanently open — the night-time angle, where the window
+    /// closes and the *wake* at its dawn edge is the witness, is pinned by
+    /// `dark_standby_never_holds_the_pv_unit_through_sunrise`.
     #[test]
     fn dark_standby_keeps_the_pv_unit_warm_and_its_sun_opens_the_latch() {
         let mut cfg = dark_plant();
@@ -3657,6 +3900,570 @@ mod tests {
             out.by_id("solis2").unwrap().desired_sleep,
             "no ordinary wake rule fired for the sleepless-sleeper in this window"
         );
+    }
+
+    /// The house: the coordinates `hosts/grafton-router/services/hass-rs.nix`
+    /// gives Home Assistant — the same site the plant stands on.
+    const SITE: (f64, f64) = (51.4964, -0.1224);
+
+    /// The computed window must be good enough to *sleep on* — literally.
+    /// Pinned against the printed almanac (London-area sunrise/sunset, ±10
+    /// min of tolerance: the approximation itself is a minute or two, and
+    /// `pv_sun_margin_ms` (15 min live) dwarfs any residual anyway). If this
+    /// test ever fails, the fallback tier's clock is wrong — fix the math,
+    /// don't widen the tolerance.
+    #[test]
+    fn the_computed_sun_window_tracks_the_almanac() {
+        let check = |day_noon: u64, expect_rise_ms: u64, expect_set_ms: u64, label: &str| {
+            let (rise, set) = sun_events(SITE.0, SITE.1, day_noon).expect("a window");
+            let minutes = |a: u64, b: u64| (a.abs_diff(b)) / 60_000;
+            assert!(
+                minutes(rise, expect_rise_ms) <= 10,
+                "{label}: sunrise {rise} off the almanac's {expect_rise_ms}"
+            );
+            assert!(
+                minutes(set, expect_set_ms) <= 10,
+                "{label}: sunset {set} off the almanac's {expect_set_ms}"
+            );
+            assert!(rise < set, "{label}: the window must open before it closes");
+        };
+        // 2026-12-02 ~12:00Z: almanac 07:40Z sunrise / 15:53Z sunset (GMT).
+        check(1_796_212_800_000, 1_796_197_200_000, 1_796_226_780_000, "December");
+        // 2026-06-21 ~12:00Z: almanac 03:43Z / 20:21Z on the UTC clock
+        // (04:43 / 21:21 on the BST clock the almanac prints).
+        check(1_782_043_200_000, 1_782_013_380_000, 1_782_073_260_000, "June");
+        // Midday belongs to the window, the deep night does not, either season.
+        let (rise, set) = sun_events(SITE.0, SITE.1, 1_796_212_800_000).unwrap();
+        assert!(rise <= 1_796_212_800_000 && 1_796_212_800_000 <= set, "December noon");
+        assert!(1_796_169_600_000 + 5 * 3_600_000 < rise, "December 05:00Z is dark");
+        let (_rise, set) = sun_events(SITE.0, SITE.1, 1_782_043_200_000).unwrap();
+        assert!(1_782_043_200_000 + 9 * 3_600_000 > set, "June 21:00Z is dark");
+        // Polar edges, explicitly: midnight sun covers every instant (each
+        // `now` recomputes its own nearest-noon window, so the pair always
+        // brackets it); polar night is a window that is never open.
+        let longyearbyen_june = 1_782_043_200_000u64;
+        for hour in 0..24 {
+            let now = longyearbyen_june - 12 * 3_600_000 + hour * 3_600_000;
+            let (rise, set) = sun_events(78.2, 15.6, now).unwrap();
+            assert!(rise <= now && now <= set, "polar day must cover {hour} h off noon");
+        }
+        assert_eq!(sun_events(78.2, 15.6, 1_796_212_800_000), Some((0, 0)), "polar night");
+    }
+
+    /// The reclaimed standby, pinned: the PV unit behaves like any other
+    /// bridge overnight (its idle draw is worth taking back when nothing can
+    /// be harvested), is woken inside the window margin **before** sunrise,
+    /// stands by idle all day without ever being offered a sleep, and
+    /// re-joins the ordinary rules once dusk-plus-margin has passed. The
+    /// computed tier answers (no HA feed); a daily rotation keeps the other
+    /// Solis leading all day so this unit genuinely stands by, exactly as on
+    /// its live off-days.
+    #[test]
+    fn the_pv_unit_sleeps_at_night_and_is_warm_before_sunrise() {
+        let mut cfg = tandem_plant();
+        cfg.policy_mut("solis").sleep_standby = true;
+        cfg.policy_mut("solis").pv = true;
+        cfg.policy_mut("solis2").sleep_standby = true;
+        cfg.pv_solar_location = Some(SITE);
+        cfg.pv_sun_margin_ms = 5 * 60 * 1_000;
+        cfg.standby_sleep_after_ms = 10_000;
+        cfg.lead_rotate_ms = 86_400_000;
+        let mut alloc = Allocator::new(cfg);
+        mark_available(&mut alloc);
+
+        // June 23 2026: epoch day 20627, odd — solis2 leads from 00:00Z and
+        // solis1 stands by the whole day, the live off-day shape.
+        let day_start = 1_782_172_800_000u64;
+        let (dawn, dusk) = sun_events(SITE.0, SITE.1, day_start + 12 * 3_600_000).unwrap();
+        let margin = 5 * 60 * 1_000;
+
+        let mut out = alloc.idle_allocation();
+        let mut now = day_start + 3_600_000; // 01:00Z: deep night
+        let mut asleep = [false, false];
+        let mut slept_at_night = false;
+        for _ in 0..3_000 {
+            now += TICK_MS;
+            out = alloc.split(800.0, DT, now);
+            let states: Vec<InverterState> = out
+                .targets()
+                .iter()
+                .enumerate()
+                .map(|(index, t)| {
+                    let state = fresh(*t, *t);
+                    if index < 2 {
+                        state.with_asleep(asleep[index])
+                    } else {
+                        state
+                    }
+                })
+                .collect();
+            asleep[0] = out.by_id("solis").unwrap().desired_sleep;
+            asleep[1] = out.by_id("solis2").unwrap().desired_sleep;
+            if asleep[0] {
+                slept_at_night = true;
+            }
+            alloc.observe(&states, now, DT);
+        }
+        assert!(
+            slept_at_night,
+            "in the dark the PV unit sleeps like any other bridge — the idle draw is reclaimed"
+        );
+
+        // The only override this plant will ever use for it: the window.
+        // Start outside the margin, cross into it, and the wake must land
+        // between the margin and sunrise — never late.
+        now = dawn - margin - 60_000;
+        let mut wake_at = u64::MAX;
+        for _ in 0..12_000 {
+            now += TICK_MS;
+            out = alloc.split(800.0, DT, now);
+            let states: Vec<InverterState> = out
+                .targets()
+                .iter()
+                .enumerate()
+                .map(|(index, t)| {
+                    let state = fresh(*t, *t);
+                    if index < 2 {
+                        state.with_asleep(asleep[index])
+                    } else {
+                        state
+                    }
+                })
+                .collect();
+            asleep[0] = out.by_id("solis").unwrap().desired_sleep;
+            asleep[1] = out.by_id("solis2").unwrap().desired_sleep;
+            if wake_at == u64::MAX && !asleep[0] {
+                wake_at = now;
+            }
+            alloc.observe(&states, now, DT);
+        }
+        assert!(
+            dawn - margin <= wake_at && wake_at < dawn,
+            "woken inside the window margin, before sunrise: wake {wake_at}, dawn {dawn}, margin {margin}"
+        );
+        assert!(!out.by_id("solis2").unwrap().desired_sleep, "the lead was never slept");
+
+        // All day: idle, calm, far from its lead turn — the exact state that
+        // used to earn a sleep — and warm, every tick.
+        now = day_start + 12 * 3_600_000;
+        for _ in 0..3_000 {
+            now += TICK_MS;
+            out = alloc.split(800.0, DT, now);
+            let states: Vec<InverterState> = out
+                .targets()
+                .iter()
+                .enumerate()
+                .map(|(index, t)| {
+                    let state = fresh(*t, *t);
+                    if index < 2 {
+                        state.with_asleep(asleep[index])
+                    } else {
+                        state
+                    }
+                })
+                .collect();
+            assert!(
+                !out.by_id("solis").unwrap().desired_sleep,
+                "the sun is out ({now}) and the harvest bridge is never offered a sleep"
+            );
+            asleep[0] = out.by_id("solis").unwrap().desired_sleep;
+            asleep[1] = out.by_id("solis2").unwrap().desired_sleep;
+            alloc.observe(&states, now, DT);
+        }
+
+        // The window's dusk side: inside the margin the bridge stays warm
+        // whatever the idle clock says…
+        now = dusk + 10_000;
+        for _ in 0..12_000 {
+            now += TICK_MS;
+            out = alloc.split(800.0, DT, now);
+            let states: Vec<InverterState> = out
+                .targets()
+                .iter()
+                .enumerate()
+                .map(|(index, t)| {
+                    let state = fresh(*t, *t);
+                    if index < 2 {
+                        state.with_asleep(asleep[index])
+                    } else {
+                        state
+                    }
+                })
+                .collect();
+            assert!(
+                !out.by_id("solis").unwrap().desired_sleep,
+                "still dusk-plus-margin ({now})"
+            );
+            asleep[0] = out.by_id("solis").unwrap().desired_sleep;
+            asleep[1] = out.by_id("solis2").unwrap().desired_sleep;
+            alloc.observe(&states, now, DT);
+        }
+        // …and past it, ordinary standby rules resume: the next quiet ten
+        // minutes put it to bed for the night.
+        now = dusk + margin + 30_000;
+        let mut slept_after_dusk = false;
+        for _ in 0..3_000 {
+            now += TICK_MS;
+            out = alloc.split(800.0, DT, now);
+            let states: Vec<InverterState> = out
+                .targets()
+                .iter()
+                .enumerate()
+                .map(|(index, t)| {
+                    let state = fresh(*t, *t);
+                    if index < 2 {
+                        state.with_asleep(asleep[index])
+                    } else {
+                        state
+                    }
+                })
+                .collect();
+            asleep[0] = out.by_id("solis").unwrap().desired_sleep;
+            asleep[1] = out.by_id("solis2").unwrap().desired_sleep;
+            if asleep[0] {
+                slept_after_dusk = true;
+            }
+            alloc.observe(&states, now, DT);
+        }
+        assert!(slept_after_dusk, "night, again: the ordinary rules take the PV unit back");
+    }
+
+    /// The ladder, rung by rung — Home Assistant outranks the failsafe, and
+    /// in both directions: a fresh feed that says *night* lets the PV unit
+    /// sleep even with no site coordinates written down (the failsafe-open
+    /// answer never blocks a real source), and a fresh feed that says *sun
+    /// up* keeps it warm past everything the plant's own books can see.
+    #[test]
+    fn the_ha_sun_feed_outranks_the_failsafe_in_both_directions() {
+        let mut cfg = tandem_plant();
+        cfg.policy_mut("solis").sleep_standby = true;
+        cfg.policy_mut("solis").pv = true;
+        cfg.policy_mut("solis2").sleep_standby = true;
+        cfg.standby_sleep_after_ms = 10_000;
+        cfg.lead_rotate_ms = 86_400_000;
+        let mut alloc = Allocator::new(cfg);
+        mark_available(&mut alloc);
+
+        let day_start = 1_782_172_800_000u64; // June 23 2026, odd day: solis2 leads
+        let mut now = day_start + 3_600_000; // 01:00Z
+        let mut out;
+        let mut asleep = [false, false];
+
+        // No feed, no location: the failsafe holds it warm forever.
+        for _ in 0..3_000 {
+            now += TICK_MS;
+            out = alloc.split(800.0, DT, now);
+            let states: Vec<InverterState> = out
+                .targets()
+                .iter()
+                .enumerate()
+                .map(|(index, t)| {
+                    let state = fresh(*t, *t);
+                    if index < 2 {
+                        state.with_asleep(asleep[index])
+                    } else {
+                        state
+                    }
+                })
+                .collect();
+            asleep = [
+                out.by_id("solis").unwrap().desired_sleep,
+                out.by_id("solis2").unwrap().desired_sleep,
+            ];
+            alloc.observe(&states, now, DT);
+        }
+        assert!(!asleep[0], "precondition: the failsafe keeps it warm");
+
+        // HA says: sun rises tomorrow 08:00Z, sets tomorrow 16:00Z — so the
+        // next event is a sunrise and the sun is down. A night the feed
+        // *knows* is not the night the plant has to assume.
+        let rising = 1_782_259_200_000u64; // June 24 08:00Z
+        let setting = 1_782_288_000_000u64; // June 24 16:00Z
+        alloc.set_sun_feed(rising, setting, now - 60_000);
+        let mut slept = false;
+        for _ in 0..3_000 {
+            now += TICK_MS;
+            out = alloc.split(800.0, DT, now);
+            let states: Vec<InverterState> = out
+                .targets()
+                .iter()
+                .enumerate()
+                .map(|(index, t)| {
+                    let state = fresh(*t, *t);
+                    if index < 2 {
+                        state.with_asleep(asleep[index])
+                    } else {
+                        state
+                    }
+                })
+                .collect();
+            asleep = [
+                out.by_id("solis").unwrap().desired_sleep,
+                out.by_id("solis2").unwrap().desired_sleep,
+            ];
+            if asleep[0] {
+                slept = true;
+            }
+            alloc.observe(&states, now, DT);
+        }
+        assert!(slept, "a fresh HA night is a night: the PV unit sleeps");
+
+        // HA now says the setting comes *first* — sun is up (as fiction, at
+        // 01:00Z, for the ladder's sake). The feed alone holds it warm.
+        alloc.set_sun_feed(rising, now + 30 * 60_000, now - 10_000);
+        let mut woke = false;
+        for _ in 0..3_000 {
+            now += TICK_MS;
+            out = alloc.split(800.0, DT, now);
+            let states: Vec<InverterState> = out
+                .targets()
+                .iter()
+                .enumerate()
+                .map(|(index, t)| {
+                    let state = fresh(*t, *t);
+                    if index < 2 {
+                        state.with_asleep(asleep[index])
+                    } else {
+                        state
+                    }
+                })
+                .collect();
+            asleep = [
+                out.by_id("solis").unwrap().desired_sleep,
+                out.by_id("solis2").unwrap().desired_sleep,
+            ];
+            if !asleep[0] {
+                woke = true;
+            }
+            alloc.observe(&states, now, DT);
+        }
+        assert!(woke, "a fresh HA day is a day: the PV unit is warm, feed-only");
+    }
+
+    /// The two local tiers trade places on *freshness*, never on faith: a
+    /// stale HA feed (a restart, an evening of REST-API trouble) falls
+    /// through to the computed window, and a fresh one outranks it even
+    /// where they disagree. This is what makes "MR must run independently of
+    /// HA" a property rather than a hope — and its converse: when HA is
+    /// answering, HA is the boss.
+    #[test]
+    fn a_stale_sun_feed_falls_through_to_the_computed_window() {
+        let mut cfg = tandem_plant();
+        cfg.policy_mut("solis").sleep_standby = true;
+        cfg.policy_mut("solis").pv = true;
+        cfg.policy_mut("solis2").sleep_standby = true;
+        cfg.pv_solar_location = Some(SITE);
+        cfg.standby_sleep_after_ms = 10_000;
+        cfg.lead_rotate_ms = 86_400_000;
+        let mut alloc = Allocator::new(cfg);
+        mark_available(&mut alloc);
+
+        let day_start = 1_782_172_800_000u64; // June 23 2026, solis2's day
+        let mut now = day_start + 3_600_000; // 01:00Z
+        let mut out;
+        let mut asleep = [false, false];
+
+        // A FRESH feed that says the sun is up — though the computed window
+        // for this site says midnight, and is right. HA is the boss while
+        // HA is answering: the bridge stays warm on a feed the plant cannot
+        // second-guess.
+        alloc.set_sun_feed(1_782_259_200_000, now + 30 * 60_000, now - 60_000);
+        for _ in 0..3_000 {
+            now += TICK_MS;
+            out = alloc.split(800.0, DT, now);
+            let states: Vec<InverterState> = out
+                .targets()
+                .iter()
+                .enumerate()
+                .map(|(index, t)| {
+                    let state = fresh(*t, *t);
+                    if index < 2 {
+                        state.with_asleep(asleep[index])
+                    } else {
+                        state
+                    }
+                })
+                .collect();
+            assert!(
+                !out.by_id("solis").unwrap().desired_sleep,
+                "a fresh HA 'sun up' outranks the computed night ({now})"
+            );
+            asleep = [
+                out.by_id("solis").unwrap().desired_sleep,
+                out.by_id("solis2").unwrap().desired_sleep,
+            ];
+            alloc.observe(&states, now, DT);
+        }
+
+        // The feed ages past `SUN_FEED_MAX_AGE_MS` without a refresh — the
+        // controller's pump missed its polls (HA down). The computed tier
+        // takes the wheel, and the night becomes a night again.
+        alloc.set_sun_feed(1_782_259_200_000, now + 30 * 60_000, now - SUN_FEED_MAX_AGE_MS - 60_000);
+        let mut slept = false;
+        for _ in 0..3_000 {
+            now += TICK_MS;
+            out = alloc.split(800.0, DT, now);
+            let states: Vec<InverterState> = out
+                .targets()
+                .iter()
+                .enumerate()
+                .map(|(index, t)| {
+                    let state = fresh(*t, *t);
+                    if index < 2 {
+                        state.with_asleep(asleep[index])
+                    } else {
+                        state
+                    }
+                })
+                .collect();
+            asleep = [
+                out.by_id("solis").unwrap().desired_sleep,
+                out.by_id("solis2").unwrap().desired_sleep,
+            ];
+            if asleep[0] {
+                slept = true;
+            }
+            alloc.observe(&states, now, DT);
+        }
+        assert!(slept, "a stale feed is no feed: the computed window runs the night");
+    }
+
+    /// The hole this whole feature closes, pinned at its worst angle: a
+    /// dark latch that formed at night — when the PV unit *is* allowed to
+    /// sleep, dark included — must not swallow the next morning. The window
+    /// wake pins the PV unit awake **even while the latch holds**, and it is
+    /// the awake one whose `solar` reading the exit reads: a sleeper reports
+    /// no sun, so without the window wake a dusk-or-night latch could sit
+    /// through an entire sunrise with nobody on the bus to notice.
+    #[test]
+    fn dark_standby_never_holds_the_pv_unit_through_sunrise() {
+        let mut cfg = dark_plant();
+        cfg.policy_mut("solis").pv = true;
+        cfg.pv_solar_location = Some(SITE);
+        cfg.pv_sun_margin_ms = 5 * 60 * 1_000;
+        cfg.lead_rotate_ms = 86_400_000;
+        let mut alloc = Allocator::new(cfg);
+        mark_available(&mut alloc);
+
+        // A night drive: June 23 2026 from 00:00Z, the bank refusing.
+        let day_start = 1_782_172_800_000u64;
+        let (dawn, _) = sun_events(SITE.0, SITE.1, day_start + 12 * 3_600_000).unwrap();
+        let mut now = day_start;
+        let mut out = alloc.idle_allocation();
+        let mut asleep = [false, false];
+        let mut dark_at = 0u64;
+        while !out.dark_standby && now < day_start + 15 * 60 * 1_000 {
+            now += TICK_MS;
+            out = alloc.split(1_500.0, DT, now);
+            let states = vec![
+                refused(out.target("solis"), asleep[0]),
+                refused(out.target("solis2"), asleep[1]),
+                fresh(out.target("solax"), out.target("solax")),
+            ];
+            asleep[0] = out.by_id("solis").unwrap().desired_sleep;
+            asleep[1] = out.by_id("solis2").unwrap().desired_sleep;
+            alloc.observe(&states, now, DT);
+            if out.dark_standby && dark_at == 0 {
+                dark_at = now;
+            }
+        }
+        assert!(out.dark_standby, "precondition: dark at {now}");
+
+        // Deep in the night's dark: the PV unit sleeps too — no light to
+        // lose, and dark standby takes the whole group.
+        let deep_at = dark_at + 240_000 + DARK_STANDBY_PROBE_HOLD_MS + 20_000;
+        let mut pv_slept_in_dark = false;
+        while now < deep_at {
+            now += TICK_MS;
+            out = alloc.split(1_500.0, DT, now);
+            let states = vec![
+                refused(out.target("solis"), asleep[0]),
+                refused(out.target("solis2"), asleep[1]),
+                fresh(out.target("solax"), out.target("solax")),
+            ];
+            asleep[0] = out.by_id("solis").unwrap().desired_sleep;
+            asleep[1] = out.by_id("solis2").unwrap().desired_sleep;
+            if asleep[0] {
+                pv_slept_in_dark = true;
+            }
+            alloc.observe(&states, now, DT);
+        }
+        assert!(
+            pv_slept_in_dark,
+            "the night's dark takes the PV unit too — the standby draw is reclaimed"
+        );
+        assert!(out.dark_standby, "an unanswered probe holds the latch");
+
+        // Sunrise arrives inside the margin: the window wake pulls the PV
+        // unit up *while the latch still holds* — the one thing the dark
+        // rules' own exemptions never did for it.
+        while now < dawn - 10_000 {
+            now += TICK_MS;
+            out = alloc.split(1_500.0, DT, now);
+            let states = vec![
+                refused(out.target("solis"), asleep[0]),
+                refused(out.target("solis2"), asleep[1]),
+                fresh(out.target("solax"), out.target("solax")),
+            ];
+            asleep[0] = out.by_id("solis").unwrap().desired_sleep;
+            asleep[1] = out.by_id("solis2").unwrap().desired_sleep;
+            alloc.observe(&states, now, DT);
+        }
+        assert!(
+            !out.by_id("solis").unwrap().desired_sleep,
+            "the window outranks the dark: the harvest bridge is woken before sunrise"
+        );
+
+        // And once it is awake and reporting light on its input, the exit
+        // finally has a witness: the latch opens, and it opens on the sun —
+        // not on luck about which unit a probe happened to wake.
+        let deadline = now + 60_000;
+        while out.dark_standby && now < deadline {
+            now += TICK_MS;
+            out = alloc.split(1_500.0, DT, now);
+            let states = vec![
+                fresh(out.target("solis"), 0.0).with_solar(400.0).with_asleep(asleep[0]),
+                refused(out.target("solis2"), asleep[1]),
+                fresh(out.target("solax"), out.target("solax")),
+            ];
+            asleep[0] = out.by_id("solis").unwrap().desired_sleep;
+            asleep[1] = out.by_id("solis2").unwrap().desired_sleep;
+            alloc.observe(&states, now, DT);
+        }
+        assert!(
+            !out.dark_standby,
+            "the woken PV unit's own sun reading ends the dark"
+        );
+        assert!(!out.by_id("solis").unwrap().desired_sleep, "and it stays warm all morning");
+
+        // The morning holds: solis2 led this epoch day, so the ordinary
+        // rules keep the (now-warm) lead up regardless, and solis1's warmth
+        // is owed to the window, not to luck. What must NOT happen is a
+        // relapse — the dark must not re-form behind a rising sun, and the
+        // harvest bridge must never be offered a sleep while it is light.
+        // (The night-side reclamation — the ordinary rules taking a bridge
+        // back once the window closes — is pinned by the night tests.)
+        let deadline = now + DARK_STANDBY_PROBE_HOLD_MS + 60_000;
+        while now < deadline {
+            now += TICK_MS;
+            out = alloc.split(0.0, DT, now);
+            let states = vec![
+                fresh(out.target("solis"), 0.0).with_solar(400.0).with_asleep(asleep[0]),
+                refused(out.target("solis2"), asleep[1]),
+                fresh(out.target("solax"), out.target("solax")),
+            ];
+            asleep[0] = out.by_id("solis").unwrap().desired_sleep;
+            asleep[1] = out.by_id("solis2").unwrap().desired_sleep;
+            assert!(
+                !out.by_id("solis").unwrap().desired_sleep,
+                "morning: the sun window holds the harvest bridge warm ({now})"
+            );
+            assert!(
+                !out.dark_standby,
+                "no relapse into dark behind a measured sun ({now})"
+            );
+            alloc.observe(&states, now, DT);
+        }
     }
 
     /// The other side of the probe: the battery answers — real watts sustained

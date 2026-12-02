@@ -420,6 +420,11 @@ mod tests {
                 total_charge_limit: 4_600.0,
                 dark_standby: false,
             },
+            sun: Some(crate::allocation::SunWatch {
+                source: "computed",
+                next_rising_ms: 1_796_197_440_000,
+                next_setting_ms: 1_796_226_780_000,
+            }),
             lab_solar_power: 42.0,
             use_octopus_go: true,
             charging: false,

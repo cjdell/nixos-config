@@ -41,6 +41,11 @@ const POWER_STALE_MS: u64 = 5_000;
 /// it acts on is built from minute-scale timers, the register is polled every
 /// 10 s, and every iteration that disagrees costs one FC6 on the stats bus.
 const SLEEP_LOOP_INTERVAL: Duration = Duration::from_secs(5);
+/// How often the sun pump asks Home Assistant for the PV window's sun times.
+/// The window changes once a day and the allocator tolerates this feed going
+/// stale for `SUN_FEED_MAX_AGE_MS` (in `allocation.rs`), so five minutes is
+/// plenty; sun.sun publishes on minute-level clocks, not faster.
+const SUN_POLL_INTERVAL: Duration = Duration::from_secs(300);
 /// The state-of-charge register is polled every 10 s.
 const SOC_STALE_MS: u64 = 30_000;
 
@@ -382,6 +387,10 @@ impl Controller {
             let stats_group = Arc::clone(&stats_group);
             tokio::spawn(async move { this.sleep_loop(stats_group).await });
         }
+        if self.inverters.iter().any(|inv| inv.cfg.policy.pv) {
+            let this = Arc::clone(&self);
+            tokio::spawn(async move { this.sun_loop().await });
+        }
         {
             let this = Arc::clone(&self);
             tokio::spawn(async move { this.publish_loop().await });
@@ -544,6 +553,31 @@ impl Controller {
         }
     }
 
+    /// Feed Home Assistant's `sun.sun` sun times to the allocator — the
+    /// preferred source for the PV unit's sleep window (`Allocator::pv_watch`
+    /// in `allocation.rs`). A successful read always refreshes the feed; a
+    /// failed read does nothing at all — the stale feed ages out inside the
+    /// allocator and the window falls through to the locally computed tier.
+    /// Nothing here can block a decision: the control loop reads the
+    /// allocator, never Home Assistant, and this task exists so that a
+    /// Home Assistant outage is invisible to the plant.
+    async fn sun_loop(self: Arc<Self>) {
+        let mut interval = tokio::time::interval(SUN_POLL_INTERVAL);
+        loop {
+            interval.tick().await;
+            let Some((rising_ms, setting_ms)) = self.ha.read_sun_times().await else {
+                continue;
+            };
+            // The std lock is taken and released within this statement —
+            // never held across an await, same discipline as every other
+            // loop that touches the law.
+            self.law
+                .lock()
+                .unwrap()
+                .set_sun_feed(rising_ms, setting_ms, now_ms());
+        }
+    }
+
     /// Reconcile the sleeping devices with the allocator's standby policy.
     ///
     /// The allocator only states a wish (`desired_sleep`); this loop is the
@@ -681,6 +715,7 @@ impl Controller {
                     total_charge_limit: allocation.total_charge_limit,
                     dark_standby: allocation.dark_standby,
                 },
+                sun: allocation.sun_watch.clone(),
                 lab_solar_power: *self.lab_solar_power.lock().unwrap(),
                 use_octopus_go: self.use_octopus_go.load(Ordering::Relaxed),
                 charging,
@@ -1105,6 +1140,7 @@ fn initial_snapshot(law: &Arc<Mutex<ControlLaw>>, cfg: &Config) -> StatusSnapsho
             total_charge_limit: 0.0,
             dark_standby: false,
         },
+        sun: allocation.sun_watch.clone(),
         lab_solar_power: 0.0,
         use_octopus_go: false,
         charging: false,

@@ -125,6 +125,59 @@ impl HomeAssistant {
         self.read_state("input_boolean", id).await.as_deref() == Some("on")
     }
 
+    /// Home Assistant's astronomical sun times: `next_rising` and
+    /// `next_setting` from the `sun.sun` entity, as UTC epoch ms — the PV
+    /// unit's sleep window preferred source (the allocator's fallback ladder
+    /// in `allocation.rs` is what keeps this optional). `None` on **any**
+    /// trouble — unreachable, unauthenticated, missing entity, unexpected
+    /// JSON — which is all the caller needs: an absent feed ages into the
+    /// computed tier, so a Home Assistant outage can never decide when the
+    /// harvest bridge sleeps.
+    pub async fn read_sun_times(&self) -> Option<(u64, u64)> {
+        let url = format!("{}/api/states/sun.sun", self.api);
+        let response = match self
+            .client
+            .get(&url)
+            .bearer_auth(&self.token)
+            // A hung Home Assistant must not stall the sun pump: this read
+            // exists to be skippable. (The shared client carries no default
+            // timeout; this call is the one that needs it.)
+            .timeout(std::time::Duration::from_secs(10))
+            .send()
+            .await
+        {
+            Ok(response) => response,
+            Err(err) => {
+                tracing::debug!("Home Assistant sun read failed: {err}");
+                return None;
+            }
+        };
+        if !response.status().is_success() {
+            tracing::debug!(
+                status = %response.status(),
+                "Home Assistant sun read returned an error"
+            );
+            return None;
+        }
+        let json = match response.json::<serde_json::Value>().await {
+            Ok(json) => json,
+            Err(err) => {
+                tracing::debug!("Home Assistant sun read returned invalid JSON: {err}");
+                return None;
+            }
+        };
+        let attributes = json.get("attributes")?;
+        let rising = attributes
+            .get("next_rising")
+            .and_then(serde_json::Value::as_str)
+            .and_then(parse_ha_timestamp_ms)?;
+        let setting = attributes
+            .get("next_setting")
+            .and_then(serde_json::Value::as_str)
+            .and_then(parse_ha_timestamp_ms)?;
+        Some((rising, setting))
+    }
+
     async fn read_state(&self, domain: &str, id: &str) -> Option<String> {
         let url = format!("{}/api/states/{}.{}", self.api, domain, id);
 
@@ -153,6 +206,98 @@ impl HomeAssistant {
                 tracing::warn!(id, "Home Assistant returned invalid JSON: {err}");
                 None
             }
+        }
+    }
+}
+
+/// Parse an ISO-8601 timestamp of the shape Home Assistant prints
+/// (`2026-12-03T07:58:12+00:00`, optionally with fractional seconds and
+/// with `Z` instead of a numeric offset) into UTC epoch ms. Hand-rolled
+/// because the crate deliberately owns no date library: this is the only
+/// timestamp the relay ever *parses*, and the day-count below is the
+/// standard days-from-civil form — exact across leap years and centuries.
+fn parse_ha_timestamp_ms(text: &str) -> Option<u64> {
+    let (date, rest) = text.split_once('T')?;
+    let mut date_parts = date.split('-');
+    let year: i64 = date_parts.next()?.parse().ok()?;
+    let month: i64 = date_parts.next()?.parse().ok()?;
+    let day: i64 = date_parts.next()?.parse().ok()?;
+
+    // Time, then split off the offset ("+HH:MM", "-HH:MM" or "Z").
+    let (time, offset) = match rest.find(['+', 'Z']) {
+        Some(plus) => rest.split_at(plus),
+        None => match rest.rfind('-') {
+            Some(minus) if minus > 0 => rest.split_at(minus),
+            _ => (rest, "Z"),
+        },
+    };
+    let time = time.split('.').next()?;
+    let mut time_parts = time.split(':');
+    let hour: i64 = time_parts.next()?.parse().ok()?;
+    let minute: i64 = time_parts.next()?.parse().ok()?;
+    let second: i64 = time_parts.next()?.parse().ok()?;
+
+    let offset_seconds = if offset.is_empty() || offset == "Z" {
+        0
+    } else {
+        let sign = if offset.starts_with('-') { -1 } else { 1 };
+        let body = &offset[1..];
+        let (oh, om) = body.split_once(':')?;
+        sign * (oh.parse::<i64>().ok()? * 3600 + om.parse::<i64>().ok()? * 60)
+    };
+
+    let days = days_from_civil(year, month, day);
+    let seconds = days * 86_400 + hour * 3_600 + minute * 60 + second - offset_seconds;
+    u64::try_from(seconds).ok().map(|s| s * 1_000)
+}
+
+/// Days from 1970-01-01 to a proleptic-Gregorian date (Howard Hinnant's
+/// `days_from_civil`), valid far outside any range this plant will see.
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let year_of_era = year - era * 400;
+    let month_shifted = if month > 2 { month - 3 } else { month + 9 };
+    let day_of_year = (153 * month_shifted + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ha_sun_timestamps_parse_to_epoch_ms() {
+        // The epoch itself, and a leap day, both as HA prints them.
+        assert_eq!(parse_ha_timestamp_ms("1970-01-01T00:00:00+00:00"), Some(0));
+        assert_eq!(
+            parse_ha_timestamp_ms("2026-12-03T07:58:12+00:00"),
+            Some(1_796_284_692_000)
+        );
+        // 'Z' form, fractional seconds, and a non-UTC offset (which must
+        // *subtract*, never be ignored).
+        assert_eq!(
+            parse_ha_timestamp_ms("2026-06-22T03:43:07.500000Z"),
+            Some(1_782_099_787_000)
+        );
+        assert_eq!(
+            parse_ha_timestamp_ms("2026-06-22T04:43:07+01:00"),
+            Some(1_782_099_787_000)
+        );
+        assert_eq!(
+            parse_ha_timestamp_ms("2026-12-03T07:58:12-05:00"),
+            Some(1_796_302_692_000)
+        );
+        // Junk stays junk: None, never a wrong number.
+        for bad in [
+            "",
+            "2026-12-03 07:58:12",
+            "not a time",
+            "2026-12-03Tgarbage",
+            "2026-12-03T07:58",
+        ] {
+            assert_eq!(parse_ha_timestamp_ms(bad), None, "accepted junk: {bad:?}");
         }
     }
 }

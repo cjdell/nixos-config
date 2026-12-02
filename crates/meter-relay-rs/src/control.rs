@@ -123,6 +123,14 @@ impl ControlLaw {
         self.last_needed = 0.0;
     }
 
+    /// Feed Home Assistant's `sun.sun` instants down to the allocator's PV
+    /// sleep window (see `Allocator::set_sun_feed`). Called by the
+    /// controller's sun pump on every successful read; it is never cleared,
+    /// the feed ages out on its own.
+    pub fn set_sun_feed(&mut self, next_rising_ms: u64, next_setting_ms: u64, seen_ms: u64) {
+        self.allocator.set_sun_feed(next_rising_ms, next_setting_ms, seen_ms);
+    }
+
     /// One balance-mode tick. `meter_power` is positive while importing, and
     /// `states` holds one entry per inverter in priority order (a state's `soc`
     /// is NaN when that device reports none).

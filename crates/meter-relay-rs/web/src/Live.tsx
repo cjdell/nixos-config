@@ -34,6 +34,14 @@ export function fmtOpt(value: number | null, digits = 0): string {
   return value.toFixed(digits);
 }
 
+/** UTC HH:MM for an epoch-ms instant — the clock the relay's own logs run on. */
+export function utcHM(ms: number): string {
+  if (!Number.isFinite(ms)) {
+    return "—";
+  }
+  return new Date(ms).toISOString().slice(11, 16);
+}
+
 export function Stat(props: { label: string; value: string; unit?: string; tip?: string }) {
   return (
     <div class="stat">
@@ -552,6 +560,35 @@ export default function LivePage(props: {
                 </div>
                 <div class="kpi-value">{fmt(current().lab_solar_power)} W</div>
                 <div class="kpi-sub">Tasmota plug 01</div>
+              </div>
+              <div class="kpi">
+                <div class="kpi-label">
+                  Sun window
+                  <Tip
+                    down
+                    text="Hours the PV array could be producing — the one bridge with panels is never remote-off inside them (and is woken before first light even under dark standby). Source: Home Assistant's sun.sun while fresh, else computed from the site's coordinates; with neither, the window is fail-safe open and the PV unit never sleeps."
+                  />
+                </div>
+                <Show
+                  when={current().sun}
+                  fallback={
+                    <>
+                      <div class="kpi-value">always open</div>
+                      <div class="kpi-sub">no sun source — PV stays warm</div>
+                    </>
+                  }
+                >
+                  {(sun) => (
+                    <>
+                      <div class="kpi-value">
+                        ↑ {utcHM(sun().next_rising_ms)} ↓ {utcHM(sun().next_setting_ms)}
+                      </div>
+                      <div class="kpi-sub">
+                        {sun().source === "ha" ? "Home Assistant" : "computed"} · UTC
+                      </div>
+                    </>
+                  )}
+                </Show>
               </div>
               <div class="kpi">
                 <div class="kpi-label">Last update</div>
