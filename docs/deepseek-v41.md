@@ -203,8 +203,29 @@ itself and pipes ids to the engine, reading the pack's `tokenizer.json` because,
 in its own comment, "DeepSeek's differ". A `tokenizer: {}` config makes it die
 with "the model's tokenizer is missing".
 
-**The mmproj is excluded** (`--without`): pictures need Maya's `vision_pack.py`
-*folder*, not llama.cpp's mmproj, so the lane is text-only (`--vision off`).
+**The mmproj is excluded**: pictures need Maya's `vision_pack.py` *folder*, not
+llama.cpp's mmproj, so the lane is text-only (`--vision off`). Excluding it is a
+`--shards` job, **not** `--without`: paid for live, `--without` means "this shard
+of the split holds only its Engram tables, take them from `--engram`" and refuses
+to run without `--engram`. Naming the model's own six `*.gguf` files with
+`--shards` leaves the foreign one out of the index, which is what
+"a folder may hold an earlier layout" is for.
+
+What a **good** pack looks like here (the engine's own reading of the one this
+script produced — check these four numbers against it before trusting any
+future re-pack):
+
+```
+pack-info /models-nvme/deepseek-v41/maya-ds4
+  model_dir /models-nvme/deepseek-v41   format gguf   40 layers x 384 experts, 6 used;
+  dim 5120, ff 2304, vocab 129280
+  # pack_gguf.py itself: "deepseek-v41: 48529 tensors in 7 files (... Engram 2 layers
+  # x 24 hash columns, the DSpark drafter -> .../maya-ds4)"
+  # DSpark geometry is NOT in the GGUF: the packer takes it from DeepSeek's own values
+  # (dspark_block_size 5, noise token 128799, markov_rank 256, 128 routed experts,
+  #  3 per token, target layers [37,38,39]) — which is why the drafter json must be
+  #  the pinned Maya one and not a guess.
+```
 
 ## Run line, and the knobs left unturned
 

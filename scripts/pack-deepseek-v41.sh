@@ -41,9 +41,14 @@ PINNED=(
   "ds4/engram_hash.py|764106d9c4c48c0a16f2357903806872333775bda374690a21e08bb5430ecba4"
   "strata_tokenizer.py|c2ea4639846c43c0f6bb4efec3cee25d892fec4bceb46aedc084bf3240524f47"
 )
-# The mmproj stays OUT of the pack: pictures need Maya's vision_pack.py folder,
-# not llama.cpp's mmproj, and pack_gguf indexes every *.gguf it is not told to
-# skip.  This lane is text-only (--vision off in deepseek.nix).
+# The mmproj must stay OUT of the pack: pictures need Maya's vision_pack.py
+# folder, not llama.cpp's mmproj, and pack_gguf indexes every *.gguf it is not
+# told about. This lane is text-only (--vision off in deepseek.nix).
+#
+# --without is NOT the way to do that (learned live: it means "this shard of the
+# split holds only its Engram tables, take them from --engram" and refuses to run
+# without --engram). The right flag is --shards: name the files that ARE the
+# model, and the foreign one is simply not in the list.
 SKIP=(mmproj-DeepSeek-V4.1-Flash-1017-BF16.gguf)
 
 FORCE=0
@@ -91,9 +96,27 @@ else
   echo "        starts and drafts nothing; deepseek.nix's ConditionPathExists" >&2
   echo "        holds the lane off until it is there." >&2
 fi
-for s in "${SKIP[@]}"; do
-  [ -f "$MODELS/$s" ] && args+=(--without "$s")
+# Every *.gguf in the model dir except the ones named in SKIP, in byte-order
+# sorted names (LC_ALL=C so it is the same order on any host): the five IQ2_XS
+# shards, then the separate Engram table file.  The Engram tensors are read
+# IN PLACE from it (see pack_gguf's "the same bytes, read in place"), so it is a
+# shard of the model, not an --engram set — --engram is for a quant that leaves
+# the tables out of its own files entirely.
+shards=()
+for f in $(LC_ALL=C ls "$MODELS"/*.gguf); do
+  b=${f##*/}
+  skip=0
+  for s in "${SKIP[@]}"; do
+    [ "$b" = "$s" ] && skip=1
+  done
+  [ "$skip" = 0 ] && shards+=("$b")
 done
+if [ "${#shards[@]}" = 0 ]; then
+  echo "no *.gguf in $MODELS — the weights have not been fetched?" >&2
+  exit 1
+fi
+args+=(--shards "${shards[@]}")
+echo "shards  ${shards[*]}"
 
 echo "pack    python3 $TOOLS/ds4/pack_gguf.py ${args[*]}"
 if [ "$DRY" = 1 ]; then
