@@ -179,22 +179,44 @@ smokes, serves the shipped config, restores):
 | measurement | result |
 | --- | --- |
 | `strata-dsv41-smoke` (pack sanity) | **"The capital of France is Paris."** — coherent, ~8 s incl. engine start |
-| short prompt (52 tok in, thinking off) | 44 tokens in 7 s → **6.5 tok/s** (the serve's own rate; 6.0 from wall clock) |
-| same, thinking ON (`max_tokens` 120) | **9.1 tok/s** (120 tokens in 18 s), thinking capped at 60 by serve |
-| ~27.5K-token prompt, prefill | 27 524 tokens in **36 s = 764 tok/s** |
-| ~27.5K-token prompt, decode | **5.9 tok/s** — and the answer is Line 1207 verbatim from the middle of the fill |
+| decode, **steady state** | **12.8–14.5 tok/s** (`/metrics`' own `decode_tok_s`: 14.5 over an 885-token answer, 12.8 over a short one) |
+| decode, first 44 tokens after a load | 6.5 tok/s — warm-up, **not** the lane's rate (see below) |
+| decode, 27.5K-token prompt | 5.9 tok/s at first, and the answer is Line 1207 verbatim from the middle of the fill |
+| prefill | 27 524 tokens in 36 s ≈ **764 tok/s** |
 | VRAM after `gpu-mode free` | 32 546 MiB of 32 624 free (the whole card) |
-| card restore (`gpu-mode llm`) | Strata answering again in **~60 s** |
+| swap, both directions, answer included | **39 s in, 38 s back** — the shim's measured cost |
 
-So: **6–9 tok/s decode, ~760 tok/s prefill, and it degrades barely at depth**
-(6.5 → 5.9). That is **below** Maya's 10–20 band, and the honest reason is the
-file set plus this box: the GSQ set is IQ2_XXS-dominant (88.8 GB of the routed
-experts at 2.06 bpw, where the 21–24 tok/s rows ran S/XS2), on 2 memory channels
-of DDR4 rather than 4. Prefill is healthy because experts stream from the NVMe
-at ~750 tok/s; decode is where the RAM lives. Treat the published rows as the
-ceiling this lane would reach with 128 GB and the lighter quant, not a target it
-is missing through misconfiguration — and see the knobs below before believing
-that verdict.
+**Read the first-message number with care** (a mistake made here, then corrected
+from the dashboard): 6.5 and 9.1 tok/s came from 44- and 120-token samples taken
+immediately after a load, where the first tokens pay expert-cache warm-up and
+the RAM store's fill. Sustained rate is **~13–15 tok/s** — the low end of Maya's
+published 21.4/23.9 rows, which is where 2 memory channels and an IQ2_XXS-heavy
+GSQ set should land. Prefill is healthy at ~760 tok/s because experts stream
+from the NVMe.
+
+What the engine decided for itself at start (`/var/lib/deepseek/deepseek.log`
+and `/metrics` — it is worth reading before tuning anything):
+
+```
+ds4: experts per word: 5 (faster mode: one RDNA4 card, the CPU lane does most of
+     the experts; full quality: --experts 6)
+ds4: CUDA0 layers [0, 39] + head: weights 5.86 GB, experts 25.22 GB
+     (2554 of 15360 in VRAM), 574 MiB free
+ds4: 12806 routed experts on the CPU lane (124.6 GB, in place in the model's files)
+ds4: RAM store: up to 6537 slots of 11.4 MB (74.4 GB), 8 reader threads,
+     unbuffered reads; 6537 hottest read in (59.8 GB) in 19.1 s
+ds4: DSpark not loaded: the routed experts (149 GB) are far more than the GPU
+     holds (33 GB), where its verify rounds read 3.3x a token's bytes and gain
+     nothing (--dspark on loads it anyway)
+```
+
+So `--dspark auto` is **declining the drafter by design here**, and that is the
+right call: verification would read 3.3× a token's bytes from the NVMe for a
+drafter whose wins come from VRAM-resident experts. `--dspark on` forces it if
+that ever needs to be tested; `/metrics` reports `"drafting": "off"` and every
+request shows `drafts_offered: 0`. Also note `--experts 5` is the engine's own
+"faster mode" pick for one RDNA4 card — `--experts 6` is the full-quality
+setting, slower here.
 
 ## Building the pack
 
@@ -278,6 +300,30 @@ streams only the experts it touches (`--mmap-experts auto`), so a load is not a
 `journalctl -u deepseek -f`, the engine log `/var/lib/deepseek/deepseek.log`, and
 `ds4-slots/` beside it (the engine parks one set-aside conversation, capped by
 `STRATA_DS4_SLOT_GB` = 2, so agent turns do not re-read their prompts).
+
+## Dashboard
+
+It has one, and it is the same Strata UI as the main lane — the 0.1.59 serve
+ships `serve/web/index.html` (chat) with **Monitor / Images / About** tabs.
+
+| what | where |
+| --- | --- |
+| chat + Monitor/Images/About UI | `http://127.0.0.1:8098/` on zen3; **`http://192.168.49.50:8080/`** or `https://strata.ai.chrisdell.info/` while this lane is live |
+| live metrics (JSON) | `/metrics` — tok/s + mean, prefill rate, GPU util/mem/temp/power/PCIe, RAM, disk read, per-request `decode_tok_s`, expert placement |
+| Grafana/Prometheus | `/metrics/prometheus` |
+| status / slots / telemetry / props | `/status`, `/slots`, `/v1/telemetry`, `/props` |
+| per-request inspector (prompt + answer) | **off** — needs `--api-monitor`, which keeps the last 100 requests' prompts and answers in RAM; opt in deliberately (it is conversation content in memory, and changing the run line means the next switch restarts the unit) |
+
+**The shim is why `:8080/` works for this lane at all**: `strata-swap.py` forwards
+every GET it does not answer itself to whichever engine is live, so the existing
+vhosts serve this UI with no new nginx config — the URL shows Flash-Next's UI or
+DeepSeek's depending on which engine holds the card. Verified 2026-12-02 with the
+lane live: `/`, `/metrics`, `/metrics/prometheus`, `/status`, `/v1/telemetry`,
+`/props`, `/slots` all 200 through `:8080`; `/api-monitor` 404.
+
+This is where the corrected tok/s number came from: the Monitor view's
+`decode_tok_s` (12.8 and 14.5 on real requests) versus the 6.5 of a 44-token
+sample taken straight after a load.
 
 ## Gotchas, each one paid for
 

@@ -360,9 +360,17 @@ Full details (0.1.43/0.1.44/0.2.12 answer-changing defaults, the #879 audit, the
   0.2.x one we don't.
 - **It is a `swapEngines` entry like inkling/qwen27b**, so `gpu-mode` stops it
   for `sd`/`game`/`off`; it is NOT `wantedBy` anything. **Measured on this box
-  (2026-12-02): 6.5–9.1 tok/s decode, 764 tok/s prefill, correct at 27.5K depth,
-  and a swap in either direction takes ~40 s** — below Maya's 10–20 band because
-  the GSQ set is IQ2_XXS-dominant on 2 RAM channels. A background/judge lane.
+  (2026-12-02): ~13–15 tok/s decode steady state** (12.8–14.5 from `/metrics`;
+  a 44-token sample right after a load reads 6.5 — that is warm-up, not the
+  rate), **764 tok/s prefill, correct at 27.5K depth, and a swap in either
+  direction takes ~40 s**. DSpark is declined by `auto` here **by design** (its
+  verify rounds would read 3.3× a token's bytes from NVMe; `--dspark on` forces
+  it), and the engine picks `--experts 5` ("faster mode" for one RDNA4 card).
+- **It has a dashboard, inherited from its serve layer**: the Strata UI at
+  `http://192.168.49.50:8080/` (or `https://strata.ai.chrisdell.info/`) while the
+  lane is live — chat plus a **Monitor** tab fed by `/metrics`, with
+  `/metrics/prometheus` for Grafana. No nginx work: the shim forwards every GET to
+  the live engine. `/api-monitor` (prompts+answers in RAM) is off by default.
 - **Live since 2026-12-02**: `deepseek-v4.1-flash-1017` appears in `/v1/models`
   on `:8080`; naming it swaps the card. `strata` then reads `failed` (the serve's
   BrokenPipeError on shutdown) — cosmetic, see the doc.
