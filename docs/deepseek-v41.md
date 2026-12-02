@@ -325,6 +325,58 @@ This is where the corrected tok/s number came from: the Monitor view's
 `decode_tok_s` (12.8 and 14.5 on real requests) versus the 6.5 of a 44-token
 sample taken straight after a load.
 
+## Could the second NVMe help? (asked 2026-12-02 — measured, not guessed)
+
+**Short answer: modestly, and only for prefill. The RAM store is the lever that
+matters, and it is already spent.**
+
+The two drives are not equal, which is the whole story:
+
+| drive | link | holds | free | role here |
+| --- | --- | --- | --- | --- |
+| WD_BLACK SN770 1 TB (`nvme0n1`, 01:00.0) | **PCIe 4.0 x4** (16 GT/s, x4) — ~5 GB/s seq | `/`, `/nix/store`, `/home` | 81 G on `/`, 11 G on `/home` | the build server's OS + home |
+| Crucial P3 1 TB (`nvme1n1`, 05:00.0) | **PCIe 3.0 x4** (8 GT/s, x4) — ~3.5 GB/s seq | the model (265.6 GB) | 660 G | the weights |
+
+What the engine's own counters show while it works (`/metrics` sampled during a
+real run):
+
+* prefill (`state: reading`): **2.5–2.7 GB/s** from the P3 — ~77 % of that link's
+  practical ceiling, so prefill **is** bandwidth-limited there;
+* decode: 0.3–2.0 GB/s, with per-request decode between **4.0 and 21.9 tok/s**
+  (~20K-token prompts both) — so the slow requests are not simply "the drive is
+  saturated", they are stalls, and the engine's per-request `file_mb` /
+  `file_blobs` / `hit_rate` counters are **null on 0.1.59**, which is why this
+  cannot be attributed from outside without a controlled A/B.
+
+Ways to actually use the faster link, cheapest first:
+
+1. **One 39 GB shard on `/` via a symlink into the model dir** (the pack resolves
+   files by name, so a symlink is transparent). ~15 % of the weights then read
+   from a ~2× faster link, in parallel with the P3 → single-digit percent on
+   prefill, and it spends half the root filesystem's free space on the fleet's
+   build server. Cheap, unexciting, reversible.
+2. **Move the Engram to the fast drive** — the structurally right split. The
+   `Engram-IQ4_NL.gguf` (110.6 GB) is the file read at **random** offsets
+   (`engram_lookups`, 2 layers × 24 hash columns), i.e. the latency-bound one;
+   expert streaming is the sequential one. It does not fit in 81 G, so it means
+   moving ~110 GB of `/home` bulk onto `/models-nvme` first (660 G free) and
+   then symlinking the Engram from `/home`. Real gain on prefill and on the
+   stall-prone decode, real effort, and it is a `/home` reorganisation — the
+   owner's call, not an agent's.
+3. **Stripe the model across both drives (LVM/RAID0)** — the only version that
+   uses both links for *all* the weights. It needs both drives wiped, and the
+   boot drive cannot participate: no.
+
+What is **not** the lever: buying bandwidth. At 2.7 GB/s of a ~3.4 GB/s link the
+drive is not saturated; perfect striping bounds prefill at ~+25 % and decode at
+less, because the 74.4 GB RAM store (`6537 slots`, filled in 19 s at start) and
+the 2554 VRAM-resident experts already absorb almost all hot traffic. The cheap
+experiments that beat a disk change here are `--ssd-policy lfu` (the log shows
+`policy 0` by default) and `MAYA_DS4_CPU_LANE_CPUS` (Maya's own doc measured
++9.8 % decode on an EPYC by spreading workers across L3 groups) — both are one
+line, both need the unit restarted, so both belong in a queue after the current
+task.
+
 ## Gotchas, each one paid for
 
 * **`/lib64` is not a NixOS thing.** The engine's `PT_INTERP` is
