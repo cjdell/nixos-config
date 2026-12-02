@@ -48,6 +48,12 @@ PRIOR=$(timeout 30 gpu-mode status 2>/dev/null | sed -n '1s/.*lease : \([a-z]*\)
 [ -n "$PRIOR" ] || PRIOR=llm
 marker() { echo "$*" | tee -a "$LOG"; }
 
+# A status value out of the serve's JSON. It is pretty-printed-ish (`"in_flight": 0`),
+# so the space is part of the pattern — matching without it silently returns nothing
+# and every wait becomes a busy retry (paid for: two 2-minute "no-status" loops).
+json_num() { sed -n "s/.*\"$1\":[ ]*\([0-9]*\).*/\1/p" | head -1; }
+json_bool() { sed -n "s/.*\"$1\":[ ]*\([a-z]*\).*/\1/p" | head -1; }
+
 command -v sudo >/dev/null || { echo "sudo required" >&2; exit 1; }
 sudo -n true 2>/dev/null || { echo "passwordless sudo required (this runs unattended)" >&2; exit 1; }
 
@@ -73,13 +79,18 @@ restore() {
   }
   marker "PROBE_EXIT=$rc RESTORED"
 }
-trap restore EXIT INT TERM
+# Restore runs exactly once, on the way out. The second trap is what makes a signal
+# actually LEAVE: `trap restore INT TERM` alone runs restore and then resumes the
+# script (paid for live — a SIGTERM restored the lease mid-run and the drain loop
+# carried on into `gpu-mode free`).
+trap restore EXIT
+trap 'exit 143' INT TERM
 
 # --- 1. hand the card over -------------------------------------------------------------
 # Only wait on in-flight work; a swap or a stop while someone is mid-request is the
 # rude version of this.
 for i in $(seq 1 12); do
-  N=$(timeout 20 curl -s http://127.0.0.1:8080/v1/status | sed -n 's/.*"in_flight":\([0-9]*\).*/\1/p')
+  N=$(timeout 20 curl -s http://127.0.0.1:8080/v1/status | json_num in_flight)
   [ -n "$N" ] && [ "$N" = 0 ] && break
   say "waiting for :8080 to drain (in_flight=${N:-no-status})"
   sleep 10
@@ -102,7 +113,7 @@ if [ "$MEASURE" = 1 ]; then
     --host 127.0.0.1 --port "$PORT" >>"$LOG" 2>&1 < /dev/null &
   SRV=$!
   for i in $(seq 1 120); do
-    L=$(timeout 20 curl -s "http://127.0.0.1:$PORT/v1/status" | sed -n 's/.*"loaded":\([a-z]*\).*/\1/p')
+    L=$(timeout 20 curl -s "http://127.0.0.1:$PORT/v1/status" | json_bool loaded)
     [ "$L" = true ] && break
     sleep 10
   done
@@ -113,8 +124,9 @@ if [ "$MEASURE" = 1 ]; then
     body=$2
     t=$( { timeout 1800 curl -s -o /tmp/opencode/deepseek-probe.$label.json -w '%{time_total}' \
         -H 'content-type: application/json' "http://127.0.0.1:$PORT/v1/chat/completions" -d "$body"; } 2>&1 )
-    got=$(sed -n 's/.*"completion_tokens":\([0-9]*\).*/\1/p' "/tmp/opencode/deepseek-probe.$label.json" | head -1)
-    marker "DECODE $label seconds=$t completion_tokens=${got:-none}"
+    got=$(json_num completion_tokens < "/tmp/opencode/deepseek-probe.$label.json")
+    rate=$(awk -v s="$t" -v n="${got:-0}" 'BEGIN { if (s+0 > 0 && n+0 > 0) printf "%.1f", n/s; else printf "-" }')
+    marker "DECODE $label seconds=$t completion_tokens=${got:-none} tok_per_s=$rate"
     # The engine's own split of that wall clock: prefill vs decode, so a slow number
     # can be attributed instead of argued about.
     timeout 20 curl -s "http://127.0.0.1:$PORT/v1/status" 2>/dev/null \
@@ -123,16 +135,18 @@ if [ "$MEASURE" = 1 ]; then
       "/tmp/opencode/deepseek-probe.$label.json" 2>/dev/null | head -c 400 | tee -a "$LOG"
     echo | tee -a "$LOG"
   }
-  probe short '{"model":"deepseek-v4.1-flash-1017","messages":[{"role":"user","content":"Name the three largest moons of Jupiter, one per line, and give each one a one-clause description."}],"max_tokens":120,"temperature":0,"stream":false}'
+  probe short '{"model":"deepseek-v4.1-flash-1017","messages":[{"role":"user","content":"Name the three largest moons of Jupiter, one per line, and give each one a one-clause description."}],"max_tokens":120,"temperature":0,"stream":false,"chat_template_kwargs":{"enable_thinking":false}}'
   # ~32K of context: the padding is a numbered line list (compressible is fine — the
   # point is the fill depth, not perplexity), and the question is answerable only
   # from the padding, so a wrong answer is visible as noise rather than as speed.
   # ~1500 lines is ~30K tokens: deep enough to read the depth cost, small enough to
   # fit 65536 with room for the answer (a request that does not FIT is a 400, not a
-  # measurement).
-  PAD=$(for n in $(seq 1 1500); do printf 'Line %d: the station keeper logged wind from the %s at %02d minutes past.\n' "$n" \
+  # measurement). The separators are the two CHARACTERS backslash-n, not real
+  # newlines: a raw newline inside a JSON string is a control character and the
+  # serve answers 400 "Invalid control character" (paid for on the first run).
+  PAD=$(for n in $(seq 1 1500); do printf 'Line %d: the station keeper logged wind from the %s at %02d minutes past.\\n' "$n" \
     "$(printf 'north south east west northeast southwest' | cut -d' ' -f$((n % 7 + 1)))" "$((n % 60))"; done)
-  probe deep "{\"model\":\"deepseek-v4.1-flash-1017\",\"messages\":[{\"role\":\"user\",\"content\":\"Below is a log. Answer with the exact wording of Line 1207 and nothing else.\\n\\n$PAD\"}],\"max_tokens\":64,\"temperature\":0,\"stream\":false}"
+  probe deep "{\"model\":\"deepseek-v4.1-flash-1017\",\"messages\":[{\"role\":\"user\",\"content\":\"Below is a log. Answer with the exact wording of Line 1207 and nothing else.\\n\\n$PAD\"}],\"max_tokens\":48,\"temperature\":0,\"stream\":false,\"chat_template_kwargs\":{\"enable_thinking\":false}}"
   sudo -n kill "$SRV" 2>/dev/null
   sleep 5
 fi

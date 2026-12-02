@@ -173,13 +173,28 @@ cards of the two-card rows, on 2 memory channels. Honest expectation: the
 **10–20 tok/s band** — a background/heavy-context/judge lane, not the thing the
 console waits on. Two R9700s would double it; 128 GB would buy the top row.
 
-Measured on this box:
+Measured on this box (2026-12-02, `scripts/deepseek-probe.sh` — frees the lease,
+smokes, serves the shipped config, restores):
 
-```
-PENDING 2026-12-02 — strata-dsv41-smoke, then decode at ~2K and ~32K fill
-  command: <pkg>/bin/strata-dsv41-smoke --exe <pkg>/bin/strata-dsv41 --pack /models-nvme/deepseek-v41/maya-ds4
-  and after that a /v1/chat/completions run against :8098 with usage off
-```
+| measurement | result |
+| --- | --- |
+| `strata-dsv41-smoke` (pack sanity) | **"The capital of France is Paris."** — coherent, ~8 s incl. engine start |
+| short prompt (52 tok in, thinking off) | 44 tokens in 7 s → **6.5 tok/s** (the serve's own rate; 6.0 from wall clock) |
+| same, thinking ON (`max_tokens` 120) | **9.1 tok/s** (120 tokens in 18 s), thinking capped at 60 by serve |
+| ~27.5K-token prompt, prefill | 27 524 tokens in **36 s = 764 tok/s** |
+| ~27.5K-token prompt, decode | **5.9 tok/s** — and the answer is Line 1207 verbatim from the middle of the fill |
+| VRAM after `gpu-mode free` | 32 546 MiB of 32 624 free (the whole card) |
+| card restore (`gpu-mode llm`) | Strata answering again in **~60 s** |
+
+So: **6–9 tok/s decode, ~760 tok/s prefill, and it degrades barely at depth**
+(6.5 → 5.9). That is **below** Maya's 10–20 band, and the honest reason is the
+file set plus this box: the GSQ set is IQ2_XXS-dominant (88.8 GB of the routed
+experts at 2.06 bpw, where the 21–24 tok/s rows ran S/XS2), on 2 memory channels
+of DDR4 rather than 4. Prefill is healthy because experts stream from the NVMe
+at ~750 tok/s; decode is where the RAM lives. Treat the published rows as the
+ceiling this lane would reach with 128 GB and the lighter quant, not a target it
+is missing through misconfiguration — and see the knobs below before believing
+that verdict.
 
 ## Building the pack
 
