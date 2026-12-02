@@ -336,7 +336,7 @@ The serving engine is **Strata** (a separate stack from llama.cpp), on **v0.2.23
 
 Full details (0.1.43/0.1.44/0.2.12 answer-changing defaults, the #879 audit, the fp16-overflow clamps, the hang-watchdog class, the 0.2.17 port notes, the swap shim contract): **`docs/strata.md`**.
 
-## DeepSeek-V4.1-Flash-1017 lane (`deepseek.service` — staged 2026-12-02, weights still landing)
+## DeepSeek-V4.1-Flash-1017 lane (`deepseek.service` — LIVE 2026-12-02)
 
 `hosts/zen3-nixos/ai/deepseek.nix` + `./strata-dsv41-package.nix`: id
 `deepseek-v4.1-flash-1017` on `:8098`, **248.5 GiB** of weights on a second NVMe
@@ -359,13 +359,13 @@ Full details (0.1.43/0.1.44/0.2.12 answer-changing defaults, the #879 audit, the
   `--arch deepseek41` route exists in **both** the 0.1.59 serve we run and the
   0.2.x one we don't.
 - **It is a `swapEngines` entry like inkling/qwen27b**, so `gpu-mode` stops it
-  for `sd`/`game`/`off`; it is NOT `wantedBy` anything. Expect **10–20 tok/s**
-  (96 GB RAM, 2 channels — published rows on the same ISA with 128 GB get
-  21.4–23.9), so treat it as a background lane. A swap to/from it costs minutes.
-- **Not switched on yet**: the pack (`scripts/pack-deepseek-v41.sh`, Maya's
-  pinned `pack_gguf.py`) and the 248.5 GiB pull are in flight; until
-  `maya-ds4/ds4.txt` exists the unit refuses to start by `ConditionPathExists`,
-  which is why the swap answers "unavailable" rather than dying mid-request.
+  for `sd`/`game`/`off`; it is NOT `wantedBy` anything. **Measured on this box
+  (2026-12-02): 6.5–9.1 tok/s decode, 764 tok/s prefill, correct at 27.5K depth,
+  and a swap in either direction takes ~40 s** — below Maya's 10–20 band because
+  the GSQ set is IQ2_XXS-dominant on 2 RAM channels. A background/judge lane.
+- **Live since 2026-12-02**: `deepseek-v4.1-flash-1017` appears in `/v1/models`
+  on `:8080`; naming it swaps the card. `strata` then reads `failed` (the serve's
+  BrokenPipeError on shutdown) — cosmetic, see the doc.
 - **Never start a second `scripts/fetch-deepseek-v41.sh` while the first is
   running** — same `.part` files, overlapping `wget -c` writes = right size,
   wrong bytes. Use `--extras-only` for the drafter/packer.

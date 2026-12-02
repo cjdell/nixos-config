@@ -270,12 +270,14 @@ curl -s http://127.0.0.1:8080/v1/chat/completions -d '{"model":"deepseek-v4.1-fl
 
 The shim (root, unlike the DynamicUser engine units — its job is `systemctl
 start/stop`) drains the live engine, stops it, waits for 30 GiB free, starts
-this unit, polls `loaded:true` and forwards. So the first request pays the load
-and it is **minutes each way**: this lane wants tens of GB of RAM that
-Flash-Next holds (~94 GB), and switching back re-reads that 94 GB GGUF.
-`journalctl -u deepseek -f`, the engine log `/var/lib/deepseek/deepseek.log`,
-and `ds4-slots/` beside it (the engine parks one set-aside conversation, capped
-by `STRATA_DS4_SLOT_GB` = 2, so agent turns do not re-read their prompts).
+this unit, polls `loaded:true` and forwards. **Measured both directions on the
+deployed stack: 39 s in, 38 s back out**, answer included — not the "minutes each
+way" this first guessed. The reason is that the engine mmaps the shards and
+streams only the experts it touches (`--mmap-experts auto`), so a load is not a
+250 GB read; the page cache and `expert-profile.bin` warm it further.
+`journalctl -u deepseek -f`, the engine log `/var/lib/deepseek/deepseek.log`, and
+`ds4-slots/` beside it (the engine parks one set-aside conversation, capped by
+`STRATA_DS4_SLOT_GB` = 2, so agent turns do not re-read their prompts).
 
 ## Gotchas, each one paid for
 
@@ -310,6 +312,16 @@ by `STRATA_DS4_SLOT_GB` = 2, so agent turns do not re-read their prompts).
 * **An engine can outlive its unit** (the inkling lesson): `ExecStopPost`
   pkills the deployed argv, model path included, so it cannot match an
   operator's own `pgrep` line.
+* **`strata.service` reads `failed` after any swap-out** — the *serve* layer
+  raises `BrokenPipeError` closing the engine pipe during shutdown and exits 1
+  (same in 0.2.23 for Flash-Next; nothing to do with this lane). It is cosmetic:
+  systemd does not restart a unit that was stopped on request, `gpu-mode llm` and
+  the swap both start it normally, and the next `/v1/status` is `loaded:true`.
+  Do not "repair" it with `systemctl reset-failed` mid-swap.
+* **The engine writes `expert-profile.bin` into the pack directory** on first
+  real use (root-owned if serve ran as root). That is its learned expert ranking
+  — keep it, it is what makes the second load quicker. It is not part of the
+  pack the indexer produced; deleting it only costs a re-learn.
 
 ## Removing it
 
