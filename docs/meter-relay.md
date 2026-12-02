@@ -1094,6 +1094,79 @@ reads of the relay's own entities after the rename) and `plug_01_energy_power`
 (a plug entity that no longer exists) — both harmless WARN spam at ~1/s, worth
 a quiet cleanup.
 
+### Only one bridge has sun: the rotation must never sleep the PV unit (2026-12-02)
+
+The efficiency design of 2026-11-30 has a blind spot the owner caught the
+morning of 2026-12-02: **the PV array is wired to solis1 alone**, and the
+daily lead rotation makes solis1 the *standing* member on every odd epoch
+day — the exact unit the standby policy would then put fully off.
+
+Walk the live odd day with the rules as they were deployed on 2026-12-01:
+
+* solis2 leads from 00:00; solis1 carries only overflow, and UK daytime
+  demand rarely passes 3.6 kW, so **solis1's target genuinely sits at zero**
+  for hours. The allocator cannot see this differently: a target is a
+  battery-discharge command, and PV is physical — it flows through whatever
+  bridge is awake, invisible to the water-fill.
+* after 10 quiet minutes every sleep gate passes: calm (the plant rides its
+  battery), `other_up` (solis2 is reporting), and `far` — the next solis1
+  lead turn is **24 h away**, so the "not due to be the lead" defence holds
+  all day long. It goes remote-off around dawn, right after the Go window
+  closes — the same 05:40 shape the logs recorded for the other unit on
+  2026-12-01.
+* no wake override ever fires. `charging` is the night; `engaged` is the
+  plant running dry, which on a Go-window-charged battery means never in
+  summer and after dusk in winter; `due_soon` is tomorrow's midnight;
+  `!other_up` is false. And the sun itself is invisible: a remote-off
+  inverter answers Modbus but its MPPTs are dead, so **its solar register
+  reads nothing and it cannot wake itself**. Every second day, 100 % of the
+  harvest.
+
+Dark standby had the mirror-image hole. Its sunrise exit reads
+`!slot.asleep && slot.solar >= DARK_STANDBY_SUN_W` — a *sleeper* can never
+be that witness — and its probe is the rotation-parity unit, which is just
+as likely the unit without panels. A dusk latch could sit straight through
+the next morning.
+
+Rotation itself is innocent: a PV unit that is awake-but-second still
+harvests, and overflow-filling never touches its PV. **Sleep was the
+killer.**
+
+**The fix** (`InverterPolicy::pv`, `MR_<ID>_PV`, set on solis1 in the
+module): a PV-connected member is never a sleep candidate under either
+policy — `update_standby` pins its `desired_sleep` to false (explicitly,
+so a restart over a surviving remote-off actually *writes the wake*),
+and it is never a dark-standby sleep or probe target. It keeps rotating
+the **lead** role normally — that was never the problem. Kept warm it is
+not merely a loss: it is the always-awake witness whose refusal the dark
+*entry* still demands, whose freshness keeps `other_up` honest, and whose
+`solar` reading is the sunrise exit dark standby can actually see. It is
+also `available()`-true by construction (a warm unit reports), so nothing
+else in the estimator machinery needs to know the flag exists.
+
+The cost is stated honestly: solis1's measured ~121 W AC idle draw comes
+back on the days it used to sleep. Whether any of it can be won back
+depends on a hardware question not yet answered: **does a Solis remote-off
+via 43007 still report PV *voltage*** (panels energize the MPPT inputs
+even with the AC side off)? If yes, a future `solar_voltage`-while-asleep
+override could sleep the PV unit at night and wake it within one poll of
+first light. If the PV relay opens with the remote-off, the never-sleep
+rule is the physics ceiling and the standby draw is simply the price of
+harvesting.
+
+Two tests pin it: `a_pv_unit_is_never_a_sleep_candidate_when_the_rotation_
+puts_it_on_standby` (same clock and plant where the non-PV unit *does*
+sleep, so the exemption cannot silently become "nothing sleeps"), and
+`dark_standby_keeps_the_pv_unit_warm_and_its_sun_opens_the_latch` (the
+warm unit survives a whole probe window having never once wanted sleep,
+then sun on its input ends the dark). Note what the exit does *not* do:
+ending the dark is not itself a wake override — the sleeper comes back
+for the charge window, its lead turn, or a dry plant, on the ordinary
+rules — what the exit guarantees is that the bridge the sun needs is
+already warm when it ends. The `pv` flag is now in `/api/status`
+(`pv: true` per inverter) so the dashboard can explain why one row is
+always the warm one.
+
 ### Proving the command path, and what solis2 will not do (2026-11-28 afternoon)
 
 Two things were true at once and needed separating: the plant **can** command

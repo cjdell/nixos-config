@@ -60,7 +60,9 @@ let
     # picks up only the overflow past it. The lead role rotates daily
     # (MR_LEAD_ROTATE_MS) so neither Solis wears down faster, and a member on
     # standby is put to sleep outright (MR_<ID>_SLEEP_STANDBY) rather than
-    # paying idle losses. The Solax stays
+    # paying idle losses — except the unit the PV array hangs off
+    # (MR_SOLIS_PV), which is never slept: remote-off kills its harvest,
+    # and it cannot see the sunrise while asleep (2026-12-02). The Solax stays
     # the third in line and only reserve, waking past the pair's combined
     # authority.
     MR_INVERTERS = "solis,solis2,solax";
@@ -162,9 +164,20 @@ let
     # reserve is engaged or waking, or while the other member is the only one
     # reporting, so the night charge always finds every bank awake. Measured
     # idle draw: solis1 ~121 W from the AC side, solis2 ~40 W from the bank.
+    # ⚠ MR_<ID>_PV marks the unit the **PV array is wired to** (solis1, the
+    # only one with panels — 2026-12-02): it outranks the sleep flag and is
+    # never a sleep candidate, standby policy or dark. The flaw it closes:
+    # the daily rotation makes the PV unit the *standing* member every odd
+    # day, its next lead turn a whole day away, so every sleep gate passed
+    # from about dawn — and no wake override knows the sun is up (the charge
+    # regime comes at night, the plant stays calm on its battery, and a
+    # sleeping MPPT reads nothing). Sleeping it would discard that day's
+    # harvest every second day. Kept warm it also becomes dark standby's
+    # always-awake sunrise witness. It still rotates the LEAD role normally.
     MR_STANDBY_SLEEP_AFTER_MS = "600000"; # 10 min of genuinely nothing
     MR_STANDBY_WAKE_BEFORE_MS = "300000"; # + a 90 s boot margin, in the relay
     MR_SOLIS_SLEEP_STANDBY = "true";
+    MR_SOLIS_PV = "true";
     MR_SOLIS2_SLEEP_STANDBY = "true";
 
     # --- Battery-refusal dark standby ---------------------------------------
@@ -305,8 +318,10 @@ let
     # its own authority alone, since 2026-11-30 running two inverters for one
     # inverter's load is exactly what the plant avoids (fixed losses). When it
     # stands by it still takes any overflow past the other unit's authority
-    # (and is remote-asleep when even that is nothing) before the Solax is
-    # ever asked. The Solax remains the only reserve,
+    # (and is remote-asleep when even that is nothing — since 2026-12-02 it
+    # is the only unit the sleep policy may actually sleep: this unit has no
+    # PV on its inputs, solis1 does) before the Solax is ever asked. The
+    # Solax remains the only reserve,
     # waking past the pair's combined authority (~6.6 kW) rather than past one
     # unit's.
     # The ceilings are this unit's rating (3 kW model — owner's spec: the bus

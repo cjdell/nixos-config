@@ -50,6 +50,14 @@
 //!   grounds alone); the reserve exists to cover demand the main bank cannot, so
 //!   the default here is to keep it charged.
 //!
+//! * **Standby.** A primary-group member standing by with (effectively)
+//!   nothing to do for `standby_sleep_after_ms` is put fully off through the
+//!   driver's remote on/off, and battery-refusal *dark standby* extends that
+//!   even to the lead. One exemption is physics, not policy: the unit the PV
+//!   array is wired to (`InverterPolicy::pv`) is never a sleep candidate —
+//!   the day it sleeps is the day's harvest, and a sleeper cannot see the
+//!   sunrise. Kept warm it is instead dark standby's reliable sun witness.
+//!
 //! Authority is learned, not assumed. Each inverter carries one estimate per
 //! direction, revised down when it is asked for its limit and delivers less
 //! (a tapering battery near full, a pack that is empty) and allowed to relax
@@ -336,6 +344,21 @@ pub struct InverterPolicy {
     /// with a remote on/off register, enforced at startup. The Go window never
     /// sleeps anything: the night charge runs every bank at full rate.
     pub sleep_standby: bool,
+    /// The **PV array is wired to this unit** (`MR_<ID>_PV`). A PV-connected
+    /// unit is never a sleep candidate — neither the standby policy nor dark
+    /// standby may write its remote-off. The physics (owner's lesson,
+    /// 2026-12-02): a remote-off bridge kills its MPPTs, so the day it sleeps
+    /// is a day of harvest thrown away — and with the daily lead rotation the
+    /// PV unit *is* the standing member on its off-day, idle at target ≈ 0
+    /// from dawn (its next lead turn is 24 h away, so `far` is true all day),
+    /// while none of the wake overrides knows the sun is up: the charge
+    /// regime comes at night and the plant stays calm on the battery. It also
+    /// cannot report the sun — a sleeper's solar register reads nothing — so
+    /// it cannot wake itself. Kept warm, it is the opposite asset: the
+    /// always-awake witness whose `solar` reading is what dark standby's
+    /// sunrise exit can actually see. It still rotates the **lead** role
+    /// normally; being second while awake never touched its harvest.
+    pub pv: bool,
     /// Is this inverter in the **primary group** — the actuator set that is on
     /// line for every discharge demand? One member of the group **leads** at a
     /// time and carries the demand up to its own authority; the group's other
@@ -365,6 +388,7 @@ impl InverterPolicy {
             // A hand-built policy is a reserve until a plant says otherwise.
             primary: false,
             sleep_standby: false,
+            pv: false,
         }
     }
 
@@ -544,6 +568,10 @@ pub struct InverterAllocation {
     /// = should be awake, and the device has not caught up to it yet — a
     /// pending register write the controller reconciles.
     pub desired_sleep: bool,
+    /// True for the unit the PV array is wired to (`MR_<ID>_PV`): the standby
+    /// policy keeps it permanently warm, because a remote-off bridge discards
+    /// its own harvest and cannot see the sunrise either.
+    pub pv: bool,
     /// True while this inverter is being asked to absorb (charge).
     pub absorbing: bool,
 }
@@ -1151,7 +1179,11 @@ impl Allocator {
 
     /// The sleep-capable members of the primary group — everything dark
     /// standby can put to bed, and the set whose combined refusal proves the
-    /// bank itself is out rather than one line being down.
+    /// bank itself is out rather than one line being down. A `pv` member is
+    /// deliberately **still in this set**: it is never written to sleep
+    /// (`update_standby` pins its wish to awake), but its measured awake
+    /// refusal is a dark entry witness, and it is the awake one whose
+    /// `solar` reading the sunrise exit reads.
     fn sleep_capable(&self) -> Vec<usize> {
         (0..self.inverters.len())
             .filter(|index| {
@@ -1384,6 +1416,11 @@ impl Allocator {
     /// whose physical effect (resume Generating) takes a minute — that is
     /// exactly why every rule above keeps `SLEEP_BOOT_MARGIN_MS` plus
     /// `standby_wake_before_ms` in hand.
+    ///
+    /// One member is exempt from all of it: a unit with the PV array on its
+    /// input ([`InverterPolicy::pv`]) is never a sleep candidate under either
+    /// policy — remote-off would discard its harvest every day it slept
+    /// (2026-12-02, see the field's doc).
     fn update_standby(&mut self, now: u64, needed: f64) {
         // The dark latch decides before any per-slot wish is computed, so a
         // charge window or an answering probe flips every wish on the same
@@ -1393,6 +1430,15 @@ impl Allocator {
         let probe_open = self.probe_open(now);
         for index in 0..self.inverters.len() {
             if !self.inverters[index].policy.sleep_standby {
+                continue;
+            }
+            if self.inverters[index].policy.pv {
+                // The PV exemption (see InverterPolicy::pv and the doc above):
+                // the wish is pinned to awake, never merely skipped — if the
+                // plant restarted over a remote-off that survived from an
+                // older config, `sleep_loop` reads this false and writes the
+                // wake value, so the flag also *repairs* the physical state.
+                self.inverters[index].desired_sleep = false;
                 continue;
             }
             let idle_now = self.inverters[index].target.abs() < STANDBY_IDLE_W;
@@ -1720,6 +1766,7 @@ impl Allocator {
                 lead: index == lead,
                 asleep: slot.asleep,
                 desired_sleep: slot.desired_sleep,
+                pv: slot.policy.pv,
                 absorbing: slot.absorbing,
             })
             .collect();
@@ -3095,6 +3142,113 @@ mod tests {
         );
     }
 
+    /// The lesson of 2026-12-02: **only one bridge has sun**. The daily lead
+    /// rotation makes the PV unit the *standing* member every second day, and
+    /// the standby policy would put it fully off about ten minutes after it
+    /// goes idle — its next lead turn is a whole day away, so every sleep rule
+    /// passes, and none of the wake overrides knows the sun is up: the charge
+    /// regime comes at night, the plant stays calm on its battery, and a
+    /// sleeping unit cannot report its own solar register. The day it slept
+    /// would be a day of harvest thrown away. So a `pv` member is never a
+    /// sleep candidate — and the contrast is pinned in the same clock: the
+    /// unit without PV sleeps exactly as before.
+    #[test]
+    fn a_pv_unit_is_never_a_sleep_candidate_when_the_rotation_puts_it_on_standby() {
+        let mut cfg = tandem_plant();
+        cfg.policy_mut("solis").sleep_standby = true;
+        cfg.policy_mut("solis").pv = true;
+        cfg.policy_mut("solis2").sleep_standby = true;
+        cfg.standby_sleep_after_ms = 10_000;
+        let mut alloc = Allocator::new(cfg);
+        mark_available(&mut alloc);
+
+        let mut out = alloc.idle_allocation();
+        let mut now = 0u64;
+        let mut asleep = [false, false];
+        let mut solis_sleep_issued = false;
+
+        // Epoch 0: solis leads, solis2 stands by and sleeps — same rules, same
+        // clock, proving the exemption below is the PV flag and nothing else.
+        let mut solis2_slept = false;
+        for _ in 0..2_000 {
+            now += TICK_MS;
+            out = alloc.split(800.0, DT, now);
+            let states: Vec<InverterState> = out
+                .targets()
+                .iter()
+                .enumerate()
+                .map(|(index, t)| {
+                    let state = fresh(*t, *t);
+                    // The reserve is not part of the sleep model — it never sleeps.
+                    if index < asleep.len() {
+                        state.with_asleep(asleep[index])
+                    } else {
+                        state
+                    }
+                })
+                .collect();
+            asleep[0] = out.by_id("solis").unwrap().desired_sleep;
+            asleep[1] = out.by_id("solis2").unwrap().desired_sleep;
+            if asleep[1] {
+                solis2_slept = true;
+            }
+            if asleep[0] {
+                solis_sleep_issued = true;
+            }
+            alloc.observe(&states, now, DT);
+        }
+        assert!(solis2_slept, "the unit with no PV on its input still sleeps");
+        assert!(!solis_sleep_issued, "and the PV unit never was asked to");
+
+        // Odd epoch: the rotation flips the lead to solis2 (woken just before
+        // the boundary by its own due_soon rule), and the PV unit stands by
+        // at target ≈ 0 for minutes — the live odd-day morning, compressed.
+        // Every sleep gate passes by now (idle past the sleep-after, calm,
+        // far from its next lead turn, the other member up, not the lead) —
+        // except the PV one.
+        now = 3_600_000 + 60_000;
+        for _ in 0..13_000 {
+            now += TICK_MS;
+            out = alloc.split(800.0, DT, now);
+            let states: Vec<InverterState> = out
+                .targets()
+                .iter()
+                .enumerate()
+                .map(|(index, t)| {
+                    let state = fresh(*t, *t);
+                    if index < asleep.len() {
+                        state.with_asleep(asleep[index])
+                    } else {
+                        state
+                    }
+                })
+                .collect();
+            asleep[0] = out.by_id("solis").unwrap().desired_sleep;
+            asleep[1] = out.by_id("solis2").unwrap().desired_sleep;
+            if asleep[0] {
+                solis_sleep_issued = true;
+            }
+            alloc.observe(&states, now, DT);
+        }
+        assert!(
+            !solis_sleep_issued,
+            "the PV unit stood by, idle, calm and far from its turn, and was still \
+             never asked to sleep"
+        );
+        assert!(!out.by_id("solis").unwrap().asleep, "it stayed warm all day");
+        assert!(
+            !out.by_id("solis2").unwrap().desired_sleep,
+            "and the rotation had it leading awake"
+        );
+        // The woken lead took the demand, so the PV unit's target truly sat at
+        // zero the whole window — this was the state that used to earn a sleep.
+        assert!(
+            out.target("solis").abs() < 1.0,
+            "the exemption is not hiding the PV unit with a share: {}",
+            out.target("solis")
+        );
+    }
+
     /// Everything that overrides a sleep: the charge regime (the night window
     /// needs every bank awake to take its share of the cheap power) and the
     /// loss of the *other* member (a sleeper must never be the plant's only
@@ -3405,6 +3559,104 @@ mod tests {
             "an unanswered probe goes back to the dark"
         );
         assert!(out.dark_standby);
+    }
+
+    /// Dark standby is a battery story, but it must still respect the one
+    /// physical rule: the unit the PV array is wired to is never put off,
+    /// latch or no latch — and kept warm it becomes the exit the latch can
+    /// actually trust. A sleeper reports no sun (a remote-off MPPT reads
+    /// nothing), so a dusk-latched dark could otherwise sit straight through
+    /// the next morning with only sleepers on the bus to notice; the warm PV
+    /// unit is the awake witness whose `solar` reading `tick_dark_standby`
+    /// already reads for its sunrise exit. Pinned end to end: refuse → dark →
+    /// the PV unit stays warm through a whole probe window while its sibling
+    /// sleeps → sun measured on the warm unit's input opens the latch.
+    #[test]
+    fn dark_standby_keeps_the_pv_unit_warm_and_its_sun_opens_the_latch() {
+        let mut cfg = dark_plant();
+        cfg.policy_mut("solis").pv = true;
+        let mut alloc = Allocator::new(cfg);
+        mark_available(&mut alloc);
+        let mut now = 0u64;
+        let mut out = alloc.idle_allocation();
+        let mut asleep = [false, false];
+        let mut dark_at = 0u64;
+
+        while !out.dark_standby && now < 15 * 60 * 1_000 {
+            now += TICK_MS;
+            out = alloc.split(1_500.0, DT, now);
+            let states = vec![
+                refused(out.target("solis"), asleep[0]),
+                refused(out.target("solis2"), asleep[1]),
+                fresh(out.target("solax"), out.target("solax")),
+            ];
+            asleep[0] = out.by_id("solis").unwrap().desired_sleep;
+            asleep[1] = out.by_id("solis2").unwrap().desired_sleep;
+            alloc.observe(&states, now, DT);
+            if out.dark_standby && dark_at == 0 {
+                dark_at = now;
+            }
+        }
+        assert!(out.dark_standby, "precondition: dark, stopped at {now}");
+
+        // A whole probe window past the latch: the sleep-capable unit with no
+        // sun on its input goes to bed; the PV unit stays awake through the
+        // whole dark — warm, measured, refusing, and counting as the entry
+        // witness and `other_up` the dark rules still need.
+        let deep_at = dark_at + 240_000 + DARK_STANDBY_PROBE_HOLD_MS + 20_000;
+        while now < deep_at {
+            now += TICK_MS;
+            out = alloc.split(1_500.0, DT, now);
+            let states = vec![
+                refused(out.target("solis"), asleep[0]),
+                refused(out.target("solis2"), asleep[1]),
+                fresh(out.target("solax"), out.target("solax")),
+            ];
+            asleep[0] = out.by_id("solis").unwrap().desired_sleep;
+            asleep[1] = out.by_id("solis2").unwrap().desired_sleep;
+            assert!(
+                !asleep[0] && !out.by_id("solis").unwrap().desired_sleep,
+                "dark standby may sleep the lead, but never the PV unit ({now})"
+            );
+            alloc.observe(&states, now, DT);
+        }
+        assert!(
+            out.dark_standby && out.by_id("solis2").unwrap().desired_sleep,
+            "the dark holds and the sleepless unit is genuinely behind it"
+        );
+
+        // The sun comes up. Measured on the one warm unit's input, it is the
+        // exit dark standby can see: the latch opens at once and the sleeping
+        // sibling is woken through the ordinary wish path.
+        let deadline = now + 60_000;
+        while out.dark_standby && now < deadline {
+            now += TICK_MS;
+            out = alloc.split(1_500.0, DT, now);
+            let states = vec![
+                fresh(out.target("solis"), 0.0).with_solar(400.0).with_asleep(false),
+                refused(out.target("solis2"), asleep[1]),
+                fresh(out.target("solax"), out.target("solax")),
+            ];
+            asleep[0] = out.by_id("solis").unwrap().desired_sleep;
+            asleep[1] = out.by_id("solis2").unwrap().desired_sleep;
+            alloc.observe(&states, now, DT);
+        }
+        assert!(
+            !out.dark_standby,
+            "sun on the always-warm PV unit ends the dark"
+        );
+        assert!(
+            !out.by_id("solis").unwrap().desired_sleep,
+            "and the PV unit never once wanted sleep through the whole dark"
+        );
+        // The standing member keeps its sleep: dark ending is not itself a
+        // wake override — the ordinary rules are (charge window, lead turn,
+        // plant running dry). What the sun exit changes is the plant it
+        // wakes *into*: the harvest bridge was already warm to meet it.
+        assert!(
+            out.by_id("solis2").unwrap().desired_sleep,
+            "no ordinary wake rule fired for the sleepless-sleeper in this window"
+        );
     }
 
     /// The other side of the probe: the battery answers — real watts sustained

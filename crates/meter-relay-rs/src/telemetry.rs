@@ -31,6 +31,11 @@ pub struct InverterTelemetry {
     /// The standby policy's pending wish: sleep requested but not yet in
     /// force, or wake requested but the device has not come back yet.
     pub desired_sleep: bool,
+    /// True for the unit the PV array is wired to (`MR_<ID>_PV`): the standby
+    /// policy never sleeps it — a remote-off bridge discards its own harvest
+    /// and cannot see the sunrise either — so this explains why it is always
+    /// the one row that stays warm.
+    pub pv: bool,
     pub present: bool,
     /// True when the registers behind this inverter have stopped refreshing.
     pub stale: bool,

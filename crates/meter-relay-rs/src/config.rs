@@ -648,6 +648,12 @@ fn load_inverters(
         // Remote-off while on standby (the driver must have a power-control
         // register — checked in Controller::new, where the driver exists).
         policy.sleep_standby = boolean(&var("SLEEP_STANDBY"), policy.sleep_standby)?;
+        // Whether the PV array hangs off this unit's MPPT inputs. Pure physics
+        // bookkeeping, and it outranks the sleep flag: a remote-off bridge
+        // discards its own harvest and cannot see the sunrise, so a PV unit is
+        // never a sleep candidate — while the daily lead rotation otherwise
+        // makes the PV unit the standing member on its off-day (2026-12-02).
+        policy.pv = boolean(&var("PV"), policy.pv)?;
 
         let driver = optional(&var("DRIVER"), id).to_ascii_lowercase();
         let defaults = driver_defaults(&driver)?;
