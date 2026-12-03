@@ -337,6 +337,17 @@ The serving engine is **Strata** (a separate stack from llama.cpp), on **v0.2.23
 
 Full details (0.1.43/0.1.44/0.2.12 answer-changing defaults, the #879 audit, the fp16-overflow clamps, the hang-watchdog class, the 0.2.17 port notes, the swap shim contract): **`docs/strata.md`**.
 
+## Looped Flash-Next lane (`qwen38-looped` — selectable on :8080 since 2026-12-03)
+
+A third way to run **the same v31 pack**: the recurrent-depth adapter from `alesha-pro/Looped-Qwen3.8-Flash-Next` (268 MB, MIT — loops core layers 16–31 T times, T=2 → 64 effective layer applications, base weights 100 % frozen) on the `alesha-pro/Strata` fork `feat/looped-qwen4exp@aebf1cf` — engine **0.1.70, the same one the main lane runs** (the fork is cut from upstream main in our v0.2.23 era; upstream PR **#7673** is the path to folding this back into the pinned build — track it).
+
+- **Switch by name on :8080**: `qwen3.8-flash-next-unsloth-ud-iq4-xs-v31-looped` ↔ `qwen3.8-flash-next-unsloth-ud-iq4-xs-v31` (a swap like any other lane; unit `strata-qwen38-looped`, :8100). **T is fixed at startup per unit** — the fork lacks #7673's per-request `loop_passes` override, and name-blind traffic (Recallium, whose shim forces thinking OFF) follows the live engine, so keep the STOCK unit primary.
+- **The trade** (authors' paired eval): thinking tokens −33.5 %, LiveCodeBench v6 +8 pp at T=2, total wall-clock ~flat; **per-token decode −~30 %** and **−4.2 pp on non-thinking direct** at T=2. It is a comparison lane for long-think agentic work, not the boot default. **Measured here: 48.4 tok/s decode at T=2** (stock lane 62–68) — matches the Strix Halo report, swap ~35 s either way.
+- `--loop-cd-omega` stays 0 (upstream uses 0.15 only for T=3). **The fork REFUSES `--batch` with `--loop-adapter`** — the entry's `noBatch` pins its batch config to parallel=1 so `strata-batch on` cannot crash-loop it. DFlash2 drafts normally at T=2 (88–91 % acceptance per fork + the Strix Halo run).
+- **Adapters live on `/models-nvme`** (the /home partition is 99 % full): `scripts/fetch-looped-flash-next.sh`, HF commits + sha256 pinned — sliderforthewin's **merged** ckpt live (measured faster than the original), alesha-pro's original beside it for adapter A/B.
+
+Details (flags, memory model, our numbers, revert): **`docs/looped-flash-next.md`**.
+
 ## DeepSeek-V4.1-Flash-1017 lane (`deepseek.service` — LIVE 2026-12-02)
 
 `hosts/zen3-nixos/ai/deepseek.nix` + `./strata-dsv41-package.nix`: id

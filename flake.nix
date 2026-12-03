@@ -547,6 +547,17 @@
         (mkPkgs nixpkgs).callPackage ./hosts/zen3-nixos/ai/strata-package.nix
           { };
 
+      # Build the Looped Qwen3.8-Flash-Next engine (the alesha-pro/Strata fork
+      # of our 0.2.23-era tree: same engine 0.1.70 + the --loop-adapter path,
+      # HIP/gfx1201) on its own:
+      #   nix build .#strata-looped
+      # (the NixOS module in hosts/zen3-nixos/ai/strata.nix callPackages the
+      # same file for the strata-qwen38-looped lane; the ADAPTER files are NOT
+      # built - scripts/fetch-looped-flash-next.sh).
+      packages.x86_64-linux.strata-looped =
+        (mkPkgs nixpkgs).callPackage ./hosts/zen3-nixos/ai/strata-looped-package.nix
+          { };
+
       # Build the Inkling-2-Mini shape engine (Strata 0.2.21, strata-inkling
       # + serve) on its own: nix build .#strata-inkling
       # (hosts/zen3-nixos/ai/inkling.nix callPackages the same file; the

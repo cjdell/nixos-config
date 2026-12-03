@@ -85,6 +85,13 @@ let
   # the qwen36-256k entries in the models map below.  The Qwen3.8-Flash-Next
   # lanes keep `strata` (0.2.13.1 + engine 0.1.59.1) untouched.
   strataQ36 = pkgs.callPackage ./strata-q36-package.nix { };
+  # The looped-adapter build of the SAME 0.1.70 qwen engine (alesha-pro/Strata
+  # feat/looped-qwen4exp, forked from upstream main in our v0.2.23 era): the
+  # only engine that executes a Looped Qwen3.8-Flash-Next adapter, and its
+  # serve layer is the mandatory pair — the --loop-* passthrough whitelist is
+  # in its strata_control/user_args.py, upstream's has no such line.
+  # See ./strata-looped-package.nix's header.
+  strataLooped = pkgs.callPackage ./strata-looped-package.nix { };
   # The ROCm 10.0.0 runtime the engine loads instead of nixpkgs' 7.2.3; see
   # ./rocm10-runtime.nix for why it is not nixpkgs and how it is fetched.
   rocm10 = pkgs.callPackage ./rocm10-runtime.nix { };
@@ -93,6 +100,16 @@ let
   # the hand-prepared pack and MTP runtime live under modelDir.
   modelDir = "/home/cjdell/Strata";
   mtpDir = "${modelDir}/mtp/rt";
+
+  # The Looped Qwen3.8-Flash-Next adapter (./strata-looped-package.nix lane),
+  # fetched by scripts/fetch-looped-flash-next.sh with pinned commits and
+  # sha256s onto the second NVMe (/models-nvme, declared by ./deepseek.nix —
+  # and /home is 99 % full anyway, next to the other big weights it belongs).
+  # Live is the sliderforthewin MERGED ckpt (measured faster than the original
+  # on the Strix Halo box, 51.3 vs 48.2 tok/s); alesha-pro's original sits
+  # beside it at ../alesha-pro/ for adapter A/B.
+  loopedAdapterDir = "/models-nvme/looped-flash-next";
+  loopedAdapter = "${loopedAdapterDir}/sliderforthewin";
 
   # ---- the 0.2.21 / engine 0.1.67 lanes, parameterised ---------------------
   # Every lane that runs the 0.2.21 build is declared here, so the engine/serve
@@ -138,7 +155,7 @@ let
       # is what the shim routes to, and pinning it here means a lane added
       # later cannot renumber this one. (8091 primary, 8092 coder,
       # 8093 q36-128K-fp32, 8094 inkling, 8095 qwen27b, 8096/8097 the 256K
-      # pair, 8099 q36-128K-fp8.)
+      # pair, 8099 q36-128K-fp8, 8100 qwen38-looped.)
       inherit port;
       # The 0.2.21 build, engine 0.1.67: the only one of the three with --kv.
       package = strataQ36;
@@ -283,6 +300,73 @@ let
       extraArgs = [
         "--resident-budget-gib"
         "56"
+      ];
+    };
+
+    # Looped Qwen3.8-Flash-Next — the SAME v31 pack and engine version with a
+    # 268 MB recurrent-depth adapter (MIT): the core layers [16,32) run T=2
+    # times per token (64 effective layer applications), so the model refines
+    # in latent space instead of writing out a 26k-token think chain.
+    # Upstream's paired T=2-vs-T=1 eval (731 LiveCodeBench v6 problems, H200):
+    # pass rate 84.7→85.6 %, total tokens −34.2 %, wall-clock −2.1 % — the
+    # tokens saved pay for the ~31 % per-token decode drop, and on
+    # long-think-heavy items it wins outright (LCB v6 77.7→85.7 %, think
+    # tokens −33.5 %). The deal is workload-shaped: short non-thinking turns
+    # lose ~30 % decode and −4.2 pp on direct benchmarks, so this is NOT the
+    # boot default — it is a second unit to swap to by name on :8080 and
+    # compare. Full write-up: docs/looped-flash-next.md.
+    #
+    # Engine: ./strata-looped-package.nix (fork, engine 0.1.70 — the same
+    # engine the primary lane runs). Adapter: `loopedAdapter` above.
+    # --loop-cd-omega stays at its default 0.0: LoopCD-Hidden extrapolation is
+    # what upstream's T=3 configurations use (omega 0.15, their default_t3
+    # export); the T=2 evals — including the merged adapter's own scorecard —
+    # ran without it. DFlash2 keeps drafting (fork docs + the Halo run: 88.5-
+    # 91.1 % acceptance at T=2), and the name keeps `-unsloth-` inside
+    # _SUPPORTED_NAME's -unsloth-[a-z0-9._-]+ — the "-looped" tail sits in
+    # that character class, verified against drafting.py:501.
+    #
+    # noBatch: the fork REFUSES --batch with --loop-adapter ("--batch stops at
+    # start", docs/LOOPED_ADAPTER.md), so this unit's strata-batch alternative
+    # pins parallel=1 (see the batch-mode block): a global `strata-batch on`
+    # must never be able to crash-loop this lane.
+    #
+    # The fork fixes T at startup — per-request loop_passes overrides and
+    # --loop-direct-t1 are upstream PR #7673, draft as of 2026-12-03. So
+    # "looping off" is a name-swap back to the primary v31 unit, which also
+    # keeps name-blind traffic (Recallium, whose shim forces
+    # enable_thinking=false — exactly the traffic the −4.2 pp regression would
+    # hit) on the stock 48-layer lane.
+    qwen38-looped = rec {
+      selectable = true;
+      # The fork build: engine AND its paired serve (the --loop-* whitelist).
+      package = strataLooped;
+      port = 8100; # hand-picked, see the roster in the qwen36_v221 comment
+      ggufDir = "/home/cjdell/Models/Qwen3.8-Flash-Next-UD-IQ4_XS-v31-GGUF";
+      # The same pack, tokenizer and expert profile as the primary v31 run:
+      # the adapter changes the compute graph, not the weights.
+      packDir = "${modelDir}/pack/ud-iq4-xs-v31";
+      nativeGguf = "${ggufDir}/Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004.gguf";
+      pleGguf = null;
+      modelName = "qwen3.8-flash-next-unsloth-ud-iq4-xs-v31-looped";
+      noBatch = true;
+      extraArgs = [
+        # Same RAM budget as the primary's entry: same pack, same box.
+        "--resident-budget-gib"
+        "56"
+        "--loop-adapter"
+        "${loopedAdapter}/ckpt_final.safetensors"
+        "--loop-passes"
+        "2"
+      ];
+      # + the adapter pair beyond the family-one default (pack index + mmproj):
+      # ConditionPathExists then turns a missing /models-nvme into a clean
+      # inactive unit, not an ENOENT crash loop on the swap.
+      preconditions = [
+        "${packDir}/index.txt"
+        mmprojDefault
+        "${loopedAdapter}/ckpt_final.safetensors"
+        "${loopedAdapter}/ckpt_final.json"
       ];
     };
 
@@ -1111,11 +1195,12 @@ let
     p
     // {
       inherit solo;
-      # Same OWN-PATH rule as the primary's configFileBatch below: on an
-      # ownPath model parallel=1 is the documented explicit-solo form, so
-      # strata-batch on|off is a no-op there (see the batch-mode block).
+      # Same OWN-PATH / noBatch rule as the primary's configFileBatch below:
+      # parallel=1 is the documented explicit-solo form, so strata-batch
+      # on|off is a no-op there and cannot crash-loop the lane (see the
+      # batch-mode block).
       batch = solo // {
-        parallel = if (p.mm.ownPath or false) then 1 else 2;
+        parallel = if (p.mm.ownPath or false) || (p.mm.noBatch or false) then 1 else 2;
       };
     }
   ) partnerModels;
@@ -1163,7 +1248,10 @@ let
       // {
         # parallel_args(): must be an int >= 2 (a bool is rejected by name).
         # ownPath: 1 = the explicit one-at-a-time form, see the block above.
-        parallel = if ownPath then 1 else 2;
+        # noBatch: an entry whose engine REFUSES --batch (the looped lane: the
+        # fork stops at start on --batch + --loop-adapter) gets the same
+        # explicit-solo form, so strata-batch on cannot crash-loop it.
+        parallel = if ownPath || (m.noBatch or false) then 1 else 2;
       }
     )
   );
