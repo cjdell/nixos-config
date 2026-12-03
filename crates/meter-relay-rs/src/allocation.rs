@@ -462,6 +462,23 @@ pub struct AllocatorConfig {
     /// behind a dead bank is pure loss — and this is how often the probe
     /// checks whether that is still true. `0` turns dark standby off.
     pub dark_standby_probe_ms: u64,
+    /// Hard ceiling on the plant's **combined AC power** in either direction
+    /// (W, magnitude), `MR_MAX_AC_POWER`. `0` disables the cap.
+    ///
+    /// This is a breaker-protection limit, not a battery one: every unit's AC
+    /// current sums at the shared coupling point, so it is the plant's *total*
+    /// AC flow — not any one inverter — that trips the circuit. It was added
+    /// after the 32 A AC breaker tripped on the night of 2026-12-02/03, during
+    /// the Octopus Go charge, when every bank charged at its own `charge_power`
+    /// at once and their import exceeded the breaker. Both directions are
+    /// clamped (a thermal breaker cares about the magnitude, not the sign).
+    ///
+    /// The clamp lives in [`Allocator::limits`] (so the central PID is never
+    /// allowed to *command* past it, which would otherwise read as the battery
+    /// refusing power and collapse the authority learner) *and* in
+    /// [`Allocator::split_charge`] (the open-loop Go charge does not consult
+    /// `limits`, so its summed `charge_power` is capped there directly).
+    pub max_ac_power: f64,
     /// The plant, in priority order; `InverterPolicy::primary` marks the
     /// primary group within it.
     pub inverters: Vec<InverterPolicy>,
@@ -483,6 +500,9 @@ impl Default for AllocatorConfig {
             // horizon line, far above the ~121 W the idle bridge costs.
             pv_sun_margin_ms: 15 * 60 * 1_000,
             dark_standby_probe_ms: 30 * 60 * 1_000,
+            // No AC breaker cap unless a host names one: a plant wired across
+            // circuits that can each carry their own unit needs no such limit.
+            max_ac_power: 0.0,
             inverters: vec![
                 // The large main bank: primary actuator in both directions.
                 InverterPolicy {
@@ -1804,7 +1824,7 @@ impl Allocator {
     /// which is what lets the loop keep asking after the main bank has filled
     /// up: the remainder is picked up further down the priority list.
     pub fn limits(&self) -> ActuatorLimits {
-        let discharge = self
+        let discharge: f64 = self
             .inverters
             .iter()
             .filter(|slot| {
@@ -1814,12 +1834,26 @@ impl Allocator {
             .map(|slot| self.slot_discharge_limit(slot))
             .sum();
 
-        let charge = self
+        let charge: f64 = self
             .inverters
             .iter()
             .filter(|slot| slot.can_absorb_charge())
             .map(|slot| slot.authority.charge_limit())
             .sum();
+
+        // The AC breaker cap (MR_MAX_AC_POWER): neither direction may *ask* for
+        // more than the shared AC circuit can carry. Clamping here rather than
+        // only trimming the targets is deliberate — the central PID's output
+        // clamp is set from these numbers, so an unclamped limit would let it
+        // command past the breaker, the plant could not follow, and the
+        // authority learner would read the shortfall as the battery refusing
+        // power and collapse the estimate (the documented failure mode).
+        let cap = self.cfg.max_ac_power;
+        let (discharge, charge) = if cap > 0.0 {
+            (discharge.min(cap), charge.min(cap))
+        } else {
+            (discharge, charge)
+        };
 
         ActuatorLimits { discharge, charge }
     }
@@ -2048,11 +2082,39 @@ impl Allocator {
     /// sleeping bank could not take its share of the charge at all.
     pub fn split_charge(&mut self, dt: f64, now: u64) -> Allocation {
         self.charging = true;
-        for slot in self.inverters.iter_mut() {
-            let want = match slot.policy.max_soc {
+
+        // First decide what each bank would charge at on its own, then apply the
+        // plant's AC breaker cap to the SUM. The night charge deliberately runs
+        // every bank at its own `charge_power` at once, so their AC currents add
+        // at the coupling point — the breaker sees the total, not one unit. When
+        // the total would exceed `max_ac_power`, scale every bank down by the
+        // same factor so they still charge together (the whole point of the
+        // regime is filling every bank inside the short cheap window), just
+        // slower, rather than dropping a bank. (2026-12-03: 3600+3000+1000 =
+        // 7.6 kW tripped the 32 A breaker; capped to 7 kW they all charge and
+        // it holds.)
+        let mut wants: Vec<f64> = self
+            .inverters
+            .iter()
+            .map(|slot| match slot.policy.max_soc {
                 Some(ceiling) if slot.soc >= ceiling => 0.0,
-                _ => -(slot.policy.charge_power.min(slot.authority.charge_limit())),
-            };
+                _ => slot.policy.charge_power.min(slot.authority.charge_limit()),
+            })
+            .collect();
+
+        let cap = self.cfg.max_ac_power;
+        if cap > 0.0 {
+            let total: f64 = wants.iter().sum();
+            if total > cap {
+                let scale = cap / total;
+                for want in wants.iter_mut() {
+                    *want *= scale;
+                }
+            }
+        }
+
+        for (slot, want) in self.inverters.iter_mut().zip(wants) {
+            let want = -want; // the night charge is a negative (absorbing) target
             slot.target = slew(slot.target, want, slot.policy.slew_w_per_s, dt);
             // A slew-limited target decaying through zero is not "absorbing".
             slot.absorbing = slot.target < -ABSORBING_DEADBAND_W;
@@ -4794,5 +4856,118 @@ mod tests {
         assert!(out.inverters[0].primary);
         assert_eq!(out.state, ReserveState::PrimaryOnly);
         assert_eq!(out.reserve_share, 0.0);
+    }
+
+    /// The AC breaker cap clamps **both** directions of the plant's authority,
+    /// so the central PID can never command past the shared coupling breaker.
+    /// Clamping here (not just the targets) is what stops the shortfall being
+    /// read as the battery refusing power.
+    #[test]
+    fn the_ac_cap_clamps_both_directions_of_the_plant_limits() {
+        let mut cfg = tandem_plant();
+        cfg.max_ac_power = 5_000.0;
+        let mut alloc = Allocator::new(cfg);
+        mark_available(&mut alloc);
+
+        let limits = alloc.limits();
+        // Both Solises awake give 6600 W of discharge authority (and the same
+        // two banks able to absorb) — proven uncapped by
+        // `the_primary_group_runs_the_lead_alone_below_its_authority`. With the
+        // breaker at 5000 W, the clamp is what binds, in both directions.
+        assert_eq!(limits.discharge, 5_000.0, "{limits:?}");
+        assert_eq!(limits.charge, 5_000.0, "{limits:?}");
+    }
+
+    /// The cap is opt-in: `0` leaves the plant's authority at its full learned
+    /// value, so a plant wired across separate circuits behaves untouched.
+    #[test]
+    fn no_ac_cap_leaves_the_plant_limits_at_full_authority() {
+        let mut alloc = Allocator::new(tandem_plant());
+        mark_available(&mut alloc);
+        assert_eq!(alloc.limits().discharge, 6_600.0);
+    }
+
+    /// The night charge — the regime that tripped the 32 A breaker on
+    /// 2026-12-02/03 — scales every bank down together when their summed
+    /// import would exceed `MR_MAX_AC_POWER`. All banks still charge (filling
+    /// every bank inside the cheap window is the whole point); they just charge
+    /// slower, and the total stays under the breaker.
+    #[test]
+    fn the_go_night_charge_is_capped_and_split_proportionally() {
+        let mut cfg = tandem_plant();
+        cfg.max_ac_power = 7_000.0;
+        let mut alloc = Allocator::new(cfg);
+        let mut now = 0;
+        alloc.observe(
+            &[fresh(0.0, 0.0), fresh(0.0, 0.0), fresh(0.0, 0.0)],
+            now,
+            DT,
+        );
+
+        let mut out = alloc.idle_allocation();
+        for _ in 0..5_000 {
+            now += TICK_MS;
+            out = alloc.split_charge(DT, now);
+            let states: Vec<InverterState> = out.targets().iter().map(|t| fresh(*t, *t)).collect();
+            alloc.observe(&states, now, DT);
+        }
+
+        // Uncapped this plant wants 3600 + 3000 + 1000 = 7600 W; the cap is 7 kW.
+        let total: f64 = out.targets().iter().map(|t| -t.min(0.0)).sum();
+        assert!(
+            total <= 7_000.0 + 1.0,
+            "the night charge must not exceed the AC breaker: {total} W"
+        );
+        assert!(
+            total > 6_900.0,
+            "the cap should bind exactly, not merely shave: {total} W"
+        );
+
+        // Every bank keeps charging, all scaled by the same 7000/7600 factor.
+        let scale = 7_000.0 / 7_600.0;
+        assert!(
+            (out.target("solis") + 3_600.0 * scale).abs() < 1.0,
+            "solis scaled with the group: {:?}",
+            out.targets()
+        );
+        assert!(
+            (out.target("solis2") + 3_000.0 * scale).abs() < 1.0,
+            "solis2 scaled with the group: {:?}",
+            out.targets()
+        );
+        assert!(
+            (out.target("solax") + 1_000.0 * scale).abs() < 1.0,
+            "the reserve is not dropped, only slowed: {:?}",
+            out.targets()
+        );
+    }
+
+    /// Below the cap the night charge is untouched: it runs every bank at its
+    /// own rate exactly as before the breaker limit existed.
+    #[test]
+    fn a_night_charge_under_the_ac_cap_is_left_alone() {
+        let mut cfg = tandem_plant();
+        cfg.max_ac_power = 20_000.0; // far above what the plant can ask for
+        let mut alloc = Allocator::new(cfg);
+        let mut now = 0;
+        alloc.observe(
+            &[fresh(0.0, 0.0), fresh(0.0, 0.0), fresh(0.0, 0.0)],
+            now,
+            DT,
+        );
+
+        let mut out = alloc.idle_allocation();
+        for _ in 0..5_000 {
+            now += TICK_MS;
+            out = alloc.split_charge(DT, now);
+            let states: Vec<InverterState> = out.targets().iter().map(|t| fresh(*t, *t)).collect();
+            alloc.observe(&states, now, DT);
+        }
+
+        let total: f64 = out.targets().iter().map(|t| -t.min(0.0)).sum();
+        assert!(
+            (total - 7_600.0).abs() < 1.0,
+            "a generous cap must not shrink the charge: {total} W"
+        );
     }
 }

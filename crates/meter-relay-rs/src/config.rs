@@ -543,6 +543,10 @@ impl Config {
                 "MR_DARK_STANDBY_PROBE_MS",
                 defaults.dark_standby_probe_ms,
             )?,
+            // Plant AC breaker cap (W, both directions; 0 = no cap). See
+            // AllocatorConfig::max_ac_power — the shared coupling breaker
+            // carries the SUM of the units' AC currents.
+            max_ac_power: number("MR_MAX_AC_POWER", defaults.max_ac_power)?,
             pv_solar_location,
             pv_sun_margin_ms: millis("MR_PV_SUN_MARGIN_MS", defaults.pv_sun_margin_ms)?,
             // The plant's priority order is the inverter list's order.

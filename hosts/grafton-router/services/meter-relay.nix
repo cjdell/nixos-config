@@ -119,6 +119,18 @@ let
     # have used. The old 50 W export bias is one value away in git history.
     MR_METER_TARGET_POWER = "0";
 
+    # --- AC breaker cap (plant-level, both directions) ------------------------
+    # Hard ceiling on the plant's *combined* AC power (W). Every unit's AC
+    # current sums at the shared coupling point, so the 32 A breaker (~7.36 kW)
+    # sees the plant's total AC flow — not any one inverter — and it tripped on
+    # the night of 2026-12-02/03 during the Octopus Go charge, when the two
+    # Solises and the Solax all charged at their own charge_power at once
+    # (3600 + 3000 + 1000 = 7.6 kW ≈ 33 A). 7000 W ≈ 30.4 A leaves margin under
+    # the breaker. Enforced on both import (the night charge, scaled across all
+    # banks so they still fill together) and export (surplus/discharge), because
+    # a thermal breaker trips on current magnitude, not direction. 0 disables.
+    MR_MAX_AC_POWER = "7000";
+
     # --- Tariff (the Home Assistant energy dashboard's price entities) ------
     # The relay publishes the live import price and this export price as
     # sensor.energy_current_price_per_kwh / sensor.energy_export_price_per_kwh,
