@@ -606,6 +606,41 @@
         (mkPkgs nixpkgs).callPackage ./scripts/gpu-probe/package.nix
           { withTraditional = true; };
 
+      # A reusable dev shell for the meter-relay crate, so iterating does NOT
+      # pay for a fresh `nix shell nixpkgs#cargo …` (with clippy, a big
+      # realization) on every single command. Same toolchain the crate builds
+      # with — cargo/rustc/clippy/pkg-config/libudev/stdenv.cc — plus rustfmt
+      # and sccache. `mkShell` (not mkShellNoCC): cargo links test binaries, so
+      # it needs a C compiler. libudev mirrors package.nix's `buildInputs = [ udev ]`.
+      #
+      #   nix develop .#meter-relay
+      #   cd crates/meter-relay-rs
+      #   cargo check --all-targets                     # fast inner loop
+      #   cargo test -- the_ac_cap                       # one test, warm target dir
+      #   cargo clippy --all-targets -- -D warnings      # once, before commit
+      #   cd ../.. && ./scripts/deploy-meter-relay.sh    # batched switch + confirm + verify
+      devShells.x86_64-linux.meter-relay = (mkPkgs nixpkgs).mkShell {
+        name = "meter-relay-dev";
+        packages = with pkgs; [
+          cargo
+          rustc
+          clippy
+          rustfmt
+          pkg-config
+          sccache
+        ];
+        buildInputs = with pkgs; [ udev ];
+        # Cache compilations so a clean rebuild or a second profile reuses them.
+        RUSTC_WRAPPER = "sccache";
+        shellHook = ''
+          echo "meter-relay dev shell — cargo/rustc/clippy/rustfmt + sccache, libudev present."
+          echo "  inner loop:   cargo check --all-targets"
+          echo "  one test:     cargo test -- the_ac_cap"
+          echo "  before commit: cargo clippy --all-targets -- -D warnings"
+          echo "  deploy:       ../../scripts/deploy-meter-relay.sh"
+        '';
+      };
+
       nixosConfigurations =
         # Find configs in `hosts` folder and use the folder name as the host name
         (

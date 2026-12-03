@@ -16,7 +16,10 @@
 #   1. sanity-check the crate checkout (warn about untracked NEW files)
 #   2. note the currently-deployed store path (from the live unit)
 #   3. evaluate the new store path from the working tree
-#   4. stop if it did not change (--force to switch anyway)
+#   4. stop only if NEITHER the crate (ExecStart) NOR the unit environment
+#      changed (--force to switch anyway). An env-only edit to meter-relay.nix
+#      — a tuned threshold — leaves ExecStart identical, so comparing the binary
+#      path alone used to report "unchanged" and skip the switch it needed.
 #   5. sudo nixos-rebuild switch --flake .
 #   6. sudo nixos-confirm — grafton-router has autoRollback (see AGENTS.md)!
 #   7. verify the unit runs the new path and the dashboard answers on :8484
@@ -65,6 +68,33 @@ exec_start() {
   nix eval --raw "$EXEC_START_ATTR" 2>/dev/null
 }
 
+# The unit's inline environment — the whole `plant` from meter-relay.nix, as a
+# sorted list of KEY=VALUE strings. ExecStart alone misses env-only changes
+# (see the header, step 4).
+SERVICE_CFG_ATTR=".#nixosConfigurations.${HOST}.config.systemd.services.meter-relay.serviceConfig.Environment"
+
+# The environment the live unit runs with, normalized to sorted KEY=VALUE lines.
+unit_env_deployed() {
+  [ -e /etc/systemd/system/meter-relay.service ] || return 0
+  sed -n 's/^Environment=\(.*\)$/\1/p' /etc/systemd/system/meter-relay.service | LC_ALL=C sort
+}
+
+# The working tree's environment, or "__eval_failed__" when it cannot be read
+# (no jq, or a failed eval) so the caller falls back to the crate-only
+# comparison instead of mistaking an unreadable eval for "changed".
+unit_env_worktree() {
+  command -v jq >/dev/null 2>&1 || {
+    echo "__eval_failed__"
+    return
+  }
+  local json
+  json="$(nix eval --json "$SERVICE_CFG_ATTR" 2>/dev/null)" || {
+    echo "__eval_failed__"
+    return
+  }
+  jq -r '.[]' <<<"$json" | LC_ALL=C sort
+}
+
 # The path the currently-deployed unit runs (empty if the unit is absent, e.g.
 # on a machine that is not grafton-router).
 deployed_path() {
@@ -98,11 +128,40 @@ fi
 new="$(exec_start)"
 say "from working tree:  $new"
 
-if [ -n "$old" ] && [ "$old" = "$new" ] && [ "$FORCE" -eq 0 ]; then
-  echo "meter-relay-rs build is unchanged — nothing to deploy."
+# Unchanged only if BOTH the crate (ExecStart) and the plant environment match
+# what is deployed. Env-only edits (a tuned threshold in meter-relay.nix) change
+# neither the crate nor ExecStart — that is precisely what must still deploy.
+crate_unchanged=1
+[ "$old" = "$new" ] || crate_unchanged=0
+
+env_unchanged=1
+env_new="$(unit_env_worktree)"
+if [ "$env_new" = "__eval_failed__" ]; then
+  echo "(note: could not read the unit environment — comparing the crate only, as before)"
+else
+  # The live unit file also carries vars NixOS injects into EVERY unit (PATH,
+  # LOCALE_ARCHIVE, TZDIR) that serviceConfig.Environment never lists. Compare
+  # only the keys the working tree actually sets, so those injected vars can
+  # never cause a spurious "changed" on every run.
+  env_keys="$(cut -d= -f1 <<<"$env_new" | LC_ALL=C sort -u)"
+  env_live="$(unit_env_deployed | LC_ALL=C sort)"
+  env_live_relevant="$(
+    awk -F= 'NR == FNR { k[$1]; next } ($1 in k)' \
+      <(printf '%s\n' "$env_keys") <(printf '%s\n' "$env_live")
+  )"
+  if [ "$env_live_relevant" != "$env_new" ]; then
+    env_unchanged=0
+  fi
+fi
+
+if [ "$crate_unchanged" -eq 1 ] && [ "$env_unchanged" -eq 1 ] && [ "$FORCE" -eq 0 ]; then
+  echo "meter-relay unit is unchanged (crate + environment) — nothing to deploy."
   echo "(re-run with --force to switch anyway)"
   exit 0
 fi
+
+if [ "$crate_unchanged" -eq 0 ]; then say "crate changed"; fi
+if [ "$env_unchanged" -eq 0 ]; then say "plant environment changed"; fi
 
 if [ "$DO_REBUILD" -eq 0 ]; then
   echo "--no-rebuild so stopping here."
