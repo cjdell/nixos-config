@@ -121,8 +121,16 @@ impl HomeAssistant {
         }
     }
 
-    pub async fn read_boolean(&self, id: &str) -> bool {
-        self.read_state("input_boolean", id).await.as_deref() == Some("on")
+    /// Read an `input_boolean` as a tri-state: `None` means "did not get an
+    /// answer", which is NOT the same as `false`. Any caller that gates
+    /// control on the result must HOLD its last confirmed value across
+    /// `None` — an HA outage must never masquerade as the user flipping a
+    /// switch. (The old bool-returning read stopped the Octopus Go charge for
+    /// ~40 s during the 2026-12-03 HA core update: `charging` is
+    /// `use_octopus_go && in window`, and every failed read flipped the gate
+    /// off for the duration of the upgrade.)
+    pub async fn read_boolean(&self, id: &str) -> Option<bool> {
+        boolean_from_state(self.read_state("input_boolean", id).await.as_deref())
     }
 
     /// Home Assistant's astronomical sun times: `next_rising` and
@@ -210,6 +218,19 @@ impl HomeAssistant {
     }
 }
 
+/// Map an `input_boolean`'s raw state string to a confirmed answer.
+/// Anything that is not exactly `on`/`off` — a failed request, or the
+/// transient `unavailable`/`unknown` states HA shows for a helper whose
+/// state is still being restored after its own restart — means "no
+/// confirmed answer", never `false`.
+fn boolean_from_state(state: Option<&str>) -> Option<bool> {
+    match state {
+        Some("on") => Some(true),
+        Some("off") => Some(false),
+        _ => None,
+    }
+}
+
 /// Parse an ISO-8601 timestamp of the shape Home Assistant prints
 /// (`2026-12-03T07:58:12+00:00`, optionally with fractional seconds and
 /// with `Z` instead of a numeric offset) into UTC epoch ms. Hand-rolled
@@ -266,6 +287,23 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unanswered_boolean_read_is_not_an_off() {
+        // The two confirmed answers.
+        assert_eq!(boolean_from_state(Some("on")), Some(true));
+        assert_eq!(boolean_from_state(Some("off")), Some(false));
+        // Every flavour of "no answer" — an HA update is exactly this, and it
+        // must hold the gate, not open it: a failed request, the transient
+        // states HA restores helpers through, and empty.
+        for unanswered in [None, Some("unavailable"), Some("unknown"), Some("")] {
+            assert_eq!(
+                boolean_from_state(unanswered),
+                None,
+                "must not read {unanswered:?} as off"
+            );
+        }
+    }
 
     #[test]
     fn ha_sun_timestamps_parse_to_epoch_ms() {

@@ -108,6 +108,14 @@ pub struct Controller {
     /// measurement went stale — so the transition is logged once, not per
     /// 10 ms tick.
     meter_hold: AtomicBool,
+    /// Whether the `octopus_go` feed is currently unanswered and the loop is
+    /// holding the last confirmed toggle — so the hold/resume transition is
+    /// logged once, not per 1 s tick.
+    go_hold_logged: AtomicBool,
+    /// The `octopus_go` value currently on disk (None = never written), so a
+    /// confirmed re-read of the same value does not rewrite the file once a
+    /// second.
+    go_persisted: Mutex<Option<bool>>,
 }
 
 impl Controller {
@@ -188,7 +196,25 @@ impl Controller {
             cfg.home_assistant_bearer_token.clone(),
         );
 
-        let telemetry = Telemetry::new(initial_snapshot(&law, &cfg), 720);
+        // Seed the Go-charge gate from disk before any loop starts: a relay
+        // restart while Home Assistant is down must still run tonight's
+        // charge with the last confirmed toggle (the loop only ever stores a
+        // *confirmed* read, so this file is the last answer HA really gave).
+        let go_path = octopus_go_path(&cfg.state_dir);
+        let go_seed = load_octopus_go(&go_path);
+        match go_seed {
+            Some(on) => tracing::info!(
+                path = %go_path.display(),
+                use_octopus_go = on,
+                "recovered the octopus_go toggle from disk: the Go charge does not wait for Home Assistant"
+            ),
+            None => tracing::info!(
+                path = %go_path.display(),
+                "no stored octopus_go toggle: the Go charge waits for its first confirmed Home Assistant read"
+            ),
+        }
+
+        let telemetry = Telemetry::new(initial_snapshot(&law, &cfg, go_seed.unwrap_or(false)), 720);
 
         Ok(Arc::new(Self {
             cfg,
@@ -198,13 +224,15 @@ impl Controller {
             telemetry,
             influx,
             ha,
-            use_octopus_go: Arc::new(AtomicBool::new(false)),
+            use_octopus_go: Arc::new(AtomicBool::new(go_seed.unwrap_or(false))),
             lab_solar_power: Arc::new(Mutex::new(0.0)),
             last_metrics_reset: Arc::new(Mutex::new(now_ms())),
             last_reserve_state: Arc::new(Mutex::new(ReserveState::PrimaryOnly)),
             meter_cache,
             diagnostics: Diagnostics::new(),
             meter_hold: AtomicBool::new(false),
+            go_hold_logged: AtomicBool::new(false),
+            go_persisted: Mutex::new(go_seed),
         }))
     }
 
@@ -792,11 +820,55 @@ impl Controller {
             }
             self.publish_reserve().await;
 
-            let use_octopus_go = self.ha.read_boolean("octopus_go").await;
-            self.use_octopus_go.store(use_octopus_go, Ordering::Relaxed);
+            // The hold rule. This input_boolean's only writer is Home
+            // Assistant, and HA restores an input_boolean's state across its
+            // own restarts — so while no read is being answered, the last
+            // confirmed answer is still the truth, provably. Hold it across
+            // the outage: the 2026-12-03 HA core update flipped `charging`
+            // off for ~40 s because a failed read used to mean "off".
+            match self.ha.read_boolean("octopus_go").await {
+                Some(use_octopus_go) => {
+                    if self.go_hold_logged.swap(false, Ordering::Relaxed) {
+                        tracing::info!(
+                            use_octopus_go,
+                            "Home Assistant answers the octopus_go read again"
+                        );
+                    }
+                    self.use_octopus_go.store(use_octopus_go, Ordering::Relaxed);
+                    self.persist_octopus_go(use_octopus_go);
+                }
+                None => {
+                    if !self.go_hold_logged.swap(true, Ordering::Relaxed) {
+                        tracing::warn!(
+                            holding = self.use_octopus_go.load(Ordering::Relaxed),
+                            "Home Assistant does not answer the octopus_go read: holding the last \
+                             confirmed toggle — a Home Assistant outage neither starts nor stops \
+                             the Go charge"
+                        );
+                    }
+                }
+            }
 
             let lab_solar_power = self.ha.read_float("plug_01_energy_power").await;
             *self.lab_solar_power.lock().unwrap() = lab_solar_power;
+        }
+    }
+
+    /// Persist the last confirmed toggle so a relay restart during an HA
+    /// outage still knows whether the user wants the Go charge. Written only
+    /// when the confirmed value actually changes, never per poll.
+    fn persist_octopus_go(&self, on: bool) {
+        let mut persisted = self.go_persisted.lock().unwrap();
+        if *persisted == Some(on) {
+            return;
+        }
+        match store_octopus_go(&octopus_go_path(&self.cfg.state_dir), on) {
+            Ok(()) => *persisted = Some(on),
+            Err(err) => tracing::warn!(
+                err = %err,
+                "could not persist the octopus_go toggle: a restart while Home Assistant is \
+                 down will not know it"
+            ),
         }
     }
 
@@ -1110,7 +1182,46 @@ fn ac_charge_discharge(inverting: f64) -> (f64, f64) {
     (inverting.min(0.0).abs(), inverting.max(0.0))
 }
 
-fn initial_snapshot(law: &Arc<Mutex<ControlLaw>>, cfg: &Config) -> StatusSnapshot {
+/// Where the last *confirmed* Home Assistant `input_boolean.octopus_go`
+/// lives: the value that lets a relay restart during an HA outage still run
+/// the night's Go charge. `home_assistant_loop` writes it, `Controller::new`
+/// reads it.
+fn octopus_go_path(state_dir: &str) -> std::path::PathBuf {
+    std::path::Path::new(state_dir).join("octopus-go")
+}
+
+fn load_octopus_go(path: &std::path::Path) -> Option<bool> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(err) => {
+            tracing::warn!(path = %path.display(), err = %err, "could not read the stored octopus_go toggle");
+            return None;
+        }
+    };
+    match text.trim() {
+        "on" => Some(true),
+        "off" => Some(false),
+        other => {
+            tracing::warn!(path = %path.display(), value = other, "stored octopus_go toggle is neither on nor off: ignoring it");
+            None
+        }
+    }
+}
+
+/// Write then rename, so a power cut mid-write can never leave a torn word
+/// that seeds the wrong answer next boot.
+fn store_octopus_go(path: &std::path::Path, on: bool) -> std::io::Result<()> {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, if on { "on\n" } else { "off\n" })?;
+    std::fs::rename(&tmp, path)
+}
+
+fn initial_snapshot(
+    law: &Arc<Mutex<ControlLaw>>,
+    cfg: &Config,
+    use_octopus_go: bool,
+) -> StatusSnapshot {
     let (pid, allocation) = {
         let law = law.lock().unwrap();
         (law.pid_snapshot(), law.allocation().clone())
@@ -1142,8 +1253,8 @@ fn initial_snapshot(law: &Arc<Mutex<ControlLaw>>, cfg: &Config) -> StatusSnapsho
         },
         sun: allocation.sun_watch.clone(),
         lab_solar_power: 0.0,
-        use_octopus_go: false,
-        charging: false,
+        use_octopus_go,
+        charging: use_octopus_go && is_octopus_go_time_range(),
         meter_stale: false,
     }
 }
@@ -1208,5 +1319,46 @@ mod tests {
         assert_eq!(ac_charge_discharge(2_400.0), (0.0, 2_400.0));
         assert_eq!(ac_charge_discharge(-3_033.0), (3_033.0, 0.0));
         assert_eq!(ac_charge_discharge(0.0), (0.0, 0.0));
+    }
+
+    /// The Octopus Go gate must survive a relay restart during an HA outage:
+    /// the last *confirmed* toggle lives in the state dir and seeds the gate
+    /// at boot, both ways — including an explicit off, so a restart can never
+    /// invent a charge the user switched off.
+    #[test]
+    fn the_octopus_go_toggle_survives_a_restart_through_its_state_file() {
+        let dir = std::env::temp_dir().join("meter-relay-octopus-go-roundtrip");
+        let path = octopus_go_path(dir.to_str().unwrap());
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::remove_file(&path);
+
+        assert_eq!(load_octopus_go(&path), None, "no file is no answer");
+
+        for on in [true, false, true] {
+            store_octopus_go(&path, on).unwrap();
+            assert_eq!(load_octopus_go(&path), Some(on));
+        }
+        // The rename form: no `.tmp` litter may remain beside it.
+        assert!(!path.with_extension("tmp").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A torn or junk state file must be ignored, never guessed at — the
+    /// gate then simply waits for the first confirmed HA read, as before any
+    /// state existed.
+    #[test]
+    fn a_junk_octopus_go_state_file_is_no_answer() {
+        let dir = std::env::temp_dir().join("meter-relay-octopus-go-junk");
+        let path = octopus_go_path(dir.to_str().unwrap());
+        let _ = std::fs::create_dir_all(&dir);
+
+        for junk in ["", "   ", "onn", "n", "true", "1"] {
+            std::fs::write(&path, junk).unwrap();
+            assert_eq!(load_octopus_go(&path), None, "invented an answer from {junk:?}");
+        }
+        // The words HA itself uses are the valid spellings.
+        std::fs::write(&path, "on\n").unwrap();
+        assert_eq!(load_octopus_go(&path), Some(true));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

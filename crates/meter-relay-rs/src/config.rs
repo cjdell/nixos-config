@@ -70,6 +70,11 @@ impl InverterConfig {
 pub struct Config {
     pub home_assistant_api: String,
     pub home_assistant_bearer_token: String,
+    /// Directory for state that must survive a restart — currently only the
+    /// last *confirmed* Home Assistant `octopus_go` toggle (`controller.rs`),
+    /// so the Go charge window does not hinge on HA being up when the relay
+    /// itself restarts. systemd provisions it (StateDirectory).
+    pub state_dir: String,
     pub influxdb_url: String,
     pub influxdb_token: String,
 
@@ -555,6 +560,7 @@ impl Config {
         Ok(Self {
             home_assistant_api: credential("MR_HOME_ASSISTANT_API")?,
             home_assistant_bearer_token: credential("MR_HOME_ASSISTANT_BEARER_TOKEN")?,
+            state_dir: optional("MR_STATE_DIR", "/var/lib/meter-relay"),
             influxdb_url: credential("MR_INFLUXDB_URL")?,
             influxdb_token: credential("MR_INFLUXDB_TOKEN")?,
 

@@ -1224,6 +1224,69 @@ the two window instants; `null` = fail-safe-open), and the dashboard shows
 it as a Sun-window KPI, so the PV unit's schedule — and which source is
 running the plant's night — is visible without reading code.
 
+### A Home Assistant update stopped the Go charge (2026-12-03 02:00) — no answer is not "off"
+
+The owner's rule, restated after this incident: **meter-relay must survive
+Home Assistant not being available.** The sun ladder already honoured it —
+three tiers (fresh HA feed → computed almanac → fail-safe open) and
+`read_sun_times` returns `None` on *any* trouble precisely so "a Home
+Assistant outage can never decide when the harvest bridge sleeps". The
+charge regime was the one control gate the sun did not cover: `charging`
+is `use_octopus_go && is_octopus_go_time_range()`, and `use_octopus_go`
+polled HA's `input_boolean.octopus_go` **every second** — with a read that
+returned `false` on any failure.
+
+The HA core update at 02:00:51 proved the consequence in the middle of the
+Go window. Journal, `meter-relay`:
+
+```
+02:00:52  reserve state changed state="solis_only" targets=[-3556.0, -2983.5, ...]   (charging)
+02:00:53  reserve state changed state="reserve"    targets=[2484.0, -718.5, 12.0]    (discharging — charge gate gone)
+02:01:26  WARN Home Assistant read failed: ... input_boolean.octopus_go             (last refused read)
+02:01:34  reserve state changed state="charging"   targets=[3560.0, 321.0, ...]      (HA back, gate restored)
+```
+
+~41 s of stopped charge, and the plant even flipped to *discharge* to chase
+the house load, because `read_boolean`'s `false` was indistinguishable from
+"the user switched Octopus Go off". The same read also returned `false`
+while HA was starting back up and restoring its helpers' states — the
+transient `unavailable` state is a real answer HA gives, and it is not
+`off`. Cold start was the other half of the bug: `use_octopus_go` booted
+as `false`, so a relay restart with HA down silently lost the *night's*
+charge, not 41 seconds of it.
+
+The fix is the same tri-state pattern `read_sun_times` already uses.
+`read_boolean` now returns `Option<bool>`: `Some` only for the exact states
+`on`/`off`, `None` for every flavour of no-answer. The loop **stores
+confirmed reads and holds across `None`**, logging the hold and the resume
+once each rather than per tick. Holding is *provably* correct here, not a
+guess: the only writer of that `input_boolean` is Home Assistant, HA
+restores an input_boolean's state across its own restarts, and the only way
+for the boolean to change at all is through HA — so while no read is being
+answered, the last confirmed answer is still the truth. No expiry, no
+staleness tier.
+
+For the cold-start half, the last *confirmed* toggle is persisted to
+`/var/lib/meter-relay/octopus-go` (`StateDirectory`, overridable with
+`MR_STATE_DIR`), written only when the confirmed value changes, via
+tmp+rename so a power cut mid-write cannot leave a torn word. The boot
+seeds the gate from that file — both ways, because a confirmed **off**
+deserves the same survival as a confirmed on, and a relay must not invent a
+charge the user switched off. With no file at all (fresh install) the gate
+still starts closed and waits for the first confirmed read, exactly as
+before. Junk in the file is ignored with a warning, never guessed at.
+
+Three tests pin it: `an_unanswered_boolean_read_is_not_an_off` (failed
+request, `unavailable`, `unknown` — none may read as off),
+`the_octopus_go_toggle_survives_a_restart_through_its_state_file` (both
+values round-trip, no `.tmp` litter), and `a_junk_octopus_go_state_file_is_no_answer`.
+
+Side note from the same outage: `sensor.plug_01_energy_power` (lab solar,
+telemetry only) does still read 0 while HA is down — cosmetic, no control
+path consumes it. And the publish/notify failures during the outage were
+already survivable, which is why the 41 s of charge loss was the only
+mechanical harm the update did.
+
 ### Proving the command path, and what solis2 will not do (2026-11-28 afternoon)
 
 Two things were true at once and needed separating: the plant **can** command

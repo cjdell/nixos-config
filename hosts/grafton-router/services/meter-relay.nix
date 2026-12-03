@@ -431,8 +431,14 @@ in
 
       # Shared with meter-relay-alert.service: the outage marker that unit
       # writes is what turns this process's first clean run into a
-      # "recovered" push instead of silence.
-      StateDirectory = "meter-relay-alert";
+      # "recovered" push instead of silence. Plus the relay's own state dir
+      # (MR_STATE_DIR) holding the last *confirmed* Home Assistant
+      # octopus_go toggle, so the Go charge does not hinge on HA being up
+      # across a relay restart — a failed HA read must never stop charging.
+      StateDirectory = [
+        "meter-relay-alert"
+        "meter-relay"
+      ];
 
       # The plant, as declared above. Non-secret, so it is deliberately visible
       # in `systemctl show meter-relay` and in the store for review.
