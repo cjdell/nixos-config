@@ -63,6 +63,9 @@
       wlink
 
       nodejs
+
+      # Epic/GOG/Amazon launcher; uses the Steam runtime + Proton enabled below.
+      heroic
     ];
 
     programs.steam.enable = true;
