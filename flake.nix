@@ -577,6 +577,17 @@
         (mkPkgs nixpkgs).callPackage ./hosts/zen3-nixos/ai/strata-dsv41-package.nix
           { };
 
+      # Build the Qwen4-35B-A3B engine (PR Niko1221/Strata#7774 on the
+      # v0.2.25 tree, -DSTRATA_GEOMETRY=q4_lite, HIP/gfx1201, engine 0.1.73)
+      # + serve + the qwen4_split_gguf/make_profile --n-layer/mtp_qwen4_rt
+      # tools on its own: nix build .#strata-q4
+      # (hosts/zen3-nixos/ai/strata.nix callPackages the same file for the
+      # strata-qwen4-35b-a3b swap lane; the weights are NOT built —
+      # scripts/fetch-strata-qwen4-35b-a3b.sh + its repack sibling).
+      packages.x86_64-linux.strata-q4 =
+        (mkPkgs nixpkgs).callPackage ./hosts/zen3-nixos/ai/strata-q4-package.nix
+          { };
+
       # Build the Qwen3.6-35B-A3B own-path engine at 0.2.21 (strata-q36 +
       # serve) on its own: nix build .#strata-q36
       # (hosts/zen3-nixos/ai/strata.nix callPackages the same file for the

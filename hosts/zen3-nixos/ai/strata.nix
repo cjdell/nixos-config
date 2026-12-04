@@ -92,6 +92,13 @@ let
   # in its strata_control/user_args.py, upstream's has no such line.
   # See ./strata-looped-package.nix's header.
   strataLooped = pkgs.callPackage ./strata-looped-package.nix { };
+  # PR Niko1221/Strata#7774 (saatvik-viniak:qwen4-35b-a3b on the v0.2.25 tree,
+  # engine 0.1.73) built `-DSTRATA_GEOMETRY=q4_lite`: the Qwen4-35B-A3B engine.
+  # A separate binary because the geometry is a build-time shape (40-layer
+  # trunk, hidden 2048, 16:2 QSA heads) — see ./strata-q4-package.nix's header
+  # for why no existing lane could host it, and the models.qwen4-35b-a3b
+  # entry below for the run line it enables.
+  strataQ4 = pkgs.callPackage ./strata-q4-package.nix { };
   # The ROCm 10.0.0 runtime the engine loads instead of nixpkgs' 7.2.3; see
   # ./rocm10-runtime.nix for why it is not nixpkgs and how it is fetched.
   rocm10 = pkgs.callPackage ./rocm10-runtime.nix { };
@@ -574,6 +581,98 @@ let
       # put experts in the CPU pool and say nothing).
       minVram = 27000;
     };
+
+    # Qwen4-35B-A3B (released 2026-12-03, Apache-2.0) — the FIRST model on the
+    # `qwen4exp` family's SMALL shape (`q4_lite`: 35B total / ~3.8B active,
+    # 40 trunk layers, 256 experts top-8+1, 30 Gated DeltaNet + 10 Qwen Sparse
+    # Attention layers, the 20B n-gram PLE/engram table, a native MTP head,
+    # 1M trained context, multimodal). Same architecture line as our
+    # Qwen3.8-Flash-Next lanes — the published GGUF is literally
+    # general.architecture = "qwen4exp" — so this is a family-one pack entry,
+    # not an own-path one: `--pack` + `--expert-profile` + `--ple-gguf` +
+    # `--mtp <runtime>`, exactly the PR's measured run line
+    # (docs/QWEN4_35B.md in the engine tree; 100.6-104.3 tok/s chat decode,
+    # 2,550-4,756 tok/s prefill, 1M-context needle correct, all on V100s).
+    #
+    # ENGINE: ./strata-q4-package.nix — PR Niko1221/Strata#7774 (still open
+    # as of 2026-12-04; v0.2.25 predates the model). The build pins
+    # `-DSTRATA_GEOMETRY=q4_lite`, so this is a dedicated binary like the
+    # q36/inkling/looped lanes and cannot move a Flash-Next answer.
+    #
+    # THE RUN LINE'S THREE QUIRKS (all from the PR docs, none optional):
+    #   * `--native` is the 40-block TRUNK VIEW the repack writes from shard 1
+    #     (merged tensors split, in-file MTP tail dropped, block_count/
+    #     compress_ratios/recurrent_layers cut to the trunk); the engine's
+    #     artifact guard still refuses the raw 41-block file.
+    #   * `--native-dense-gguf` MUST name the trunk view too: with only
+    #     `--native`, the engine adds the `--ple-gguf` file to the dense list
+    #     and refuses every tensor it holds twice as a duplicate.
+    #   * `--ple-gguf` is shard 2 (the 11.5 GB IQ4_NL engram table — the same
+    #     byte-identical-across-quants shard trick as Flash-Next's PLE), and
+    #     `--mtp` is the mtp_qwen4_rt.py conversion of the published
+    #     mtp-Q8_0 sidecar: the SHARED mtpDir is the 48-layer Flash-Next
+    #     runtime, a different tensor layout, hence this entry's `mtpDir`.
+    # `dflash2 = false`: drafting.py's _SUPPORTED_NAME is Qwen3.8-only (the
+    # PR's custom-pack DFlash2 route — "family": "qwen4", tap block-input —
+    # is not wired here yet), so no `drafting` key and the literal --spec 4
+    # --spec-min-p 0.5 --mtp <rt> run: 40.3 % draft acceptance, +15 % chat /
+    # +27 % agent in the PR's measurements.
+    #
+    # CONTEXT: 262144, not the model's native 1,048,576. The PR proves 1M
+    # lives (`--max-context 1048576 --kv int8 --kv-resident 20480` = 3.09 GiB
+    # pinned K/V), but the trained window IS 1M so no rope flags are needed
+    # at any height — 262144 is the conservative first deploy; raising the
+    # entry's `context` is the one-line follow-up when the swap is trusted.
+    #
+    # DISK: all model data lives on /models-nvme (/home is 99 % full):
+    #   scripts/fetch-strata-qwen4-35b-a3b.sh    # 2 shards + MTP sidecar, pinned sha256
+    #   scripts/repack-strata-qwen4-35b-a3b.sh   # trunk view + pack + profile + MTP runtime
+    # vramMinFor keeps the family-one 30,000 MiB floor: expert-cache auto
+    # wants the whole card (the 5090 run held all 10,240 experts resident).
+    # `vision = null`: the lane starts text-only (the Qwen4 mmproj is the same
+    # qwen4exp ViT family, so pictures, later, go through the main lane's
+    # strata-vision via `visionPackage` — no third encoder build).
+    qwen4-35b-a3b = rec {
+      selectable = true;
+      package = strataQ4;
+      port = 8101; # hand-picked, see the roster in the qwen36_v221 comment
+      ggufDir = "/models-nvme/Qwen4-35B-A3B-UD-Q4_K_XL-GGUF";
+      packDir = "/models-nvme/Strata/pack/qwen4-35b-a3b";
+      nativeGguf = "${ggufDir}/qwen4-35b-a3b-trunk40.gguf";
+      pleGguf = "${ggufDir}/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf";
+      # The 40x256 ranking make_profile.py generates (absolute path =
+      # expertProfileFor passes it through, see its comment).
+      profile = "${packDir}/expert-profile.bin";
+      # The mtp_qwen4_rt.py conversion of the published Q8_0 sidecar — NOT
+      # the shared /home/cjdell/Strata/mtp/rt (48-layer Flash-Next layout).
+      mtpDir = "${packDir}/mtp/rt";
+      vision = null;
+      # Upstream's own model_name form (bench configs: "qwen4-35b-a3b-ud-q4_k_m");
+      # ours names the UD-Q4_K_XL file it actually reads. Nothing parses the
+      # string (own_path_fit only matches "qwen3.6-35b-a3b-", DFlash2 rejects
+      # the whole family) — it is the id clients type on :8080.
+      modelName = "qwen4-35b-a3b-ud-q4_k_xl";
+      context = 262144;
+      dflash2 = false;
+      extraArgs = [
+        # Load-bearing, see THE RUN LINE'S THREE QUIRKS above.
+        "--native-dense-gguf"
+        nativeGguf
+        # The PR's run line: keep 512 MiB off the card's edge for the
+        # prompt-path head (serve's own 700 MiB reserve is gated on
+        # vision gpu=true, which this text-only lane does not have).
+        "--vram-reserve-mib"
+        "512"
+      ];
+      preconditions = [
+        nativeGguf
+        pleGguf
+        "${packDir}/index.txt"
+        "${packDir}/tokenizer/vocab.json"
+        profile
+        "${mtpDir}"
+      ];
+    };
   };
 
   model = config.ai.strataModel;
@@ -668,7 +767,16 @@ let
   # after all, and a family may need its OWN one: the Coder pack keeps only 256
   # of the 512 experts per layer, so its ranking is a different file
   # (expert-profile-coder.bin, half the pairs) — an entry says which via `profile`.
-  expertProfileFor = mm: "${strata}/share/strata/data/${mm.profile or "expert-profile.bin"}";
+  # `profile` may also be an ABSOLUTE path — a generated file the packages do
+  # not ship (Qwen4's uniform 40x256 ranking, make_profile.py --n-layer 40 in
+  # scripts/repack-strata-qwen4-35b-a3b.sh) — which then lives in the model
+  # data area like every other model file.
+  expertProfileFor =
+    mm:
+    let
+      p = mm.profile or "expert-profile.bin";
+    in
+    if lib.hasPrefix "/" p then p else "${strata}/share/strata/data/${p}";
 
   # ISTA's vision encoder for Flash-Next: a 27-layer ViT + the projector into
   # the language model (0.85 GiB). Model data, so it lives beside the GGUFs and
@@ -761,8 +869,12 @@ let
         "4"
         "--spec-min-p"
         "0.5"
+        # The Flash-Next MTP runtime by default (the 31 mtp.* tensors from
+        # the 48-layer BF16 checkpoint); a family with its own drafter
+        # layout names its own `mtpDir` — the Qwen4 entry below points at
+        # the mtp_qwen4_rt.py conversion of the published Q8_0 sidecar.
         "--mtp"
-        mtpDir
+        (mm.mtpDir or mtpDir)
         "--max-context"
         (toString ctx)
       ]

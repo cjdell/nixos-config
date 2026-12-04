@@ -348,6 +348,43 @@ A third way to run **the same v31 pack**: the recurrent-depth adapter from `ales
 
 Details (flags, memory model, our numbers, revert): **`docs/looped-flash-next.md`**.
 
+## Qwen4-35B-A3B lane (`strata-qwen4-35b-a3b` — selectable on :8080 since 2026-12-04)
+
+**Qwen4-35B-A3B** (2026-12-03, Apache-2.0) is the first public model on the
+`qwen4exp` family's small `q4_lite` shape — the same architecture line as our
+Flash-Next lanes (35B/~3.8B active, 40 layers = 3×Gated DeltaNet + 1×Qwen
+Sparse Attention per block, 256 experts top-8+1, the 20B n-gram **engram**
+table, native MTP head, **1M** context, multimodal). We run Unsloth's
+`UD-Q4_K_XL` on **PR Niko1221/Strata#7774** (`saatvik-viniak:qwen4-35b-a3b@ac85058`,
+base = the v0.2.25 tree, engine 0.1.73, `-DSTRATA_GEOMETRY=q4_lite`) — the PR
+is **open**, so this is the only buildable pin; the follow-ups #7782/#7783/#7784
+circle the same base.
+
+- **Switch by name on :8080**: `qwen4-35b-a3b-ud-q4_k_xl` (unit
+  `strata-qwen4-35b-a3b`, :8101). Not `wantedBy`; `gpu-mode` stops it with the
+  other engines. Text-only first (`vision = null`).
+- **The run line has three load-bearing quirks** (all from the PR's
+  `docs/QWEN4_35B.md`): `--native` is the **40-block trunk view**
+  (`qwen4_split_gguf.py` splits llama.cpp's merged tensors and drops the
+  in-file MTP tail — the guard still refuses the raw 41-block file);
+  **`--native-dense-gguf` MUST name it too** (else the `--ple-gguf` shard is
+  added to the dense list and every doubled tensor is refused); `--mtp` is
+  the `mtp_qwen4_rt.py` conversion of the published `mtp-Q8_0` sidecar —
+  **not** the shared 48-layer `/home/cjdell/Strata/mtp/rt`.
+- **All data on `/models-nvme`** (`/home` is 99 % full):
+  `scripts/fetch-strata-qwen4-35b-a3b.sh` (rev + sha256 pinned) then
+  `scripts/repack-strata-qwen4-35b-a3b.sh` (trunk view + pack +
+  **40×256** profile via `--n-layer 40` + MTP runtime).
+- Upstream reference (3× V100): 100–104 tok/s decode, 4.5K tok/s prefill,
+  1M-context needle correct at 2,883 tok/s, MTP +15 % chat/+27 % agent.
+  The **`harsha-gouru/qwen4-vk`** Vulkan fork measured **147 tok/s decode /
+  26.5 GiB at 262K FP16 KV on this exact R9700** (NVFP4 experts + DFlash2
+  K=4) — the A/B to beat; DFlash2-for-Qwen4 is the open follow-up.
+
+Full deep dive (ecosystem: llama.cpp #33626, Unsloth/ggml quant tables, the
+Strata PR stack, qwen4-vk, R9700 community numbers) + our measurements:
+**`docs/qwen4-35b.md`**.
+
 ## DeepSeek-V4.1-Flash-1017 lane (`deepseek.service` — LIVE 2026-12-02)
 
 `hosts/zen3-nixos/ai/deepseek.nix` + `./strata-dsv41-package.nix`: id
