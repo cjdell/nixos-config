@@ -22,6 +22,10 @@
 #                         engine (248.5 GiB on /models-nvme, which it mounts) — the
 #                         same kind of swap lane; engine + serve from the v0.2.13
 #                         feed assets, packaged by ./strata-dsv41-package.nix
+#   qwen4-vk.nix        - the max-speed Qwen4-35B-A3B lane: harsha-gouru/qwen4-vk,
+#                         a from-scratch Vulkan 1.3 engine (./qwen4-vk-package.nix)
+#                         on the official FP8 safetensors + DFlash2 K=4 (:8102 +
+#                         qwen4-vk. subdomain; NOT a :8080 swap entry)
 #   sd-server.nix       - Flux-schnell stable-diffusion.cpp server + sd. subdomain
 #                         (started by gpu-mode, NOT at boot)
 #   gpu-mode.nix        - the `gpu-mode` command: lease the R9700 to llm / sd /
@@ -79,6 +83,12 @@
     # Project Maya-format pack of 248.5 GiB on /models-nvme, which this module
     # also mounts. Same swap-table + gpu-mode lease membership.
     ./deepseek.nix
+    # The qwen4-vk lane: harsha-gouru's from-scratch Vulkan engine
+    # (./qwen4-vk-package.nix) on the official FP8 safetensors — the fastest
+    # Qwen4-35B-A3B run on this card (147.4 tok/s, DFlash2 K=4). Not a
+    # :8080 swap entry (no /v1/status); its own :8102 + vhost, and it joins
+    # the gpu-mode lease stop list via ai.strataEngineUnits (mkAfter).
+    ./qwen4-vk.nix
     # ./ollama-bridge.nix
     ./recallium.nix
     # SD shares the card with Strata via the gpu-mode lease (./gpu-mode.nix):

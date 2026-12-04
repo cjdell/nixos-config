@@ -1,0 +1,138 @@
+# qwen4-vk — the FASTEST Qwen4-35B-A3B lane on this box (:8102).
+#
+# The `harsha-gouru/qwen4-vk` engine (./qwen4-vk-package.nix) is a from-scratch
+# C++17 + Vulkan 1.3 runtime measured on THIS card family (R9700 gfx1201):
+# routed MoE packed to NVFP4 (16.88 GiB), dense + lm_head per-row FP8, the
+# 20.5B Engram n-gram table CPU-mmapped (0 GiB VRAM), 262K context with
+# lossless FP16 KV (5.42 GiB), and RadixArk's DFlash2 drafter — the engine's
+# `--spec-k` default is 4, so with `dflash2_meta.json` present `auto` picks
+# DFlash2 and the documented max speed (147.4 tok/s decode, 26.52 GiB, 2.71 s
+# cold load, 1.46K tok/s prefill) is just the default run line.
+#
+# It is NOT a Strata engine and NOT a :8080 swap entry: server.py implements
+# the r9700-model-hub contract (/health, /v1/models, /v1/chat/completions,
+# /v1/completions, /slots/0) — no `/v1/status loaded:true`, which is what
+# ./strata-swap.py polls before forwarding. So it lives on its own port with
+# its own vhost, and ./strata.nix keeps the :8080 id
+# `qwen4-35b-a3b-ud-q4_k_xl` (the Strata #7774 lane). Both share the card:
+# `ai.strataEngineUnits` mkAppends `qwen4-vk`, so `gpu-mode sd|game|off`
+# stops it like every other llm-lease holder, and it has no `wantedBy` —
+# start it when the R9700 is free: `sudo systemctl start qwen4-vk`.
+#
+# Data (scripts/fetch-qwen4-vk.sh + scripts/pack-qwen4-vk.sh, all on
+# /models-nvme — /home is 99 % full): the official Qwen FP8 safetensors
+# (~57 GB source) packed into models/qwen4-nvfp4-bf16/ (moe_nvfp4.bin +
+# dense_fp8.bin + engram_fp8.bin + embed_bf16.bin + mtp.bin + the three
+# dflash2_*.bin/json files + tokenizer). A `ConditionPathExists` on the pack's
+# meta.json keeps a not-yet-packed host's unit a clean inactive instead of a
+# crash-loop.
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+let
+  pkg = pkgs.callPackage ./qwen4-vk-package.nix { };
+  # server.py imports `tokenizers` (HF fast tokenizer) at startup; the engine
+  # itself is a subprocess and needs nothing else in the python env.
+  py = pkgs.python3.withPackages (ps: [ ps.tokenizers ]);
+  modelDir = "/models-nvme/qwen4-vk/models/qwen4-nvfp4-bf16";
+  port = 8102; # hand-picked, see the roster comment in ./strata.nix
+  maxCtx = 262144; # the benchmarked budget: FP16 KV + DFlash2 at 26.52 GiB
+in
+{
+  systemd.services.qwen4-vk = {
+    description = "qwen4-vk (Qwen4-35B-A3B, NVFP4 MoE + FP8 dense + DFlash2 K=4 — the fastest Qwen4 lane on the R9700)";
+    documentation = [ "https://github.com/harsha-gouru/qwen4-vk" ];
+
+    after = [ "network-online.target" ];
+    # No wantedBy: the R9700 is a lease (./gpu-mode.nix). Only `gpu-mode`-aware
+    # manual starts bring it up; `gpu-mode sd|game|off` stops it via
+    # ai.strataEngineUnits (mkAfter below).
+    wantedBy = [ ];
+
+    serviceConfig = {
+      Type = "simple";
+      ExecStart = "${py}/bin/python3 ${pkg}/share/qwen4-vk/server.py --model-dir ${modelDir} --shader-dir ${pkg}/share/qwen4-vk/shaders --max-ctx ${toString maxCtx} --host 127.0.0.1 --port ${toString port} --model-name qwen4-35b-a3b";
+      Restart = "on-failure";
+      RestartSec = "10s";
+
+      # The same GPU-pin rule as the r9700 router wrapper and ./lfm3.nix:
+      # without MESA_VK_DEVICE_SELECT the boot-VGA console iGPU sorts first as
+      # Vulkan0, and the XDG_DATA_DIRS line is what makes the R9700's ICD
+      # visible at all. Trailing `!` exposes ONLY the R9700 (1002:7551).
+      Environment = [
+        "XDG_DATA_DIRS=/run/opengl-driver/share"
+        "MESA_VK_DEVICE_SELECT=1002:7551!"
+      ];
+
+      # Packed weights present (scripts/pack-qwen4-vk.sh) or stay inactive.
+      ConditionPathExists = "${modelDir}/meta.json";
+
+      # The engine mmaps the 20.5 GiB Engram + embed + DFlash2 codebooks
+      # (MADV_RANDOM) and the server keeps slot files under /dev/shm — no
+      # MemoryDenyWriteExecute-style sandbox: the shaders are loaded from
+      # disk and the engine needs /dev/shm writes.
+      NoNewPrivileges = true;
+      # KV slot restore from SSD is documented at 0.07 s; give a cold load
+      # (2.7 s measured) ample headroom under disk pressure.
+      TimeoutStartSec = "5min";
+    };
+  };
+
+  # Join the llm-lease stop list WITHOUT touching ./strata.nix's roster:
+  # mkAfter lands after the primary-first list, so `gpu-mode sd|game|off`
+  # stops this unit too and nothing re-grabs the card mid-lease.
+  ai.strataEngineUnits = lib.mkAfter [ "qwen4-vk" ];
+
+  services.nginx.virtualHosts = {
+    # ---- IP vhost (192.168.49.50): API-only prefix, like /lfm3/. ----
+    # Scripts on the LAN: http://192.168.49.50/qwen4-vk/v1/chat/completions
+    "192.168.49.50".locations = {
+      "/qwen4-vk/" = {
+        proxyPass = "http://127.0.0.1:${toString port}";
+        recommendedProxySettings = true;
+        extraConfig = ''
+          rewrite ^/qwen4-vk/?(.*)$ /$1 break;
+          proxy_read_timeout 600s;
+          proxy_send_timeout 600s;
+          proxy_buffering off;
+          client_max_body_size 32m;
+        '';
+      };
+    };
+
+    # ---- Public subdomain: OpenAI API at the root, SSE unbuffered. ----
+    # Allow-listed (lfm3/hass-rs pattern): LAN/VLAN10/WG/tailnet/hackspace-IPv6
+    # only, then deny all — never remove the allow-list.
+    "qwen4-vk.ai.chrisdell.info" = {
+      useACMEHost = "ai.chrisdell.info";
+      forceSSL = true;
+      locations."/" = {
+        proxyPass = "http://127.0.0.1:${toString port}";
+        recommendedProxySettings = true;
+        extraConfig = ''
+          proxy_read_timeout 600s;
+          proxy_send_timeout 600s;
+          proxy_buffering off;
+          client_max_body_size 32m;
+        '';
+      };
+      extraConfig = ''
+        allow 127.0.0.1;
+        allow ::1;
+        allow 192.168.49.0/24;    # LAN
+        allow 192.168.10.0/24;    # VLAN10
+        allow 10.47.0.0/16;       # WireGuard
+        allow 100.64.0.0/10;      # tailnet (headscale CGNAT range)
+        allow 2a02:8010:6680:49::/64; # LAN's /64 — inside Zen's delegated /48,
+                                       # a self-expiring row: if the delegation
+                                       # ever really changes (verify first!), sweep
+                                       # with hosts/grafton-router/networking/constants.nix
+        allow 2001:8b0:1d14::/48; # leighhack's IPv6 /48 (HACKSPACE_IPV6_SUBNET)
+        deny all;
+      '';
+    };
+  };
+}

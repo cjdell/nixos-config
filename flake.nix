@@ -588,6 +588,30 @@
         (mkPkgs nixpkgs).callPackage ./hosts/zen3-nixos/ai/strata-q4-package.nix
           { };
 
+      # qwen4-vk — the max-speed Qwen4-35B-A3B engine for the R9700
+      # (harsha-gouru/qwen4-vk, MIT: pure Vulkan 1.3, NVFP4 MoE + FP8 dense +
+      # DFlash2 K=4, 147.4 tok/s measured on gfx1201): nix build .#qwen4-vk
+      # (hosts/zen3-nixos/ai/qwen4-vk.nix callPackages the same file for the
+      # :8102 lane; the weights are NOT built — scripts/fetch-qwen4-vk.sh +
+      # scripts/pack-qwen4-vk.sh). #qwen4-vk-python is the torch/safetensors
+      # env the pack scripts run in.
+      packages.x86_64-linux.qwen4-vk =
+        (mkPkgs nixpkgs).callPackage ./hosts/zen3-nixos/ai/qwen4-vk-package.nix
+          { };
+      packages.x86_64-linux.qwen4-vk-python =
+        let
+          p = mkPkgs nixpkgs;
+        in
+        p.python3.withPackages (
+          ps: with ps; [
+            torch
+            safetensors
+            numpy
+            huggingface-hub
+            tokenizers
+          ]
+        );
+
       # Build the Qwen3.6-35B-A3B own-path engine at 0.2.21 (strata-q36 +
       # serve) on its own: nix build .#strata-q36
       # (hosts/zen3-nixos/ai/strata.nix callPackages the same file for the

@@ -126,10 +126,11 @@ plus a from-scratch DFlash2 (all 5 causal layers incl. the dynamic 2-tap
 grouped conv). It claims **200/200 lossless greedy parity** and 100 %
 needle recall at 5.6k/16k QSA. It packs official `Qwen/Qwen4-35B-A3B-FP8` +
 `RadixArk/Qwen4-35B-A3B-Dflash2` safetensors locally in ~60 s (no GGUF).
-If DFlash2-on-Qwen4 becomes the priority on this card, this is the lane to
-port or benchmark against — our Strata lane runs MTP instead because
-drafting.py's `_SUPPORTED_NAME` is still Qwen3.8-only (the PR's
-`"family": "qwen4"` custom-pack DFlash2 route is documented but not wired).
+If DFlash2-on-Qwen4 is the priority on this card, this is the lane — and
+**we run it since 2026-12-04**: `qwen4-vk.service` on `:8102` (see *Our
+lanes* below). Our Strata lane runs MTP instead because drafting.py's
+`_SUPPORTED_NAME` is still Qwen3.8-only (the PR's `"family": "qwen4"`
+custom-pack DFlash2 route is documented but not wired).
 
 ### Measured on our GPU with stock llama.cpp (ROCm)
 
@@ -151,7 +152,64 @@ ROCm/Vulkan kernel gaps), the Qwen3.5/3.6-era gfx1201 ROCm notes (multi-slot
 memory-access faults → `-np 1`; Vulkan's `pp2048 < pp512` anomaly) are the
 stability context for this card family.
 
-## Our lane: `strata-qwen4-35b-a3b` (:8101, swap id on :8080)
+## Our lanes: two ways to run it, and which one is fastest
+
+Since 2026-12-04 this box runs **both** engines, sharing the R9700 lease:
+
+| Lane | Engine | Endpoint | Measured ceiling (upstream, this card) |
+| --- | --- | --- | --- |
+| **`qwen4-vk` — the max-speed lane** | `harsha-gouru/qwen4-vk` (Vulkan 1.3, NVFP4 MoE + FP8 dense, DFlash2 K=4) | `127.0.0.1:8102`, `http://192.168.49.50/qwen4-vk/`, `https://qwen4-vk.ai.chrisdell.info` | **147.4 tok/s decode**, 26.52 GiB, 2.71 s cold load |
+| `strata-qwen4-35b-a3b` — the :8080 swap lane | Strata PR #7774 (`q4_lite`, engine 0.1.73, MTP `--spec 4`) | name `qwen4-35b-a3b-ud-q4_k_xl` on `:8080` | ~100–104 tok/s (V100 reference; our box TBD) |
+
+### The max-speed lane: `qwen4-vk.service` (:8102)
+
+`hosts/zen3-nixos/ai/qwen4-vk.nix` + `./qwen4-vk-package.nix` build the
+from-scratch C++17 + Vulkan 1.3 engine (`make all` → 42 SPIR-V pipes + the
+`qwen4_vk` binary; g++ + `glslc` + `vulkan-loader`, **no ROCm, no GGUF**) at
+the pinned main commit `27a2d0dd`. Run line = the upstream benchmark's exact
+configuration, and the **max speed is the default**: the binary's `--spec-k`
+defaults to **4**, and `--spec-type auto` picks DFlash2 over MTP whenever
+`dflash2_meta.json` sits in the model dir — so `systemctl start qwen4-vk`
+gives the 147.4 tok/s DFlash2 K=4 path with no flags:
+
+- **Memory** (the fork's own budget table, `ctx=262144`): routed MoE NVFP4
+  (group-16 E2M1 + E4M3 scales) 16.88 GiB + per-row FP8 dense/lm_head 2.21 +
+  lossless **FP16** 256K KV 5.42 + DFlash2 drafter 0.77 = **26.52 / 31.86
+  GiB** — the 20.5 GiB Engram + embed + DFlash2 codebooks are CPU-mmap'd at
+  **0 GiB VRAM**. Pure FP8 experts alone are 33.5 GiB and would overflow the
+  card before KV — the NVFP4 packing of *only* the routed experts is what
+  fits 256K lossless FP16 KV on 32 GiB.
+- **Why not a :8080 swap entry**: `server.py` implements the r9700-model-hub
+  contract (`/health`, `/v1/models`, `/v1/chat/completions`,
+  `/v1/completions`, `/slots/0` KV save/restore at 0.07 s) — no
+  `/v1/status loaded:true`, which is what `./strata-swap.py` polls before it
+  forwards a swap. So it keeps its own port + allow-listed
+  `qwen4-vk.ai.chrisdell.info` vhost (lfm3 pattern), and `./strata.nix`
+  keeps the `:8080` id on the Strata lane.
+- **Lease**: `ai.strataEngineUnits` `mkAfter`-appends `qwen4-vk` — the
+  `gpu-mode sd|game|off` stop list without touching strata.nix's roster —
+  and the unit has no `wantedBy`, plus `ConditionPathExists` on the pack's
+  `meta.json` so an unpacked host stays cleanly inactive. The `MESA_VK_DEVICE_SELECT=1002:7551!`
+  + `XDG_DATA_DIRS=/run/opengl-driver/share` pair is the standard R9700 pin
+  (otherwise the console iGPU sorts first as Vulkan0).
+- **Data** (`/models-nvme/qwen4-vk/`): `scripts/fetch-qwen4-vk.sh` pins
+  size + LFS sha256 for all **33** `Qwen/Qwen4-35B-A3B-FP8` safetensors
+  shards (~57 GB source), `model.safetensors.index.json`, `config.json`,
+  `generation_config.json`, `encoding_qwen4.py`, `tokenizer-compat/*` and
+  `RadixArk/Qwen4-35B-A3B-Dflash2` (`config.json` + 790 MB `model.safetensors`).
+  `scripts/pack-qwen4-vk.sh` runs the four upstream steps (`.#qwen4-vk-python`
+  = torch/safetensors/numpy/huggingface-hub/tokenizers): `pack_weights.py`
+  (NVFP4 MoE + BF16 dense/engram/embed) → `repack_dense_fp8.py` (per-row FP8
+  dense) → `pack_mtp.py` (the official 1-layer MTP head) → `pack_dflash2.py`
+  (per-row FP8 projections + CPU-mmap selector codebooks) → `models/qwen4-nvfp4-bf16/`.
+  The two upstream scripts without argparse hardcode `/home/sri/...`; the
+  derivation `postPatch`es them to read `$QWEN4_VK_MODELS`.
+- **Sampling defaults** match the card's recipe (`temp 0.0` greedy by
+  default, `top_p 0.95`, `top_k 20`), and the server parses the official
+  `encoding_qwen4.py` chat template (`reasoning_effort`, XML `<tool_call>`
+  → normalized `tool_calls` deltas, `reasoning_content` split).
+
+### The :8080 swap lane: `strata-qwen4-35b-a3b` (:8101)
 
 - **Engine**: `hosts/zen3-nixos/ai/strata-q4-package.nix` — PR #7774 head
   `ac85058cad20` on `main@781d7d55` (v0.2.25 tree, engine 0.1.73), built
@@ -193,13 +251,20 @@ stability context for this card family.
 - **Re-tag when upstream ships**: #7774 is open as of 2026-12-04; when
   q4_lite lands in a release (0.2.26+), repoint `strata-q4-package.nix` at
   the tag and drop the PR-branch header block. Track #7773/#7774.
-- **DFlash2 for Qwen4**: the PR's custom-pack route
-  (`"dflash2": {"pack": …, "family": "qwen4", "tap": "block-input"}`) +
-  the `qwen4-vk` K=4 numbers make this the obvious next speed win.
-- **1M context entry**: measure `--max-context 1048576` (3.09 GiB KV) on our
-  card before raising it.
+  `qwen4-vk` is likewise pinned to a days-old `main` — re-bump the pin +
+  re-verify the benchmark numbers when the repo settles.
+- **DFlash2 on the Strata lane**: the PR's custom-pack route
+  (`"dflash2": {"pack": …, "family": "qwen4", "tap": "block-input"}`) would
+  bring the K=4 win behind the `:8080` shim; today that speed lives on the
+  `qwen4-vk` lane (`:8102`).
+- **1M context entry**: the qwen4-vk engine accepts `--max-ctx 1048576`
+  (the FP16-KV budget table is for 262K), and the PR proves 1M lives on
+  Strata at `--kv int8 --kv-resident 20480` (3.09 GiB pinned, no rope flags
+  — the trained window IS 1M); measure on our card before raising either
+  lane's context.
 - **MTP greedy parity**: baseline-vs-MTP greedy divergence is an open
-  upstream question — same watch item as our DFlash2-era notes.
+  upstream question — qwen4-vk claims 200/200 lossless greedy parity for
+  DFlash2 (K=0 vs K=4), a stronger guarantee than the MTP threads report.
 - Our own tok/s / VRAM / swap-time numbers: recorded live on deploy day
   below.
 

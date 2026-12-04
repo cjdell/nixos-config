@@ -348,22 +348,42 @@ A third way to run **the same v31 pack**: the recurrent-depth adapter from `ales
 
 Details (flags, memory model, our numbers, revert): **`docs/looped-flash-next.md`**.
 
-## Qwen4-35B-A3B lane (`strata-qwen4-35b-a3b` — selectable on :8080 since 2026-12-04)
+## Qwen4-35B-A3B lanes (`qwen4-vk` = max speed, `strata-qwen4-35b-a3b` = :8080 swap)
 
 **Qwen4-35B-A3B** (2026-12-03, Apache-2.0) is the first public model on the
 `qwen4exp` family's small `q4_lite` shape — the same architecture line as our
 Flash-Next lanes (35B/~3.8B active, 40 layers = 3×Gated DeltaNet + 1×Qwen
 Sparse Attention per block, 256 experts top-8+1, the 20B n-gram **engram**
-table, native MTP head, **1M** context, multimodal). We run Unsloth's
-`UD-Q4_K_XL` on **PR Niko1221/Strata#7774** (`saatvik-viniak:qwen4-35b-a3b@ac85058`,
-base = the v0.2.25 tree, engine 0.1.73, `-DSTRATA_GEOMETRY=q4_lite`) — the PR
-is **open**, so this is the only buildable pin; the follow-ups #7782/#7783/#7784
-circle the same base.
+table, native MTP head, **1M** context, multimodal). Two engines share the
+R9700 lease for it; **the fastest fork is `qwen4-vk`, and we run it**.
 
-- **Switch by name on :8080**: `qwen4-35b-a3b-ud-q4_k_xl` (unit
-  `strata-qwen4-35b-a3b`, :8101). Not `wantedBy`; `gpu-mode` stops it with the
-  other engines. Text-only first (`vision = null`).
-- **The run line has three load-bearing quirks** (all from the PR's
+- **`qwen4-vk.service` — the max-speed lane (:8102)**: `harsha-gouru/qwen4-vk`
+  (MIT, pinned `27a2d0dd`, `./qwen4-vk-package.nix`) is a from-scratch C++17 +
+  **Vulkan 1.3** engine (42 SPIR-V Wave64/WMMA shaders, zero ROCm, zero GGUF)
+  measured on this exact card: routed MoE packed to **NVFP4** (16.88 GiB) +
+  per-row FP8 dense, 20.5 GiB engram CPU-mmapped (**0 GiB VRAM**), 262K
+  **lossless FP16 KV**, and RadixArk **DFlash2 K=4** — **147.4 tok/s decode /
+  26.52 GiB / 2.71 s cold load**. K=4 is the binary's `--spec-k` default and
+  `auto` prefers DFlash2 when `dflash2_meta.json` is present, so the max run
+  line is just `systemctl start qwen4-vk`. **Not a :8080 swap entry** (serves
+  `/health` + OpenAI routes, not Strata's `/v1/status`): `127.0.0.1:8102`,
+  `/qwen4-vk/` on the IP vhost, allow-listed `qwen4-vk.ai.chrisdell.info`.
+  `ai.strataEngineUnits` `mkAfter`-joins the gpu-mode stop list; no
+  `wantedBy`; `MESA_VK_DEVICE_SELECT=1002:7551!` pin. Data:
+  `scripts/fetch-qwen4-vk.sh` (official `Qwen/Qwen4-35B-A3B-FP8` 33 shards
+  ~57 GB + `RadixArk/…-Dflash2`, size+sha256 pinned, `REV=HEAD` lesson same
+  as the other fetchers) → `scripts/pack-qwen4-vk.sh` (pack_weights →
+  repack_dense_fp8 → pack_mtp → pack_dflash2 into
+  `/models-nvme/qwen4-vk/models/qwen4-nvfp4-bf16`; the two argparse-less
+  upstream scripts are patched in-tree to read `$QWEN4_VK_MODELS`).
+- **`strata-qwen4-35b-a3b` — the :8080 swap lane (:8101)**: Unsloth's
+  `UD-Q4_K_XL` on **PR Niko1221/Strata#7774** (`saatvik-viniak:qwen4-35b-a3b@ac85058`,
+  base = the v0.2.25 tree, engine 0.1.73, `-DSTRATA_GEOMETRY=q4_lite`) — the PR
+  is **open**, so this was the only buildable pin; the follow-ups #7782/#7783/#7784
+  circle the same base. **Switch by name on :8080**: `qwen4-35b-a3b-ud-q4_k_xl`
+  (id `qwen4-35b-a3b-ud-q4_k_xl`). Text-only (`vision = null`), MTP `--spec 4`
+  (DFlash2-for-Strata is the open follow-up).
+- **The Strata run line has three load-bearing quirks** (all from the PR's
   `docs/QWEN4_35B.md`): `--native` is the **40-block trunk view**
   (`qwen4_split_gguf.py` splits llama.cpp's merged tensors and drops the
   in-file MTP tail — the guard still refuses the raw 41-block file);
@@ -371,19 +391,16 @@ circle the same base.
   added to the dense list and every doubled tensor is refused); `--mtp` is
   the `mtp_qwen4_rt.py` conversion of the published `mtp-Q8_0` sidecar —
   **not** the shared 48-layer `/home/cjdell/Strata/mtp/rt`.
-- **All data on `/models-nvme`** (`/home` is 99 % full):
-  `scripts/fetch-strata-qwen4-35b-a3b.sh` (rev + sha256 pinned) then
-  `scripts/repack-strata-qwen4-35b-a3b.sh` (trunk view + pack +
-  **40×256** profile via `--n-layer 40` + MTP runtime).
+- **All data on `/models-nvme`** (`/home` is 99 % full): Strata side
+  `scripts/fetch-strata-qwen4-35b-a3b.sh` + `repack-strata-qwen4-35b-a3b.sh`
+  (trunk view + pack + **40×256** profile via `--n-layer 40` + MTP runtime).
 - Upstream reference (3× V100): 100–104 tok/s decode, 4.5K tok/s prefill,
   1M-context needle correct at 2,883 tok/s, MTP +15 % chat/+27 % agent.
-  The **`harsha-gouru/qwen4-vk`** Vulkan fork measured **147 tok/s decode /
-  26.5 GiB at 262K FP16 KV on this exact R9700** (NVFP4 experts + DFlash2
-  K=4) — the A/B to beat; DFlash2-for-Qwen4 is the open follow-up.
+  Community R9700/ROCm llama.cpp: 61 tok/s @8K → 37 @262K.
 
 Full deep dive (ecosystem: llama.cpp #33626, Unsloth/ggml quant tables, the
-Strata PR stack, qwen4-vk, R9700 community numbers) + our measurements:
-**`docs/qwen4-35b.md`**.
+Strata PR stack, the qwen4-vk optimization ladder, R9700 community numbers) +
+our measurements: **`docs/qwen4-35b.md`**.
 
 ## DeepSeek-V4.1-Flash-1017 lane (`deepseek.service` — LIVE 2026-12-02)
 
