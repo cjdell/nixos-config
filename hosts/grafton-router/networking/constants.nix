@@ -69,7 +69,7 @@ rec {
   # the AAAA glue from these two constants.
   HACKSPACE_GATEWAY_V6 = "2001:8b0:1d14:225::1";
   DELEGATED_PREFIX = "2a02:8010:6680::/48"; # IPv6 delegated by Zen (PPPoE); see LAN_IPV6_PREFIX
-  DBTHR33_SUBNET = "2a0a:ef40:241::/48";
+  DBTHR33_SUBNET = "2a0a:ef40:277d::/48";
   # dbthr33-server's network — trusted
   # so its direct WireGuard/NAS traffic
   # is accepted (see tailscale-slow.md)

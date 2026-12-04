@@ -27,7 +27,7 @@ All in `hosts/<name>` (directory name == host name == flake attribute), on the
 
 Load-bearing hosts **not** in this flake: **dbthr33-server** (offsite backup
 target — `backup@10.47.35.20:dbthr33/ds-external-backups/grafton` from N100-NAS;
-its `2a0a:ef40:241::/48` is a trusted network in
+its `2a0a:ef40:277d::/48` is a trusted network in
 `hosts/grafton-router/networking/constants.nix`), **inverter-pi** `.30` (the
 `ser2net` Modbus-RTU bridge that `meter-relay-rs` discovers its connections
 through), zigbee `.31`, jk-bms-can `.32`/`.33`, the OpenWrt APs `.2`/`.3`, and
