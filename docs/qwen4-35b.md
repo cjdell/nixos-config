@@ -242,9 +242,12 @@ gives the 147.4 tok/s DFlash2 K=4 path with no flags:
 - **Context 262144 first**: the PR proves 1M lives at `--kv int8
   --kv-resident 20480` (3.09 GiB pinned, no rope flags — the trained window
   IS 1M), so raising the entry's `context` is a one-line follow-up.
-- **Vision**: `vision = null` initially. The Qwen4 mmproj is the same
-  qwen4exp ViT family as Flash-Next's, so pictures later come through the
-  main lane's `strata-vision` via `visionPackage` — no third encoder build.
+- **Vision**: ON since 2026-12-05 (`vision = true` + the lane's own
+  `mmproj-BF16.gguf`, 903 MB — `--extra mmproj` in the fetch script, or the
+  unit's ConditionPathExists fails it inactive). The Qwen4 mmproj is the same
+  qwen4exp ViT family as Flash-Next's, so pictures come through the main
+  lane's `strata-vision` via `visionPackage` — no third encoder build;
+  `gpu = false` (CPU reader) keeps the expert cache untouched.
 
 ## Follow-ups / known unknowns
 

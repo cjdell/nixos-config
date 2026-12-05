@@ -44,10 +44,11 @@
 #
 # WHAT THIS PACKAGE SKIPS vs ./strata-package.nix: the #879 kernel-audit
 # diff (Qwen3.8 grouped-expert files; STRATA_KERNEL_AUDIT=1 from ./strata.nix
-# is simply unread here) and strata-vision — this lane starts text-only.
-# The Qwen4 mmproj-BF16 is the same qwen4exp ViT family as Flash-Next's, so
-# pictures, if wanted later, come from the MAIN lane's strata-vision via
-# `visionPackage` rather than a third encoder build.
+# is simply unread here) and strata-vision — the lane started text-only, and
+# pictures (ON since 2026-12-05 in ./strata.nix) come from the MAIN lane's
+# strata-vision via `visionPackage` rather than a third encoder build. The
+# Qwen4 mmproj-BF16 is the same qwen4exp ViT family as Flash-Next's, so the
+# main lane's reader reads it unchanged.
 #
 # The two fp16-overflow clamps and the retryable-guard rewrite are carried
 # from ./strata-package.nix VERBATIM (as in ./strata-looped-package.nix):

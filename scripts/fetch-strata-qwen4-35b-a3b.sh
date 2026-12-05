@@ -32,10 +32,12 @@
 # `--rev <sha>` re-pins it once the tree settles; the sha256 pins are the
 # real integrity gate.
 #
-# NOT fetched by default: mmproj-BF16.gguf (903 MB, --extra mmproj) — the lane
-# starts text-only (vision = null in strata.nix); the file is the same
-# qwen4exp ViT family as Flash-Next's, so when pictures come back it goes
-# through the main lane's strata-vision. engram-*-Q8_0/IQ4_NL/BF16 standalone
+# NOT fetched by default: mmproj-BF16.gguf (903 MB, --extra mmproj) — the
+# lane started text-only; VISION IS ON since 2026-12-05 (vision = true in
+# strata.nix), so a from-scratch deploy needs `--extra mmproj` or the unit's
+# ConditionPathExists fails it inactive. The file is the same qwen4exp ViT
+# family as Flash-Next's, so it goes through the main lane's strata-vision.
+# engram-*-Q8_0/IQ4_NL/BF16 standalone
 # tables (the .gguf_file variants) are for llama.cpp's -ot per_layer_token_embd
 # path, not this engine — --ple-gguf reads shard 2.
 #

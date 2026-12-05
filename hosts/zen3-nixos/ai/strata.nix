@@ -629,9 +629,14 @@ let
     #   scripts/repack-strata-qwen4-35b-a3b.sh   # trunk view + pack + profile + MTP runtime
     # vramMinFor keeps the family-one 30,000 MiB floor: expert-cache auto
     # wants the whole card (the 5090 run held all 10,240 experts resident).
-    # `vision = null`: the lane starts text-only (the Qwen4 mmproj is the same
-    # qwen4exp ViT family, so pictures, later, go through the main lane's
-    # strata-vision via `visionPackage` — no third encoder build).
+    # VISION ON 2026-12-05: the lane started text-only (`vision = null`);
+    # pictures now run through the MAIN lane's strata-vision (the default
+    # `visionPackage` — the Qwen4 mmproj is the same qwen4exp ViT family, so
+    # no third encoder build) with the lane's OWN mmproj, fetched by
+    # scripts/fetch-strata-qwen4-35b-a3b.sh --extra mmproj. The vision
+    # section hardcodes gpu = false (CPU reader), so --vision allocates only
+    # the M-RoPE table and the expert cache is untouched; a missing mmproj is
+    # a ConditionPathExists failure (it is in preconditions), not a flap.
     qwen4-35b-a3b = rec {
       selectable = true;
       package = strataQ4;
@@ -646,7 +651,11 @@ let
       # The mtp_qwen4_rt.py conversion of the published Q8_0 sidecar — NOT
       # the shared /home/cjdell/Strata/mtp/rt (48-layer Flash-Next layout).
       mtpDir = "${packDir}/mtp/rt";
-      vision = null;
+      # The lane's OWN mmproj — NOT mmprojDefault (that is Flash-Next's ISTA
+      # encoder); same qwen4exp ViT family, so the main lane's strata-vision
+      # reads it unchanged.
+      mmproj = "${ggufDir}/mmproj-BF16.gguf";
+      vision = true;
       # Upstream's own model_name form (bench configs: "qwen4-35b-a3b-ud-q4_k_m");
       # ours names the UD-Q4_K_XL file it actually reads. Nothing parses the
       # string (own_path_fit only matches "qwen3.6-35b-a3b-", DFlash2 rejects
@@ -660,13 +669,15 @@ let
         nativeGguf
         # The PR's run line: keep 512 MiB off the card's edge for the
         # prompt-path head (serve's own 700 MiB reserve is gated on
-        # vision gpu=true, which this text-only lane does not have).
+        # vision gpu=true, which this lane does not have — the vision
+        # section hardcodes gpu = false).
         "--vram-reserve-mib"
         "512"
       ];
       preconditions = [
         nativeGguf
         pleGguf
+        mmproj
         "${packDir}/index.txt"
         "${packDir}/tokenizer/vocab.json"
         profile
