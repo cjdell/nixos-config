@@ -24,12 +24,16 @@ weights must read from the WD_BLACK.
   140G used, 732G free. Old p3 deleted and p4 grown rightward.**
 - Kernel device names swapped again on the gen-448 boot: **WD_BLACK = `nvme1n1`**,
   **Crucial P3 = `nvme0n1`**. Everything is by UUID.
-- **Phase C in progress:** `/models-nvme` (420G) is being copied from the P3
-  (`nvme0n1p1`, mounted at `/mnt/old-models-nvme`) to the fast root; log
-  `/var/log/storage-migration/copy-models-nvme.log`, unit `copy-models-nvme`.
-- `hosts/zen3-nixos/ai/deepseek.nix` no longer declares the `/models-nvme` mount.
-- Next after the copy: `~/Models` → `/models/cjdell-Models`, symlink it plus
-  `sd-models`, move Inkling into it, rebuild, then Phase D.
+- **Phase C complete:** `/models-nvme` (420G) copied to the fast root and verified;
+  `~/Models` → `/models/cjdell-Models` (147G incl. Inkling); `/home/cjdell/Models`
+  and `/home/cjdell/sd-models` are now symlinks into the fast root. Generation
+  449 is active; `/etc/fstab` no longer has `/models-nvme`.
+- **Phase D in progress:** new home filesystem on P3 p1 (430.6G front extent),
+  UUID `9d691584-472a-4954-b97d-8e4a4e173df1`, mounted `/mnt/newhome`; rsync
+  `/home/` → it (unit `copy-home-slow`, log `copy-home-slow.log`). Old p2 home
+  (`da680f9a`) is still mounted at `/home` and remains the fallback.
+- `podman-recallium` is failing only because its image was deleted in the cleanup;
+  re-pull `docker.io/recalliumai/recallium:latest` after the migration.
 - Host `zen3-nixos` (`192.168.49.50`), repo `/home/cjdell/nixos-config`.
 - Fast disk `nvme0n1`:
   - p1 BIOS-boot 1M (2048–4095); p2 ESP 548M `F281-1075` (4096–1126399)
@@ -107,24 +111,25 @@ rebuild the slow disk. Every copy is disk-local.
 
 - [x] C.1 Stopped AI units; `umount /models-nvme`; P3 p1 mounted at
       `/mnt/old-models-nvme`
-- [ ] C.2 `rsync -aHAX --numeric-ids /mnt/old-models-nvme/ /models-nvme/` (running)
-- [ ] C.3 Remove the `/models-nvme` `fileSystems` entry in
-      `hosts/zen3-nixos/ai/deepseek.nix`; keep the path as a directory
-- [ ] C.4 `rsync -aHAX --numeric-ids /home/cjdell/Models/ /models/cjdell-Models/`
-- [ ] C.5 `ln -s /models/cjdell-Models /home/cjdell/Models` (after removing the
-      real dir); `ln -s /models/sd-models /home/cjdell/sd-models`
-- [ ] C.6 `nixos-rebuild switch`; verify models are readable from the fast root
+- [x] C.2 Copied `/models-nvme` → fast root (450.6G, exit 0, metadata verify silent)
+- [x] C.3 Removed the `/models-nvme` `fileSystems` entry from `ai/deepseek.nix`
+- [x] C.4 Copied `~/Models` → `/models/cjdell-Models` (117G, 4m09s, 470 MB/s);
+      moved `Inkling-2-Mini-GGUF` under it
+- [x] C.5 Symlinked `/home/cjdell/Models` → `/models/cjdell-Models` and
+      `/home/cjdell/sd-models` → `/models/sd-models`; paths resolve
+- [x] C.6 `nixos-rebuild switch` → generation 449; `/models-nvme` is a plain dir
 
 ### Phase D — slow disk → one `/home`
 
-- [ ] D.1 Delete p1 (`/models-nvme` now copied); `sgdisk --delete=1 /dev/nvme1n1`
-- [ ] D.2 Create the new front partition: `sgdisk --new=1:2048:903061055
-      --typecode=1:8300 --change-name=1:home /dev/nvme1n1`; `partx -a`
-- [ ] D.3 `mkfs.ext4 -L home /dev/nvme1n1p1`; record UUID; mount at `/mnt/newhome`
-- [ ] D.4 `rsync -aHAX --numeric-ids /home/ /mnt/newhome/`; verify
-- [ ] D.5 `hardware-configuration.nix`: `/home` → new UUID; `nixos-rebuild boot`; reboot
-- [ ] D.6 Verify `/home` = `nvme1n1p1`; then `umount` old p2, `sgdisk --delete=2`,
-      `growpart /dev/nvme1n1 1`, `resize2fs`; verify `/home` ≈ 931G
+- [x] D.1 Deleted p1 (`/models-nvme` copied to the fast root)
+- [x] D.2 Created the new front partition `1:2048:903061055` (named `home`)
+- [x] D.3 `mkfs.ext4 -L home` → UUID `9d691584-472a-4954-b97d-8e4a4e173df1`;
+      mounted `/mnt/newhome`
+- [ ] D.4 `rsync /home/ /mnt/newhome/` (running); verify
+- [ ] D.5 `hardware-configuration.nix`: `/home` → `9d691584…`; `nixos-rebuild boot`; reboot
+- [ ] D.6 Verify `/home` = the new p1; then `umount` old p2, delete p2,
+      `echo ',+' | sfdisk --force --no-reread -N 1 /dev/nvme0n1`, `partx -u`,
+      `resize2fs`; verify `/home` ≈ 931G
 
 ### Phase E — verify and retire
 

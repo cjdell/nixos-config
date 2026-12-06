@@ -89,11 +89,11 @@
   # never touched; the partition has been recreated as nvme0n1p4 with the
   # same fs UUID.  The home-slow copy on the second SSD (UUID
   # da680f9a-cfcd-4709-acbb-3770f0ebf368) is a fallback copy, not /home.
-  # Interim home during the 2026-12-06 single-partition migration: the p2
-  # backup on the slow P3 (docs/storage-migration-2026-12-06.md, Phase A).
-  # Becomes the new single-partition /home on the slow disk in Phase D.
+  # Single-partition /home on the slow P3 (the whole 931G after Phase D grows
+  # it rightward). Interim p2 home was da680f9a; this is the front 430.6G
+  # partition, docs/storage-migration-2026-12-06.md.
   fileSystems."/home" = {
-    device = "/dev/disk/by-uuid/da680f9a-cfcd-4709-acbb-3770f0ebf368";
+    device = "/dev/disk/by-uuid/9d691584-472a-4954-b97d-8e4a4e173df1";
     fsType = "ext4";
   };
 
