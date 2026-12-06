@@ -134,10 +134,18 @@ let
     # watts, but the breaker carries the AC side, which runs higher than the
     # command — conversion loss (~8 %) plus each unit's AC idle draw sit on top.
     # The first cut at 7000 W still tripped on 2026-12-03/04 (commanded 7000 W ≈
-    # 7.6–8 kW AC ≈ 33–35 A). 6500 W commanded ≈ 7.0–7.2 kW AC ≈ ~31 A, under the
-    # 7.36 kW rating. Raising it again is a one-line change; watch the night
+    # 7.6–8 kW AC ≈ 33–35 A).
+    #
+    # 6000, not 6500: 6500 W commanded ≈ 7.0–7.2 kW AC ≈ ~31 A tripped *again*
+    # on 2026-12-05/06, on a Go charge that ran the whole window at the cap.
+    # ~31 A is under the 7.36 kW rating but a thin margin for a *thermal* MCB
+    # held there for hours — its non-trip current is 1.13 × In ≈ 36 A, so a
+    # warm bimetal near 31 A for 4 h is inside the trip curve's tolerance, and
+    # any coincident house load rides on top of it. 6000 W commanded ≈ 6.5–6.6
+    # kW AC ≈ ~28–29 A: a real margin under the rating, still above any single
+    # Solis's rating. Raising it again is a one-line change; watch the night
     # charge (the AC import peak) before lifting it further.
-    MR_MAX_AC_POWER = "6500";
+    MR_MAX_AC_POWER = "6000";
 
     # --- Tariff (the Home Assistant energy dashboard's price entities) ------
     # The relay publishes the live import price and this export price as
