@@ -81,10 +81,13 @@
     ];
   };
 
-  fileSystems."/home" = {
-    device = "/dev/disk/by-uuid/a4284946-7e9b-4bcf-a94a-fa3e5a19e283";
-    fsType = "ext4";
-  };
+  # /home moved to the second SSD (Crucial P3, partition 2, label home-slow)
+  # on 2026-12-06 - the new fs UUID goes here once the resize-once run boots
+  # and the copy is verified (fill in after `blkid -L home-slow`).
+  # fileSystems."/home" =
+  #   { device = "/dev/disk/by-uuid/<NEW-HOME-SLOW-UUID>";
+  #     fsType = "ext4";
+  #   };
 
   # fileSystems."/ds-public" =
   #   { device = "192.168.49.11:/sas-16tb/ds-public";

@@ -1,23 +1,24 @@
-# One-time partition resize for zen3-nixos.
+# One-time partition resize for zen3-nixos — SECOND RUN (2026-12-06).
 #
-# !! DISABLED / COMPLETED on 2026-08-14: the resize ran successfully
-# !! (/ 181G -> 250G, /home 750G -> ~681G). The import in default.nix is
-# !! commented out. This file is kept as documentation and for possible
-# !! reuse (update the geometry constants + run the arming steps below).
-# !! Full write-up: docs/resize-once.md
-#
-# Goal: grow the root partition (WD_BLACK SN770 1TB) from 181G to 250G,
-# taking the space from /home (750G -> ~681G).
+# !! ARMED for 2026-12-06: grow / (WD_BLACK SN770 p3) from 250G to the FULL
+# !! 930G of the disk by deleting /home (p5), whose data was copied directly
+# !! to the second SSD (Crucial P3, new partition 2, fs label home-slow).
+# !! First run (2026-08-14: / 181G -> 250G) post-mortem: docs/resize-once.md
+# !!
+# Goal: / = p3 spanning 1126400..1953525134 (~930G); p5 deleted; /home is
+# now a partition on the OTHER disk (mounted by its new fs UUID from
+# hardware-configuration.nix). The model sets (~/Models dirs, sd-models,
+# mtp-heads, /models-nvme contents) live on / under /models.
 #
 # Why an initrd service? The root partition is the LAST partition on the
-# disk, so growing it requires moving its start point ~69G to the left,
+# disk, so growing it requires moving its start point ~296G to the left,
 # i.e. physically relocating the root filesystem. That can never happen
 # while / is mounted (stage 2), so this runs as a one-shot systemd service
-# inside the *initrd* (stage 1), before / or /home is mounted.
+# inside the *initrd* (stage 1), before / is mounted.
 #
 # Arming (one time, run as root on zen3-nixos):
 #   sudo nixos-rebuild switch --flake . --max-jobs 1
-#   sudo nixos-confirm              # autoRollback host - mandatory!
+#   (no nixos-confirm: autoRollback is commented out on this host)
 #   sudo touch /resize-once.flag
 #   sudo reboot
 #
@@ -31,16 +32,14 @@
 # records why. On failure during the move the machine powers off (do not
 # boot a half-moved root).
 #
-# Devices are resolved by fs UUID (never by /dev/nvmeXn1Y paths): this host
+# Devices are resolved by fs UUID (never by /dev/nvmeXnY paths): this host
 # has two NVMe drives whose kernel names swap between boots (observed: the
 # WD Black has been both nvme0n1 and nvme1n1), so path-based references are
-# not stable.
-#
-# fs UUIDs are preserved throughout (nothing is reformatted), so NixOS keeps
-# mounting / and /home by UUID with no config changes.
+# not stable. The root fs UUID is preserved (nothing is reformatted), so
+# NixOS keeps mounting / by UUID with no config changes.
 #
 # Preflight (read-only, run before arming):
-#   scripts/check-resize-once.sh
+#   sudo scripts/check-resize-once.sh
 #
 # Verification after reboot:
 #   cat /resize-once.log && lsblk && df -h /
@@ -50,7 +49,7 @@
 
 {
   boot.initrd.systemd.services.resize-once = {
-    description = "One-time root resize: shrink /home and grow / to 250G";
+    description = "One-time root resize: delete /home (p5) and grow / to the full disk";
     wantedBy = [ "initrd.target" ];
     before = [ "sysroot.mount" ];
     enableStrictShellChecks = false;
@@ -69,24 +68,20 @@
       ROOT_UUID=4424123b-847e-4379-b505-520c85e522dd
       HOME_UUID=a4284946-7e9b-4bcf-a94a-fa3e5a19e283
       PART3_GUID=b97cf146-7932-40e0-89a0-39dce773fb2a
-      PART5_GUID=1d9d255b-4b3c-4440-9333-4810b7206f86
 
       # expected current geometry (sectors)
       EXPECT_DISK_SIZE=1953525168
-      EXPECT_P3_START=1573990400
-      EXPECT_P3_SIZE=379534735
+      EXPECT_P3_START=1429237760
+      EXPECT_P3_SIZE=524287375
       EXPECT_P5_START=1126400
-      EXPECT_P5_SIZE=1572864000
+      EXPECT_P5_SIZE=1428111360
 
-      # target geometry (sectors): / grows to 250G, /home shrinks to ~681G
-      NEW_P5_END=1429237759
-      NEW_P3_START=1429237760
+      # target geometry (sectors): p3 takes the whole tail of the disk
+      NEW_P3_START=1126400
       NEW_P3_END=1953525134
-      # /home target size in 4K blocks (1428111360 sectors / 8)
-      P5_BLOCKS=178513920
       # dd offsets in 4K blocks for the root fs image move
-      DD_SKIP=196748800   # 1573990400 / 8
-      DD_SEEK=178654720   # 1429237760 / 8
+      DD_SKIP=178654720    # 1429237760 / 8
+      DD_SEEK=140800       # 1126400 / 8
 
       # flag/log live at the root of the root fs, read/written via debugfs
       FLAG_PATH=/resize-once.flag
@@ -149,7 +144,7 @@
       fi
 
       : > "$LOG"
-      log "=== resize-once start ==="
+      log "=== resize-once start (2026-12-06 run) ==="
       debugfs -w -R "rm $FLAG_PATH" "$P3" >/dev/null 2>&1 || abort "failed to remove flag"
       save_log
 
@@ -174,20 +169,14 @@
       log "geometry checks passed"
 
       # ---------------------------------------------------------------------
-      # 4. Phase 0: shrink /home (p5). A failure here leaves the system
-      #    bootable, so we abort (continue booting) instead of powering off.
+      # 4. Phase 0: delete /home (p5). Its data already lives on the second
+      #    SSD (rsync verified). A failure here leaves the system bootable,
+      #    so we abort (continue booting) instead of powering off.
       # ---------------------------------------------------------------------
-      log "e2fsck -fy $P5"
-      e2fsck -fy "$P5" >> "$LOG" 2>&1 || abort "e2fsck failed on $P5"
-      log "resize2fs $P5 -> $P5_BLOCKS 4K blocks"
-      resize2fs "$P5" "$P5_BLOCKS" >> "$LOG" 2>&1 || abort "resize2fs failed on $P5"
-
-      log "shrinking partition p$P5_NUM (end sector -> $NEW_P5_END)"
-      sgdisk --delete=$P5_NUM --new=$P5_NUM:1126400:$NEW_P5_END \
-        --partition-guid=$P5_NUM:$PART5_GUID \
-        --change-name=$P5_NUM:'Linux filesystem' "$DISK" >> "$LOG" 2>&1 || abort "sgdisk failed shrinking p5"
-      blockdev --rereadpt "$DISK" >> "$LOG" 2>&1 || abort "rereadpt failed after p5 shrink"
-      log "p5 shrunk"
+      log "deleting partition p$P5_NUM (/home, data already copied to the second SSD)"
+      sgdisk --delete=$P5_NUM "$DISK" >> "$LOG" 2>&1 || abort "sgdisk failed deleting p5"
+      blockdev --rereadpt "$DISK" >> "$LOG" 2>&1 || abort "rereadpt failed after p5 delete"
+      log "p5 deleted"
       save_log
 
       # ---------------------------------------------------------------------
@@ -223,7 +212,7 @@
       done
       [ -b "$P3" ] || fatal "block device $P3 missing after rereadpt"
 
-      log "growing root fs to fill the 250G partition"
+      log "growing root fs to fill the ~930G partition"
       e2fsck -fy "$P3" >> "$LOG" 2>&1 || fatal "e2fsck failed on moved $P3"
       resize2fs "$P3" >> "$LOG" 2>&1 || fatal "resize2fs grow failed on $P3"
       e2fsck -fy "$P3" >> "$LOG" 2>&1 || fatal "final e2fsck failed on $P3"
