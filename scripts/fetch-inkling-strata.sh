@@ -57,7 +57,7 @@
 #   scripts/fetch-inkling-strata.sh --check      # verify on disk, no network
 set -euo pipefail
 
-OUT=/home/cjdell/Models/Inkling-2-Mini-GGUF
+OUT=/models/Inkling-2-Mini-GGUF
 PACK_BASE="https://huggingface.co/strata-engine/Inkling-2-Mini-Strata/resolve/5623ceb47d7a01db827460ce1c23e7818a75661b"
 DFLASH2_BASE="https://huggingface.co/strata-engine/Inkling-2-Mini-DFlash2/resolve/04ecd36faef74e696f0a7b6b3c119264442a6234"
 

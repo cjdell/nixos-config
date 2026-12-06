@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fetch the Flux-schnell weights for the sd-server service
-# (hosts/zen3-nixos/ai/sd-server.nix) into /home/cjdell/sd-models.
+# (hosts/zen3-nixos/ai/sd-server.nix) into /models/sd-models.
 #
 # Sizes + sha256s are the LFS pointers of the HF files as verified
 # 2026-11-06. curl -C - resumes a partial download; a wrong-size or
@@ -10,7 +10,7 @@
 #   ./scripts/fetch-flux-schnell.sh --check   # verify only, download nothing
 set -euo pipefail
 
-DEST="${FLUX_DEST:-/home/cjdell/sd-models}"
+DEST="${FLUX_DEST:-/models/sd-models}"
 CHECK_ONLY=0
 [ "${1:-}" = "--check" ] && CHECK_ONLY=1
 

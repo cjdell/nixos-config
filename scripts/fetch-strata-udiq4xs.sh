@@ -18,7 +18,7 @@ set -euo pipefail
 
 REV=38bb39ee97821de2c9009abb7e93950eec396e66
 BASE="https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF/resolve/$REV/UD-IQ4_XS"
-OUT=/home/cjdell/Models/Qwen3.8-Flash-Next-UD-IQ4_XS-GGUF
+OUT=/models/Qwen3.8-Flash-Next-UD-IQ4_XS-GGUF
 
 # name bytes sha256  (setup.py UNSLOTH_IQ4_XS_SHARDS)
 MANIFEST=$(cat <<'MANIFEST'

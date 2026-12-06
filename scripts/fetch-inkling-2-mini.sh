@@ -45,7 +45,7 @@ set -euo pipefail
 
 REV=13bbdd720e18cf4e6be1d955f4db7b80446dde12
 BASE="https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/resolve/$REV"
-OUT=/home/cjdell/Models/Inkling-2-Mini-GGUF
+OUT=/models/Inkling-2-Mini-GGUF
 
 # dest name -> "bytes sha256 upstream-path"
 # (sha256 = the LFS oid of the pinned revision's file, i.e. the real content hash)

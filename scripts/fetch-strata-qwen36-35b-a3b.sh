@@ -56,7 +56,7 @@ set -euo pipefail
 
 REV=5bc3e238d916f48a861bac2f8a1990a0e9b7e98d
 BASE="https://huggingface.co/unsloth/Qwen3.6-35B-A3B-MTP-GGUF/resolve/$REV"
-OUT=/home/cjdell/Models/Qwen3.6-35B-A3B-MTP-GGUF
+OUT=/models/Qwen3.6-35B-A3B-MTP-GGUF
 
 # name -> "bytes sha256"  (first block: setup.py QWEN36_FILES; the rest: the
 # HF LFS oids at the SAME revision, which reproduce those two hashes exactly,

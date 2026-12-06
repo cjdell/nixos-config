@@ -33,9 +33,9 @@ esac
 MODELS=("$@")
 if [ ${#MODELS[@]} -eq 0 ]; then
   MODELS=(
-    /home/cjdell/Models/Qwen3.8-27B-UD-Q4_K_XL.gguf
-    /home/cjdell/Models/Qwen3-Coder-REAP-25B-A3B-Rust-Q4_K_M.gguf
-    /home/cjdell/Models/Qwen3-8B-Q8_0.gguf
+    /models/Qwen3.8-27B-UD-Q4_K_XL.gguf
+    /models/Qwen3-Coder-REAP-25B-A3B-Rust-Q4_K_M.gguf
+    /models/Qwen3-8B-Q8_0.gguf
   )
 fi
 

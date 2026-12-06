@@ -43,7 +43,7 @@
 # mismatch, like the other partners.
 
 let
-  models = "/home/cjdell/Models";
+  models = "/models";
   model = "${models}/Qwen3.8-27B-UD-Q5_K_XL.gguf";
   mtp = "${models}/mtp-Qwen3.8-27B-Q4_0.gguf";
   port = 8095; # engine slots: 8091 strata, 8092 coder, 8093 q36, 8094 inkling, 8095 qwen27b

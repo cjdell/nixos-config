@@ -105,7 +105,7 @@ let
 
   # Model layout. The GGUFs stay where they were downloaded (~/Models); only
   # the hand-prepared pack and MTP runtime live under modelDir.
-  modelDir = "/home/cjdell/Strata";
+  modelDir = "/models/Strata";
   mtpDir = "${modelDir}/mtp/rt";
 
   # The Looped Qwen3.8-Flash-Next adapter (./strata-looped-package.nix lane),
@@ -167,7 +167,7 @@ let
       # The 0.2.21 build, engine 0.1.67: the only one of the three with --kv.
       package = strataQ36;
       engineBin = "strata-q36";
-      ggufDir = "/home/cjdell/Models/Qwen3.6-35B-A3B-MTP-GGUF";
+      ggufDir = "/models/Qwen3.6-35B-A3B-MTP-GGUF";
       # The tokenizer pack is size-agnostic (scripts/repack-strata-qwen36-35b-a3b.sh
       # extracts it; only the repack script ever reads the GGUF), so these lanes
       # reuse the 128K entry's pack rather than making another copy.
@@ -240,10 +240,10 @@ let
     # GSQ-RCO IQ3_S (3.50 bpw), two shards: shard 1 experts/dense, shard 2 the
     # PLE table (byte-identical across every GSQ-RCO quant, hardlinked).
     iq3s = {
-      ggufDir = "/home/cjdell/Models/Qwen3.8-Flash-Next-GSQ-RCO-GGUF";
+      ggufDir = "/models/Qwen3.8-Flash-Next-GSQ-RCO-GGUF";
       packDir = "${modelDir}/pack/iq3s";
-      nativeGguf = "/home/cjdell/Models/Qwen3.8-Flash-Next-GSQ-RCO-GGUF/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf";
-      pleGguf = "/home/cjdell/Models/Qwen3.8-Flash-Next-GSQ-RCO-GGUF/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00002-of-00002.gguf";
+      nativeGguf = "/models/Qwen3.8-Flash-Next-GSQ-RCO-GGUF/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf";
+      pleGguf = "/models/Qwen3.8-Flash-Next-GSQ-RCO-GGUF/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00002-of-00002.gguf";
       modelName = "qwen3.8-flash-next-iq3s";
       extraArgs = [ ];
     };
@@ -261,9 +261,9 @@ let
     # Without the flag the engine would try to hold all 55.4 GiB in its own
     # arena and the box OOMs; the flag is what makes the pack runnable here.
     ud-iq4-xs = {
-      ggufDir = "/home/cjdell/Models/Qwen3.8-Flash-Next-UD-IQ4_XS-GGUF";
+      ggufDir = "/models/Qwen3.8-Flash-Next-UD-IQ4_XS-GGUF";
       packDir = "${modelDir}/pack/ud-iq4-xs";
-      nativeGguf = "/home/cjdell/Models/Qwen3.8-Flash-Next-UD-IQ4_XS-GGUF/Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00003.gguf";
+      nativeGguf = "/models/Qwen3.8-Flash-Next-UD-IQ4_XS-GGUF/Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00003.gguf";
       pleGguf = null;
       # The "-unsloth-" marker is load-bearing since 2026-11-04: DFlash2's gate
       # (strata_control/drafting.py _SUPPORTED_NAME) accepts only
@@ -297,9 +297,9 @@ let
     # broken", and check before raising the budget further.
     ud-iq4-xs-v31 = {
       selectable = true; # in the strata-swap table (see the swap block below)
-      ggufDir = "/home/cjdell/Models/Qwen3.8-Flash-Next-UD-IQ4_XS-v31-GGUF";
+      ggufDir = "/models/Qwen3.8-Flash-Next-UD-IQ4_XS-v31-GGUF";
       packDir = "${modelDir}/pack/ud-iq4-xs-v31";
-      nativeGguf = "/home/cjdell/Models/Qwen3.8-Flash-Next-UD-IQ4_XS-v31-GGUF/Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004.gguf";
+      nativeGguf = "/models/Qwen3.8-Flash-Next-UD-IQ4_XS-v31-GGUF/Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004.gguf";
       pleGguf = null;
       # "-unsloth-" keeps the DFlash2 name gate (see the entry above); the
       # "-v31" tail stays inside its [a-z0-9._-]+ character class.
@@ -349,7 +349,7 @@ let
       # The fork build: engine AND its paired serve (the --loop-* whitelist).
       package = strataLooped;
       port = 8100; # hand-picked, see the roster in the qwen36_v221 comment
-      ggufDir = "/home/cjdell/Models/Qwen3.8-Flash-Next-UD-IQ4_XS-v31-GGUF";
+      ggufDir = "/models/Qwen3.8-Flash-Next-UD-IQ4_XS-v31-GGUF";
       # The same pack, tokenizer and expert profile as the primary v31 run:
       # the adapter changes the compute graph, not the weights.
       packDir = "${modelDir}/pack/ud-iq4-xs-v31";
@@ -414,7 +414,7 @@ let
     # that flag is for Unsloth files' Q8_0 dense side, not this recipe).
     coder-iq1m = rec {
       selectable = true;
-      ggufDir = "/home/cjdell/Models/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF";
+      ggufDir = "/models/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF";
       packDir = "${modelDir}/pack/coder-iq1m";
       nativeGguf = "${ggufDir}/Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00001-of-00002.gguf";
       pleGguf = "${ggufDir}/Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00002-of-00002.gguf";
@@ -480,7 +480,7 @@ let
       # 8091 primary, 8092 coder, 8093 here, 8094 inkling, 8095 qwen27b,
       # 8096/8097 the 256K lanes.
       port = 8093;
-      ggufDir = "/home/cjdell/Models/Qwen3.6-35B-A3B-MTP-GGUF";
+      ggufDir = "/models/Qwen3.6-35B-A3B-MTP-GGUF";
       packDir = "${modelDir}/pack/qwen36-ud-q4-k-xl"; # tokenizer ONLY (strata_tokenizer.py)
       nativeGguf = "${ggufDir}/Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf";
       pleGguf = null;
@@ -571,7 +571,7 @@ let
       width = "fp8";
       port = 8099;
       maxContext = 131072;
-      mmprojFile = "/home/cjdell/Models/Qwen3.6-35B-A3B-MTP-GGUF/mmproj-F16.gguf";
+      mmprojFile = "/models/Qwen3.6-35B-A3B-MTP-GGUF/mmproj-F16.gguf";
       # NOT "fp8": that would be the 256K fp8 entry's id, and the swap table
       # routes by id (the assert in swapConfig is what caught this).
       suffix = "128k-fp8";
@@ -649,7 +649,7 @@ let
       # expertProfileFor passes it through, see its comment).
       profile = "${packDir}/expert-profile.bin";
       # The mtp_qwen4_rt.py conversion of the published Q8_0 sidecar — NOT
-      # the shared /home/cjdell/Strata/mtp/rt (48-layer Flash-Next layout).
+      # the shared /models/Strata/mtp/rt (48-layer Flash-Next layout).
       mtpDir = "${packDir}/mtp/rt";
       # The lane's OWN mmproj — NOT mmprojDefault (that is Flash-Next's ISTA
       # encoder); same qwen4exp ViT family, so the main lane's strata-vision
@@ -798,7 +798,7 @@ let
   # family names its own (m.mmproj): Qwen3.6-35B-A3B's is Unsloth's
   # mmproj-F16.gguf, the same qwen3vl_merger projector family, fetched by
   # scripts/fetch-strata-qwen36-35b-a3b.sh.
-  mmprojDefault = "/home/cjdell/Models/mmproj-Qwen3.8-Flash-Next-BF16.gguf";
+  mmprojDefault = "/models/mmproj-Qwen3.8-Flash-Next-BF16.gguf";
   mmproj = m.mmproj or mmprojDefault;
 
   # 262144 = the model's native trained window. REVERTED from 393216 on
@@ -979,7 +979,7 @@ let
     exe = "${mm.package or strata}/bin/${mm.engineBin or "strata"}";
     args = engineArgsFor mm;
     # Drafting. 0.2.10 made DFlash2 (incoai's block drafter, packed under
-    # /home/cjdell/Strata/dflash2/ by drafting_fetch.ensure() from pinned
+    # /models/Strata/dflash2/ by drafting_fetch.ensure() from pinned
     # safetensors - pack sha checked against upstream's PINNED bytes) the Auto
     # pick for Qwen3.8 on HIP; "mtp" was the 0.2.7.1-era behaviour and the
     # A/B baseline (MTP: 48-66 tok/s decode on real 250 K traffic, 68.7 % draft

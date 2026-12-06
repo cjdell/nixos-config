@@ -32,8 +32,8 @@
 set -euo pipefail
 
 FLAKE=/home/cjdell/nixos-config
-GGUF_DIR=/home/cjdell/Models/Qwen3.8-Flash-Next-UD-IQ4_XS-v31-GGUF
-OUT=/home/cjdell/Strata/pack/ud-iq4-xs-v31
+GGUF_DIR=/models/Qwen3.8-Flash-Next-UD-IQ4_XS-v31-GGUF
+OUT=/models/Strata/pack/ud-iq4-xs-v31
 SHARD1=$GGUF_DIR/Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004.gguf
 # The llama.cpp rev the strata package pins (strata-package.nix, setup.py's
 # ggml pin) - same commit as the old udiq4xs repack: the 0.2.11 bump did NOT

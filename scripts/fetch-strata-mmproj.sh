@@ -28,7 +28,7 @@ set -euo pipefail
 
 REV=ed59f92082b1e93c0e96d60a8b11aab089b52f09      # setup.py HF_REVISIONS, 2026-09-29
 BASE="https://huggingface.co/ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF/resolve/$REV"
-OUT=/home/cjdell/Models
+OUT=/models
 
 FILE=mmproj-Qwen3.8-Flash-Next-BF16.gguf
 BYTES=907543008

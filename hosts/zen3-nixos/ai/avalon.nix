@@ -24,7 +24,7 @@
 #
 #   scripts/fetch-avalon-model.sh    # ~89 GiB, size + sha256 pinned, resumable
 #
-# into /home/cjdell/Models/Qwen3.8-Flash-Next-Avalon-GGUF: the 33 IQ3_KS-hybrid
+# into /models/Qwen3.8-Flash-Next-Avalon-GGUF: the 33 IQ3_KS-hybrid
 # shards (the GGUF llama-server opens is shard 1; it finds the rest by name),
 # the MTP draft head under MTP/, and moe-cache-ranking.bin (the expert
 # pre-ranking the cache is prefilled from). ConditionPathExists refuses to
@@ -75,7 +75,7 @@ let
     avalonSrc = inputs.avalon;
   };
 
-  modelDir = "/home/cjdell/Models/Qwen3.8-Flash-Next-Avalon-GGUF";
+  modelDir = "/models/Qwen3.8-Flash-Next-Avalon-GGUF";
   gguf = "${modelDir}/Qwen3.8-Flash-Next-Avalon-IQ3KS-00001-of-00033.gguf";
   mtpHead = "${modelDir}/MTP/mtp-Qwen3.8-Flash-Next-shared-IQ3K-IQ4NL-FR65k.gguf";
   expertRanking = "${modelDir}/moe-cache-ranking.bin";
@@ -96,7 +96,7 @@ let
   # NOTE: the flag is unconditional, so deleting this file WITHOUT removing the
   # flag below takes the whole service down at load (llama.cpp exits on a
   # missing --mmproj, and Restart=on-failure loops).
-  mmproj = "/home/cjdell/Models/mmproj-Qwen3.8-Flash-Next-BF16.gguf";
+  mmproj = "/models/mmproj-Qwen3.8-Flash-Next-BF16.gguf";
 
   avalonRootLocation = {
     proxyPass = "http://127.0.0.1:8080";

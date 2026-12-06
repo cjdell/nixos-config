@@ -22,7 +22,7 @@
 # experts/dense, shard 2 the per_layer_token_embd table (in the packer's
 # NOT_IN_PACK, stays in the GGUF; strata.nix passes it to the engine as
 # --ple-gguf).  The pack carries index + dense tensors + TOKENIZER (~1.5 GB);
-# the MTP draft runtime the live setup already has at /home/cjdell/Strata/mtp/rt
+# the MTP draft runtime the live setup already has at /models/Strata/mtp/rt
 # serves the Coder too — pruning removed routed experts, never the draft head,
 # and the GSQ-RCO files never shipped MTP tensors anyway (the runtime was
 # packed from the BF16 original).  DFlash2 does NOT apply to the Coder
@@ -39,8 +39,8 @@
 set -euo pipefail
 
 FLAKE=/home/cjdell/nixos-config
-GGUF_DIR=/home/cjdell/Models/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF
-OUT=/home/cjdell/Strata/pack/coder-iq1m
+GGUF_DIR=/models/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF
+OUT=/models/Strata/pack/coder-iq1m
 SHARD1=$GGUF_DIR/Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00001-of-00002.gguf
 # The llama.cpp rev the strata package pins (strata-package.nix, setup.py's
 # ggml pin) — same as the v31 repack; the packer only needs gguf-py from it.

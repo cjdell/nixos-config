@@ -120,7 +120,7 @@
 
     # Which model Strata serves (see ./strata.nix, which carries the GGUF/pack
     # paths and the per-model engine args for each). Every Flash-Next pack is
-    # prepared by hand under /home/cjdell/Strata/pack, and the unit's
+    # prepared by hand under /models/Strata/pack, and the unit's
     # ConditionPathExists refuses to start one that has not been built, so
     # switching is one line + a rebuild - never a surprise at boot.
     #   "iq3s"       GSQ-RCO IQ3_S, 78 GB, all experts in RAM (live since
@@ -236,7 +236,7 @@
 
   config = {
     # The quant this box serves. Both packs are built by hand under
-    # /home/cjdell/Strata/pack and the unit's ConditionPathExists refuses to
+    # /models/Strata/pack and the unit's ConditionPathExists refuses to
     # start one that is not there, so moving between them is this one line + a
     # rebuild.  ud-iq4-xs since 2026-10-09 (docs/strata.md "UD-IQ4_XS"), and
     # its "Dynamic v3.1" re-cut since 2026-11-05 - packed same day, 35 layers

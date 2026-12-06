@@ -26,8 +26,8 @@
 set -euo pipefail
 
 FLAKE=/home/cjdell/nixos-config
-GGUF_DIR=/home/cjdell/Models/Qwen3.8-Flash-Next-UD-IQ4_XS-GGUF
-OUT=/home/cjdell/Strata/pack/ud-iq4-xs
+GGUF_DIR=/models/Qwen3.8-Flash-Next-UD-IQ4_XS-GGUF
+OUT=/models/Strata/pack/ud-iq4-xs
 SHARD1=$GGUF_DIR/Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00003.gguf
 # The llama.cpp rev the strata package pins (strata-package.nix, setup.py:166
 # LLAMA_CPP_COMMIT) - same as scripts/repack-strata-iq3s.sh.

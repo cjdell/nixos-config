@@ -108,9 +108,9 @@ status() {
   fi
   hr
   say "== model files (nothing is downloaded here; see scripts/fetch-strata-qwen36-35b-a3b.sh --list) =="
-  ls -la /home/cjdell/Models/Qwen3.6-35B-A3B-MTP-GGUF/ 2>/dev/null | sed 's/^/  /'
+  ls -la /models/Qwen3.6-35B-A3B-MTP-GGUF/ 2>/dev/null | sed 's/^/  /'
   say "  free on /home: $(df -h /home | tail -1 | awk '{print $4" ("$5" used)"}')"
-  say "  tokenizer pack: $(ls /home/cjdell/Strata/pack/qwen36-ud-q4-k-xl/tokenizer/vocab.json 2>/dev/null || echo MISSING)"
+  say "  tokenizer pack: $(ls /models/Strata/pack/qwen36-ud-q4-k-xl/tokenizer/vocab.json 2>/dev/null || echo MISSING)"
   hr
   say "next: kv-check (no GPU), then go fp4 (exclusive)."
 }

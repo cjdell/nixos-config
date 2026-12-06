@@ -13,7 +13,7 @@
 # and waits for /v1/models; `gpu-mode llm|game` stops it. Deliberately NO
 # wantedBy, exactly like sd-gate had none.
 #
-# Weights live in /home/cjdell/sd-models (see ../../../scripts/fetch-flux-schnell.sh
+# Weights live in /models/sd-models (see ../../../scripts/fetch-flux-schnell.sh
 # for sources + checksums): the 12.7 GB schnell Q8_0 DiT, t5xxl fp8_scaled +
 # clip_l text encoders, and the flux autoencoder (ae.safetensors).
 # ConditionPathExists refuses to start the unit on an unprepared set.
@@ -35,7 +35,7 @@ let
   # ./default.nix (identical args -> identical store path).
   stable-diffusion-cpp-vulkan = pkgs.stable-diffusion-cpp.override { vulkanSupport = true; };
 
-  models = "/home/cjdell/sd-models";
+  models = "/models/sd-models";
 
   # Static web UI for sd-server, copied into the store so nginx (non-root
   # user) can serve it — it cannot read /home/cjdell (mode 700).

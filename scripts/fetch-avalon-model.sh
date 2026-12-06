@@ -26,7 +26,7 @@ set -euo pipefail
 
 REV=372fe3a4e572c5ba75a90e579de0695633d083a8
 BASE="https://huggingface.co/freriadoc/Qwen3.8-Flash-Next-Avalon-GGUF/resolve/$REV"
-OUT=/home/cjdell/Models/Qwen3.8-Flash-Next-Avalon-GGUF
+OUT=/models/Qwen3.8-Flash-Next-Avalon-GGUF
 
 # path bytes sha256  (HF tree API @ $REV, lfs oid; install.sh's exclusion rules:
 # no .md/.jpg; .gitattributes/LICENSE are cosmetic and NOT needed at runtime)
@@ -90,7 +90,7 @@ if [ "$check_only" -eq 0 ]; then
   [ "$free_kb" -gt $((100 * 1024 * 1024)) ] || {
     echo "only $((free_kb / 1024 / 1024)) GiB free on $OUT; the download is 89.7 GiB." >&2
     echo "Reclaim first: scripts/cleanup-strata-iq3xxs.sh, /home/cjdell/Downloads," >&2
-    echo "or an old model in /home/cjdell/Models you no longer serve." >&2
+    echo "or an old model in /models you no longer serve." >&2
     exit 1
   }
 fi

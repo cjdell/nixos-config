@@ -25,7 +25,7 @@
 #      into the core/mtp.cpp drafter runtime: eh_proj split into
 #      fc_embedding/fc_hidden, hc down+inject split, hc_head -> mixer,
 #      native Q8_0 experts. That directory is what --mtp names (the shared
-#      /home/cjdell/Strata/mtp/rt is the Flash-Next 48-layer runtime and
+#      /models/Strata/mtp/rt is the Flash-Next 48-layer runtime and
 #      must NOT be reused here).
 #
 # STRATA_GGUF_PY must be the gguf-py of the pinned llama.cpp rev (the same

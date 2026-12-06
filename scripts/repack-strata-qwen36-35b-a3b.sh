@@ -27,8 +27,8 @@
 set -euo pipefail
 
 FLAKE=/home/cjdell/nixos-config
-GGUF_DIR=/home/cjdell/Models/Qwen3.6-35B-A3B-MTP-GGUF
-OUT=/home/cjdell/Strata/pack/qwen36-ud-q4-k-xl
+GGUF_DIR=/models/Qwen3.6-35B-A3B-MTP-GGUF
+OUT=/models/Strata/pack/qwen36-ud-q4-k-xl
 GGUF=$GGUF_DIR/Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf
 # The llama.cpp rev every Strata 0.2.x pins (setup.py LLAMA_CPP_COMMIT) for
 # the gguf-py block layouts: the same rev + hash the Flash-Next repacks use.

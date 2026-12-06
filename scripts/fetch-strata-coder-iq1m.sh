@@ -20,7 +20,7 @@
 # The picture reader is NOT fetched here: the Coder uses the original's
 # mmproj-Qwen3.8-Flash-Next-BF16.gguf (setup.py's CODER_FILES names it, and
 # FAMILY coder says "the original's file"), which scripts/fetch-strata-mmproj.sh
-# already put in /home/cjdell/Models for the live pack.
+# already put in /models for the live pack.
 #
 # Idempotent: a shard already present at the right size and hash is skipped, so
 # re-running resumes (wget -c) and re-verifies. Nothing here deletes or
@@ -34,7 +34,7 @@ set -euo pipefail
 
 REV=5348543e0147355ac9cbcb031184a3546350988e
 BASE="https://huggingface.co/ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF/resolve/$REV/IQ1_M"
-OUT=/home/cjdell/Models/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF
+OUT=/models/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF
 
 # name -> "bytes sha256"  (setup.py CODER_FILES, verified against the pinned
 # revision's HF tree 2026-11-22)

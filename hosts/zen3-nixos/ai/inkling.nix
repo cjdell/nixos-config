@@ -101,7 +101,7 @@ let
   # boot with: sudo cat /proc/$(pgrep -f 'strata-inkling --serve')/maps | grep -c rocm10
   rocm10 = pkgs.callPackage ./rocm10-runtime.nix { };
 
-  models = "/home/cjdell/Models/Inkling-2-Mini-GGUF";
+  models = "/models/Inkling-2-Mini-GGUF";
   # Strata's NATIVE pack, not the Unsloth GGUF, from 2026-11-24 23:05 — the
   # depth wedges are a headroom problem and the GGUF is what consumed the
   # headroom.  Shape of every wedge on the GGUF (three in one evening, all at
@@ -357,7 +357,7 @@ in
       # purpose: a short one like 'strata-inkling --serve' also matches an
       # operator's `pgrep -af ...`/`grep` line, and the first version of this
       # killed the shell that ran the stop.  The `-` ignores "no match".
-      ExecStopPost = "-${pkgs.procps}/bin/pkill -f 'bin/strata-inkling --serve --native /home/cjdell/Models/Inkling-2-Mini-GGUF'";
+      ExecStopPost = "-${pkgs.procps}/bin/pkill -f 'bin/strata-inkling --serve --native /models/Inkling-2-Mini-GGUF'";
       # Engine watchdog aborts (#29) used to dump 32 GB cores on / here.
       LimitCORE = 0;
     };

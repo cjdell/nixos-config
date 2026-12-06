@@ -16,8 +16,8 @@
 set -euo pipefail
 
 FLAKE=/home/cjdell/nixos-config
-GGUF_DIR=/home/cjdell/Models/Qwen3.8-Flash-Next-GSQ-RCO-GGUF
-OUT=/home/cjdell/Strata/pack/iq3s
+GGUF_DIR=/models/Qwen3.8-Flash-Next-GSQ-RCO-GGUF
+OUT=/models/Strata/pack/iq3s
 SHARD1=$GGUF_DIR/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf
 SHARD2=$GGUF_DIR/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00002-of-00002.gguf
 S1_SIZE=54817524224

@@ -66,7 +66,7 @@ in
       let
         llama-cpp-vulkan = specialArgs.llamaCppPkgs.vulkan;
 
-        modelsPath = "/home/cjdell/Models";
+        modelsPath = "/models";
 
         # Pin the router to the physical GPU via mesa's device-select implicit
         # layer (VK_LAYER_MESA_device_select) instead of llama.cpp's
@@ -87,7 +87,7 @@ in
         '';
 
         # Router mode (`--models-dir`): llama-server loads a GGUF from
-        # /home/cjdell/Models on demand, named by its basename.
+        # /models on demand, named by its basename.
         #
         # --models-max 1    one model resident; a switch unloads the current one
         #                   first, so weights + KV of two models never have to

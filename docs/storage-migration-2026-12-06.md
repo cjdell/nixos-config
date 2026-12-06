@@ -10,7 +10,7 @@
 | --- | --- |
 | **Crucial P3** `nvme1n1` (slow, 931.5G) | one ext4 partition → `/home` |
 | **WD_BLACK SN770** `nvme0n1` (fast, 931.5G) | p1 BIOS-boot + p2 ESP + one ext4 partition → `/` (OS **and** all models) |
-| `~/Models` | `/models/cjdell-Models` on the fast root (symlink) |
+| model packs | directly under `/models/` (no `~/Models` symlink) |
 | `/models-nvme` | plain directory on the fast root (no longer a mount) |
 
 Measured 2026-12-06: WD_BLACK ≈ 2.9 GB/s, Crucial P3 ≈ 640 MB/s. All inference
@@ -25,18 +25,20 @@ weights must read from the WD_BLACK.
 - Kernel device names swapped again on the gen-448 boot: **WD_BLACK = `nvme1n1`**,
   **Crucial P3 = `nvme0n1`**. Everything is by UUID.
 - **Phase C complete:** `/models-nvme` (420G) copied to the fast root and verified;
-  `~/Models` → `/models/cjdell-Models` (147G incl. Inkling); `/home/cjdell/Models`
-  and `/home/cjdell/sd-models` are now symlinks into the fast root. Generation
-  449 is active; `/etc/fstab` no longer has `/models-nvme`.
+  the `~/Models` packs were flattened directly into `/models/` (147G incl.
+  Inkling) and `~/Strata` moved to `/models/Strata`. The temporary
+  `~/Models`/`~/sd-models` symlinks were then **removed**, and every zen3
+  config/script was repointed at `/models/...` (no backwards-compat links).
+  Generation 451 is active; `/etc/fstab` has no `/models-nvme`.
 - **Phase D complete.** `/home` is one 931.5G partition on the P3
   (`9d691584…`, 916G usable, 254G used, 622G free). Old p2 (`da680f9a`) deleted.
 - **Final layout is live:**
   - Fast WD_BLACK (`nvme0n1` now): p1 BIOS + p2 ESP + p4 931G ext4 `cd3678c0…`
-    → `/` (OS + `/models` 26G + `/models-nvme` 420G + `/models/cjdell-Models`
-    147G); 670G used, 203G free.
+    → `/` (OS + `/models` ~178G: sd-models 26G + GGUF/Strata packs 147G + 5.2G,
+    plus `/models-nvme` 420G); 670G used, 203G free.
   - Slow P3 (`nvme1n1` now): p1 931.5G ext4 `9d691584…` → `/home`; 254G used,
     622G free.
-  - `~/Models` → `/models/cjdell-Models`; `~/sd-models` → `/models/sd-models`.
+  - No compatibility symlinks: every config/script points at `/models/...` directly.
 - **Phase E: verify services + cleanup.**
 - `podman-recallium` still needs its image re-pulled (deleted in cleanup).
 - `podman-recallium` is failing only because its image was deleted in the cleanup;
@@ -65,7 +67,7 @@ rebuild the slow disk. Every copy is disk-local.
 
 | where | content | size |
 | --- | --- | --- |
-| fast root (new) | OS ~82G + `/models` 63G + `/models-nvme` 420G + `~/Models` 110G | ≈675G (≈256G free) |
+| fast root (new) | OS ~82G + `/models` ~178G (sd 26 + packs 147 + Strata 5.2) + `/models-nvme` 420G | ≈680G (≈250G free) |
 | slow `/home` | user data (no models) | ≈217G |
 
 ---
@@ -120,10 +122,10 @@ rebuild the slow disk. Every copy is disk-local.
       `/mnt/old-models-nvme`
 - [x] C.2 Copied `/models-nvme` → fast root (450.6G, exit 0, metadata verify silent)
 - [x] C.3 Removed the `/models-nvme` `fileSystems` entry from `ai/deepseek.nix`
-- [x] C.4 Copied `~/Models` → `/models/cjdell-Models` (117G, 4m09s, 470 MB/s);
-      moved `Inkling-2-Mini-GGUF` under it
-- [x] C.5 Symlinked `/home/cjdell/Models` → `/models/cjdell-Models` and
-      `/home/cjdell/sd-models` → `/models/sd-models`; paths resolve
+- [x] C.4 Copied `~/Models` → `/models` (117G, 4m09s, 470 MB/s); Inkling and
+      `~/Strata` moved under `/models`
+- [x] C.5 (superseded) temporary symlinks removed; all zen3 configs/scripts
+      repointed at `/models`, `/models/sd-models`, `/models/Strata`
 - [x] C.6 `nixos-rebuild switch` → generation 449; `/models-nvme` is a plain dir
 
 ### Phase D — slow disk → one `/home`
@@ -146,7 +148,10 @@ rebuild the slow disk. Every copy is disk-local.
       image re-pulled and unit active; the three NFS mounts re-established
 - [x] E.2 Verify `~/Models`, `/models`, `/models-nvme` are on `/`
 - [ ] E.3 Commit config changes + this checklist; push
-- [ ] E.4 Delete the NAS staging dir if anything was written there
+- [x] E.4 Deleted the abandoned NAS staging dir
+- [x] E.5 Flattened the real paths: `/models/...` directly, `~/Strata` →
+      `/models/Strata`, compatibility symlinks removed, zen3 configs/scripts
+      repointed; **generation 451**
 
 ---
 

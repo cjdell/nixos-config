@@ -86,7 +86,7 @@
 # construction.
 
 let
-  models = "/home/cjdell/Models";
+  models = "/models";
 
   # Image for llama.cpp's --tools-runtime sandbox (`podman run --rm -i <image> sh`).
   # Only needs sh/cat/wc/find — python:3.11-slim is already pulled in root's
