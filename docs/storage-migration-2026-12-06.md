@@ -25,6 +25,9 @@ weights must read from the WD_BLACK.
   141.4G at 411 MB/s. Old p4 home is gone (p2 is the live copy).
 - Standard mount-point dirs (`/proc /sys /dev /run /tmp /mnt /media /boot /home
   /models-nvme`) were recreated on p4 after the rsync's exclusions.
+- **Next action: reboot into gen 448.** If it does not boot, pick generation
+  447 in the systemd-boot menu (root p3, `/home` p2) — nothing is lost.
+- After boot: B.8 (verify `/` = `nvme0n1p4`) then B.9 (delete p3, grow p4).
 - Host `zen3-nixos` (`192.168.49.50`), repo `/home/cjdell/nixos-config`.
 - Fast disk `nvme0n1`:
   - p1 BIOS-boot 1M (2048–4095); p2 ESP 548M `F281-1075` (4096–1126399)
@@ -91,8 +94,12 @@ rebuild the slow disk. Every copy is disk-local.
       mount-point dirs recreated
 - [ ] B.7 `systemctl reboot` → boot generation 448
 - [ ] B.8 Verify `findmnt /` = `nvme0n1p4`
-- [ ] B.9 `sgdisk --delete=3 /dev/nvme0n1`; `growpart /dev/nvme0n1 4`;
-      `partprobe`; `resize2fs /dev/nvme0n1p4`; verify `/` ≈ 931G
+- [ ] B.9 Delete p3 and grow p4 **rightward** (growpart is not installed; use sfdisk):
+      `sudo sgdisk --delete=3 /dev/nvme0n1`
+      `echo ',+' | sudo sfdisk --force --no-reread -N 4 /dev/nvme0n1`
+      `sudo partx -u /dev/nvme0n1`
+      `sudo resize2fs /dev/nvme0n1p4`
+      verify `findmnt /` = p4 and `/` ≈ 931G
 
 ### Phase C — move the models onto the fast root
 
