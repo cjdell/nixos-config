@@ -1,0 +1,143 @@
+# Storage migration — single-partition layout (2026-12-06)
+
+> **Resume point.** Read *Current state*, then continue at the first unchecked
+> box. Every destructive step is gated behind a verified copy. Nothing on
+> either disk has been repartitioned yet.
+
+## Target layout
+
+| drive | target |
+| --- | --- |
+| **Crucial P3** `nvme1n1` (slow, 931.5G) | one ext4 partition → `/home` |
+| **WD_BLACK SN770** `nvme0n1` (fast, 931.5G) | p1 BIOS-boot + p2 ESP + one ext4 partition → `/` (OS **and** all models) |
+| `~/Models` | `/models/cjdell-Models` on the fast root (symlink) |
+| `/models-nvme` | plain directory on the fast root (no longer a mount) |
+
+Measured 2026-12-06: WD_BLACK ≈ 2.9 GB/s, Crucial P3 ≈ 640 MB/s. All inference
+weights must read from the WD_BLACK.
+
+## Current state
+
+- **Phase A: p2 interim home synced + config staged, awaiting reboot. NOTHING REPARTITIONED.**
+- Host `zen3-nixos` (`192.168.49.50`), repo `/home/cjdell/nixos-config`.
+- Fast disk `nvme0n1`:
+  - p1 BIOS-boot 1M (2048–4095); p2 ESP 548M `F281-1075` (4096–1126399)
+  - p4 old `/home` 681G `a4284946-7e9b-4bcf-a94a-fa3e5a19e283` (1126400–1429237759), **327G used**
+  - p3 `/` 250G `4424123b-847e-4379-b505-520c85e522dd` (1429237760–1953525134), **145G used, 64G free**
+- Slow disk `nvme1n1`:
+  - p1 `/models-nvme` 430.6G `5153337f-47f3-4351-87f5-8191d800c186` (2048–903061055), 420G used
+  - p2 **interim home** 500.9G `da680f9a-cfcd-4709-acbb-3770f0ebf368` (903061504–1953525134), syncing from `/home`
+- Sizes now: `/models` 63G, `/models-nvme` 420G, `~/Models` 110G, `/home` without Models ≈217G.
+- **NAS staging was abandoned**: both exports wrote at ~10 MB/s and the GEN8
+  mount wedged (a `rsync` is stuck in D state; a reboot will clear it). No
+  network copy is used.
+
+## Why no network is needed
+
+The existing p2 backup (`da680f9a`) is a near-complete home copy on the slow
+disk. Bring it current locally, make it the interim `/home`, then rebuild the
+fast disk around the freed p4, then move the models to the fast root, then
+rebuild the slow disk. Every copy is disk-local.
+
+## Space plan
+
+| where | content | size |
+| --- | --- | --- |
+| fast root (new) | OS ~82G + `/models` 63G + `/models-nvme` 420G + `~/Models` 110G | ≈675G (≈256G free) |
+| slow `/home` | user data (no models) | ≈217G |
+
+---
+
+## Checklist
+
+### Phase 0 — cleanup (done)
+
+- [x] 0.1 Write this checklist
+- [x] 0.2 Abandon NAS staging (NFS ~10 MB/s, mount wedged)
+- [x] 0.3 Delete coder model `~/Models/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF` (55G)
+- [x] 0.4 Delete `Projects/tapo/trash` (19G), `buildroot…/output` (12G), Rust `target/` dirs
+- [x] 0.5 Delete `~/.ccache`, `~/.npm`, `~/tmp/nix-shell.*`, rootless podman images
+- [x] 0.6 Delete rootful podman images (recallium/diamcp containers stopped; images re-pull)
+- [x] 0.7 Prune `llama-logs` older than 30 days (18G → 22M)
+- [x] 0.8 Delete legacy `/models` items: SQ-10 (9.8G), mtp-heads (6.5G), duplicate LFM3/mmproj (2G)
+- [x] 0.9 Delete generation 444 + `nix-collect-garbage`
+
+### Phase A — make p2 the current interim `/home`
+
+- [x] A.1 Finish `sync-home-backup.service` (rsync `/home/` → `/mnt/homeslow/`, `--delete`) — exit 0
+- [x] A.2 Quick sanity (user chose to skip the full checksum): metadata dry-run silent;
+      git HEAD `6f5115b` both sides; Models 110G + opencode DB present; 13-file
+      delta from files written after the sync started
+- [x] A.3 Update `hosts/zen3-nixos/hardware-configuration.nix`: `/home` → `da680f9a-…`
+- [ ] A.4 Final delta `rsync -aHAX --numeric-ids --delete /home/ /mnt/homeslow/`
+- [ ] A.5 `nixos-rebuild boot --flake .#zen3-nixos`; `systemctl reboot`
+- [ ] A.6 Verify `findmnt /home` = `nvme1n1p2`; repo + home intact. (This reboot also
+      clears the stuck NFS `rsync`/mount.)
+
+### Phase B — fast disk → one root partition on p4
+
+- [ ] B.1 Confirm p4 is unmounted (p4 is now the old home, not in use)
+- [ ] B.2 `mkfs.ext4 -L nixos-root /dev/nvme0n1p4`; record UUID
+- [ ] B.3 `hardware-configuration.nix`: `/` → new p4 UUID; `/home` stays `da680f9a-…`
+- [ ] B.4 `nixos-rebuild boot --flake .#zen3-nixos`
+- [ ] B.5 Mount p4 at `/mnt/newroot`; rsync:
+      `rsync -aHAX --numeric-ids --one-file-system --exclude={/proc,/sys,/dev,/run,/tmp,/mnt,/media,/boot,/home,/models-nvme,/lost+found} / /mnt/newroot/`
+- [ ] B.6 Verify the boot entry's `init=` path exists under `/mnt/newroot`
+- [ ] B.7 `systemctl reboot` → boot the new entry (gen 445/446 remain fallback)
+- [ ] B.8 Verify `findmnt /` = `nvme0n1p4`
+- [ ] B.9 `sgdisk --delete=3 /dev/nvme0n1`; `growpart /dev/nvme0n1 4`;
+      `partprobe`; `resize2fs /dev/nvme0n1p4`; verify `/` ≈ 931G
+
+### Phase C — move the models onto the fast root
+
+- [ ] C.1 Stop anything using `/models-nvme`; `umount /models-nvme`;
+      `mount /dev/nvme1n1p1 /mnt/old-models-nvme`
+- [ ] C.2 `rsync -aHAX --numeric-ids /mnt/old-models-nvme/ /models-nvme/`
+- [ ] C.3 Remove the `/models-nvme` `fileSystems` entry in
+      `hosts/zen3-nixos/ai/deepseek.nix`; keep the path as a directory
+- [ ] C.4 `rsync -aHAX --numeric-ids /home/cjdell/Models/ /models/cjdell-Models/`
+- [ ] C.5 `ln -s /models/cjdell-Models /home/cjdell/Models` (after removing the
+      real dir); `ln -s /models/sd-models /home/cjdell/sd-models`
+- [ ] C.6 `nixos-rebuild switch`; verify models are readable from the fast root
+
+### Phase D — slow disk → one `/home`
+
+- [ ] D.1 Delete p1 (`/models-nvme` now copied); `sgdisk --delete=1 /dev/nvme1n1`
+- [ ] D.2 Create the new front partition: `sgdisk --new=1:2048:903061055
+      --typecode=1:8300 --change-name=1:home /dev/nvme1n1`; `partx -a`
+- [ ] D.3 `mkfs.ext4 -L home /dev/nvme1n1p1`; record UUID; mount at `/mnt/newhome`
+- [ ] D.4 `rsync -aHAX --numeric-ids /home/ /mnt/newhome/`; verify
+- [ ] D.5 `hardware-configuration.nix`: `/home` → new UUID; `nixos-rebuild boot`; reboot
+- [ ] D.6 Verify `/home` = `nvme1n1p1`; then `umount` old p2, `sgdisk --delete=2`,
+      `growpart /dev/nvme1n1 1`, `resize2fs`; verify `/home` ≈ 931G
+
+### Phase E — verify and retire
+
+- [ ] E.1 Start strata/sd/inkling/lfm3/deepseek; verify endpoints
+- [ ] E.2 Verify `~/Models`, `/models`, `/models-nvme` are on `/`
+- [ ] E.3 Commit config changes + this checklist; push
+- [ ] E.4 Delete the NAS staging dir if anything was written there
+
+---
+
+## Resume commands
+
+```sh
+# phase / progress
+grep -n '^- \[ \]' docs/storage-migration-2026-12-06.md | head -1
+
+# interim-home sync
+systemctl status sync-home-backup.service --no-pager
+sudo tail -c 400 /var/log/storage-migration/home-sync.log | tr '\r' '\n' | tail -3
+
+# geometry / UUIDs
+lsblk -o NAME,SIZE,FSTYPE,LABEL,UUID,MOUNTPOINT
+sudo sgdisk -p /dev/nvme0n1; sudo sgdisk -p /dev/nvme1n1
+```
+
+## Rollback
+
+- **A**: reboot gen 446; `/home` was only pointed at p2, p4 untouched.
+- **B**: gen 445/446 still boot from p3; p4's new root is additive.
+- **C/D**: old p1/p2 stay until the new layout is verified; the fast root is
+  the only rewrite.
