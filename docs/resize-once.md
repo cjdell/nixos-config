@@ -1,5 +1,11 @@
 # One-time root resize of zen3-nixos (2026-08-14) — post-mortem
 
+> **2026-12-06 update:** a second run was aborted after deleting `/home`'s GPT
+> entry. The filesystem was intact and has been restored as `nvme0n1p4`.
+> `resize-once.nix` is now commented out in `default.nix`, and `/home` is
+> mounted from the restored UUID. Read
+> `docs/resize-once-postmortem-2026-12-06.md` before re-arming this module.
+
 **Status: COMPLETED successfully.** `/dev/nvme1n1p3` (the WD_BLACK SN770 1TB root
 partition) grew from **181G to 250G**, `/home` (p5) shrank from **750G to ~681G**,
 to make room for a larger Nix store. The code that did this lives in

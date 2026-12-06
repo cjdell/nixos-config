@@ -1,8 +1,17 @@
 # One-time partition resize for zen3-nixos — SECOND RUN (2026-12-06).
 #
-# !! ARMED for 2026-12-06: grow / (WD_BLACK SN770 p3) from 250G to the FULL
-# !! 930G of the disk by deleting /home (p5), whose data was copied directly
-# !! to the second SSD (Crucial P3, new partition 2, fs label home-slow).
+# STATUS: ABORTED and DISARMED. The 2026-12-06 boot ran far enough to delete
+# p5's GPT entry, but never moved or grew /.  The p5 filesystem was intact
+# and has been restored as nvme0n1p4 (same fs UUID a4284946...), so /home is
+# a real partition again.  The import is commented out in default.nix.
+#
+# !! If this is ever re-armed it WILL delete the partition named by
+# !! HOME_UUID (currently /home) before it moves root.  Re-read
+# !! docs/resize-once.md and re-verify every offset first.
+#
+# Original intent: grow / (WD_BLACK SN770 p3) from 250G to the FULL
+# 930G of the disk by deleting /home (p5), whose data was copied directly
+# to the second SSD (Crucial P3, new partition 2, fs label home-slow).
 # !! First run (2026-08-14: / 181G -> 250G) post-mortem: docs/resize-once.md
 # !!
 # Goal: / = p3 spanning 1126400..1953525134 (~930G); p5 deleted; /home is

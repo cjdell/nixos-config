@@ -51,8 +51,7 @@
     # ./diamcp.nix
     ./gpu-panel.nix
     ./gpu-mode.nix
-    # ./lfm3.nix  # disabled for the 2026-12-06 resize window: its model file
-                  # moved to /models; re-enable when ~/Models -> /models lands
+    ./lfm3.nix    # re-enabled with the restored /home (Models/LFM3-1.7B exists)
     # Re-enabled 2026-11-04 while Avalon was live (it passes
     # --log-prompts-dir). Under Strata nothing new is written to llama-logs/,
     # so the viewer keeps serving the historical index; harmless either way.

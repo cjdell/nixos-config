@@ -42,11 +42,14 @@
   # ./dsh-harness.nix
 
   # One-time root partition resize (completed 2026-08-14: / 181G->250G,
-  # /home 750G->681G). Left in the tree, commented out, for reference and
-  # One-time root resize (2026-12-06 run): / 250G -> ~930G, p5 deleted
-  # after its data was copied to the home-slow partition on the second SSD.
-  # Inert unless /resize-once.flag exists. docs/resize-once.md.
-  ./resize-once.nix
+  # /home 750G->681G).
+  #
+  # The 2026-12-06 run was ABORTED after it had already deleted p5's GPT
+  # entry: the filesystem was intact, and /home has been restored as
+  # nvme0n1p4.  Do NOT re-arm this without re-reading docs/resize-once.md
+  # and re-checking every hardcoded offset against `sfdisk -d`; the module
+  # deletes the partition named by HOME_UUID before it moves /.
+  # ./resize-once.nix
 
   ({ lib, pkgs, ... }: {
 

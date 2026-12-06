@@ -465,7 +465,7 @@ Full write-up: **`docs/leighhack-tailscale.md`**. Diagnose with `sudo ~/nixos-co
 - **Rust**: `cargo 1.95` is on PATH but `rustc` is broken; use `rustup run stable cargo build --release` with the gcc wrapper from the system if you must build the app outside Nix. Prefer `nixos-rebuild`.
 - **The nginx `/logs` route strips its prefix** with an explicit rewrite (`rewrite ^/logs/?(.*)$ /$1 break;` + `proxy_pass http://127.0.0.1:8083;`).
 - **Partition layout / NVMe naming**: `/` is on the WD Black p3 (250G, at the *end* of the disk), `/home` on p5 (~681G), `/boot` the ESP (548M). There are two NVMe drives and their kernel names (`nvme0n1`/`nvme1n1`) **swap between boots** — always resolve by fs UUID, never by device path.
-- **`resize-once.nix` is a disabled one-shot initrd resize** (completed 2026-08-14). Import commented out in `default.nix`; full write-up in `docs/resize-once.md`.
+- **`resize-once.nix` is a disabled one-shot initrd resize** (completed 2026-08-14). Import commented out in `default.nix`; full write-up in `docs/resize-once.md`. ⚠️ The 2026-12-06 second run was aborted after deleting `/home`'s GPT entry; the filesystem was intact and restored as `nvme0n1p4`. Read `docs/resize-once-postmortem-2026-12-06.md` before re-arming.
 - **The ESP fills up** as generations accumulate (each initrd ~65MB); prune the system profile to keep the 548M ESP bootable.
 
 Full details: **`docs/zen3-gotchas.md`**.
