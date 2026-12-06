@@ -28,10 +28,13 @@ weights must read from the WD_BLACK.
   `~/Models` → `/models/cjdell-Models` (147G incl. Inkling); `/home/cjdell/Models`
   and `/home/cjdell/sd-models` are now symlinks into the fast root. Generation
   449 is active; `/etc/fstab` no longer has `/models-nvme`.
-- **Phase D in progress:** new home filesystem on P3 p1 (430.6G front extent),
-  UUID `9d691584-472a-4954-b97d-8e4a4e173df1`, mounted `/mnt/newhome`; rsync
-  `/home/` → it (unit `copy-home-slow`, log `copy-home-slow.log`). Old p2 home
-  (`da680f9a`) is still mounted at `/home` and remains the fallback.
+- **Phase D: home copy complete** (254G, exit 0, metadata verify silent).
+  New home = P3 p1 (430.6G front extent, UUID
+  `9d691584-472a-4954-b97d-8e4a4e173df1`). Gen 450 built pointing `/home` at it;
+  rebooting into it next. Old p2 (`da680f9a`, 492G) still holds the interim home
+  and is the fallback until the new one boots.
+- **Next after boot:** verify `/home` = the new p1, then delete old p2 and grow
+  p1 rightward to 931G (D.6).
 - `podman-recallium` is failing only because its image was deleted in the cleanup;
   re-pull `docker.io/recalliumai/recallium:latest` after the migration.
 - Host `zen3-nixos` (`192.168.49.50`), repo `/home/cjdell/nixos-config`.
@@ -125,7 +128,7 @@ rebuild the slow disk. Every copy is disk-local.
 - [x] D.2 Created the new front partition `1:2048:903061055` (named `home`)
 - [x] D.3 `mkfs.ext4 -L home` → UUID `9d691584-472a-4954-b97d-8e4a4e173df1`;
       mounted `/mnt/newhome`
-- [ ] D.4 `rsync /home/ /mnt/newhome/` (running); verify
+- [x] D.4 Copied `/home` → `/mnt/newhome` (254G, exit 0, metadata verify silent)
 - [ ] D.5 `hardware-configuration.nix`: `/home` → `9d691584…`; `nixos-rebuild boot`; reboot
 - [ ] D.6 Verify `/home` = the new p1; then `umount` old p2, delete p2,
       `echo ',+' | sfdisk --force --no-reread -N 1 /dev/nvme0n1`, `partx -u`,
