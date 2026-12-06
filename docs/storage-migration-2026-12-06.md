@@ -18,7 +18,9 @@ weights must read from the WD_BLACK.
 
 ## Current state
 
-- **Phase A: p2 interim home synced + config staged, awaiting reboot. NOTHING REPARTITIONED.**
+- **Phase A complete and verified: `/home` is now `nvme1n1p2` (490G, 363G used, 125G free).**
+- Generation 447 current; `/` still p3, `/models-nvme` still p1.
+- **Phase B starting: p4 (old home) is unmounted and will become the single fast root.**
 - Host `zen3-nixos` (`192.168.49.50`), repo `/home/cjdell/nixos-config`.
 - Fast disk `nvme0n1`:
   - p1 BIOS-boot 1M (2048–4095); p2 ESP 548M `F281-1075` (4096–1126399)
@@ -69,10 +71,10 @@ rebuild the slow disk. Every copy is disk-local.
       git HEAD `6f5115b` both sides; Models 110G + opencode DB present; 13-file
       delta from files written after the sync started
 - [x] A.3 Update `hosts/zen3-nixos/hardware-configuration.nix`: `/home` → `da680f9a-…`
-- [ ] A.4 Final delta `rsync -aHAX --numeric-ids --delete /home/ /mnt/homeslow/`
-- [ ] A.5 `nixos-rebuild boot --flake .#zen3-nixos`; `systemctl reboot`
-- [ ] A.6 Verify `findmnt /home` = `nvme1n1p2`; repo + home intact. (This reboot also
-      clears the stuck NFS `rsync`/mount.)
+- [x] A.4 Final delta `rsync -aHAX --numeric-ids --delete /home/ /mnt/homeslow/` (1m16s, verify silent)
+- [x] A.5 `nixos-rebuild boot --flake .#zen3-nixos` → **generation 447** (`rnlb1q95…`)
+- [x] A.6 Reboot; verify `findmnt /home` = `nvme1n1p2`; repo `277afbf`, 100 projects,
+      Models 110G intact. (Reboot was clean and also cleared the stuck NFS rsync/mount.)
 
 ### Phase B — fast disk → one root partition on p4
 
