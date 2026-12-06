@@ -28,13 +28,17 @@ weights must read from the WD_BLACK.
   `~/Models` → `/models/cjdell-Models` (147G incl. Inkling); `/home/cjdell/Models`
   and `/home/cjdell/sd-models` are now symlinks into the fast root. Generation
   449 is active; `/etc/fstab` no longer has `/models-nvme`.
-- **Phase D: home copy complete** (254G, exit 0, metadata verify silent).
-  New home = P3 p1 (430.6G front extent, UUID
-  `9d691584-472a-4954-b97d-8e4a4e173df1`). Gen 450 built pointing `/home` at it;
-  rebooting into it next. Old p2 (`da680f9a`, 492G) still holds the interim home
-  and is the fallback until the new one boots.
-- **Next after boot:** verify `/home` = the new p1, then delete old p2 and grow
-  p1 rightward to 931G (D.6).
+- **Phase D complete.** `/home` is one 931.5G partition on the P3
+  (`9d691584…`, 916G usable, 254G used, 622G free). Old p2 (`da680f9a`) deleted.
+- **Final layout is live:**
+  - Fast WD_BLACK (`nvme0n1` now): p1 BIOS + p2 ESP + p4 931G ext4 `cd3678c0…`
+    → `/` (OS + `/models` 26G + `/models-nvme` 420G + `/models/cjdell-Models`
+    147G); 670G used, 203G free.
+  - Slow P3 (`nvme1n1` now): p1 931.5G ext4 `9d691584…` → `/home`; 254G used,
+    622G free.
+  - `~/Models` → `/models/cjdell-Models`; `~/sd-models` → `/models/sd-models`.
+- **Phase E: verify services + cleanup.**
+- `podman-recallium` still needs its image re-pulled (deleted in cleanup).
 - `podman-recallium` is failing only because its image was deleted in the cleanup;
   re-pull `docker.io/recalliumai/recallium:latest` after the migration.
 - Host `zen3-nixos` (`192.168.49.50`), repo `/home/cjdell/nixos-config`.
@@ -131,14 +135,16 @@ rebuild the slow disk. Every copy is disk-local.
 - [x] D.4 Copied `/home` → `/mnt/newhome` (254G, exit 0, metadata verify silent)
 - [x] D.5 `hardware-configuration.nix`: `/home` → `9d691584…`; `nixos-rebuild boot`
       → **generation 450** (`cdl9s1js…`); fstab confirms `/`=cd3678c0, `/home`=9d691584
-- [ ] D.6 Verify `/home` = the new p1; then `umount` old p2, delete p2,
-      `echo ',+' | sfdisk --force --no-reread -N 1 /dev/nvme0n1`, `partx -u`,
+- [x] D.6 Verified `/home` = new p1 (gen 450 boot); deleted old p2;
+      `echo ',+' | sfdisk --force --no-reread -N 1 /dev/nvme1n1`, `partx -u`,
       `resize2fs`; verify `/home` ≈ 931G
 
 ### Phase E — verify and retire
 
-- [ ] E.1 Start strata/sd/inkling/lfm3/deepseek; verify endpoints
-- [ ] E.2 Verify `~/Models`, `/models`, `/models-nvme` are on `/`
+- [x] E.1 `systemctl is-system-running` = **running**; lfm3 active and answering
+      `/v1/models`; strata-swap active; sd-server inactive by design; Recallium
+      image re-pulled and unit active; the three NFS mounts re-established
+- [x] E.2 Verify `~/Models`, `/models`, `/models-nvme` are on `/`
 - [ ] E.3 Commit config changes + this checklist; push
 - [ ] E.4 Delete the NAS staging dir if anything was written there
 
