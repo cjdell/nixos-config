@@ -20,14 +20,16 @@ weights must read from the WD_BLACK.
 
 - **Phase A complete and verified: `/home` is now `nvme1n1p2` (490G, 363G used, 125G free).**
 - Generation 447 current; `/` still p3, `/models-nvme` still p1.
-- **Phase B: p4 formatted (`cd3678c0…`), root copied, generation 448 built — rebooting into it.**
-- p4 now holds a copy of `/` (140G used, incl `/models` 63G); the root copy was
-  141.4G at 411 MB/s. Old p4 home is gone (p2 is the live copy).
-- Standard mount-point dirs (`/proc /sys /dev /run /tmp /mnt /media /boot /home
-  /models-nvme`) were recreated on p4 after the rsync's exclusions.
-- **Next action: reboot into gen 448.** If it does not boot, pick generation
-  447 in the systemd-boot menu (root p3, `/home` p2) — nothing is lost.
-- After boot: B.8 (verify `/` = `nvme0n1p4`) then B.9 (delete p3, grow p4).
+- **Phase B complete: root is the single fast partition (`cd3678c0…`), `/` = 916G,
+  140G used, 732G free. Old p3 deleted and p4 grown rightward.**
+- Kernel device names swapped again on the gen-448 boot: **WD_BLACK = `nvme1n1`**,
+  **Crucial P3 = `nvme0n1`**. Everything is by UUID.
+- **Phase C in progress:** `/models-nvme` (420G) is being copied from the P3
+  (`nvme0n1p1`, mounted at `/mnt/old-models-nvme`) to the fast root; log
+  `/var/log/storage-migration/copy-models-nvme.log`, unit `copy-models-nvme`.
+- `hosts/zen3-nixos/ai/deepseek.nix` no longer declares the `/models-nvme` mount.
+- Next after the copy: `~/Models` → `/models/cjdell-Models`, symlink it plus
+  `sd-models`, move Inkling into it, rebuild, then Phase D.
 - Host `zen3-nixos` (`192.168.49.50`), repo `/home/cjdell/nixos-config`.
 - Fast disk `nvme0n1`:
   - p1 BIOS-boot 1M (2048–4095); p2 ESP 548M `F281-1075` (4096–1126399)
@@ -92,9 +94,9 @@ rebuild the slow disk. Every copy is disk-local.
 - [x] B.5 Mount p4 at `/mnt/newroot`; rsync `/` → it (141.4G, 5m44s, 411 MB/s)
 - [x] B.6 Verify: gen448 fstab `/`=p4 `/home`=p2; `init=` path exists on p4;
       mount-point dirs recreated
-- [ ] B.7 `systemctl reboot` → boot generation 448
-- [ ] B.8 Verify `findmnt /` = `nvme0n1p4`
-- [ ] B.9 Delete p3 and grow p4 **rightward** (growpart is not installed; use sfdisk):
+- [x] B.7 `systemctl reboot` → booted generation 448 (root copy on p4)
+- [x] B.8 Verify `findmnt /` = the `cd3678c0…` partition (WD_BLACK)
+- [x] B.9 Delete p3 and grow p4 **rightward** (growpart is not installed; use sfdisk):
       `sudo sgdisk --delete=3 /dev/nvme0n1`
       `echo ',+' | sudo sfdisk --force --no-reread -N 4 /dev/nvme0n1`
       `sudo partx -u /dev/nvme0n1`
@@ -103,9 +105,9 @@ rebuild the slow disk. Every copy is disk-local.
 
 ### Phase C — move the models onto the fast root
 
-- [ ] C.1 Stop anything using `/models-nvme`; `umount /models-nvme`;
-      `mount /dev/nvme1n1p1 /mnt/old-models-nvme`
-- [ ] C.2 `rsync -aHAX --numeric-ids /mnt/old-models-nvme/ /models-nvme/`
+- [x] C.1 Stopped AI units; `umount /models-nvme`; P3 p1 mounted at
+      `/mnt/old-models-nvme`
+- [ ] C.2 `rsync -aHAX --numeric-ids /mnt/old-models-nvme/ /models-nvme/` (running)
 - [ ] C.3 Remove the `/models-nvme` `fileSystems` entry in
       `hosts/zen3-nixos/ai/deepseek.nix`; keep the path as a directory
 - [ ] C.4 `rsync -aHAX --numeric-ids /home/cjdell/Models/ /models/cjdell-Models/`

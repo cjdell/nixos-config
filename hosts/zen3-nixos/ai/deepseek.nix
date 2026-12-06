@@ -134,17 +134,12 @@ in
   # one reboot. So: UUID of the one partition on the CT1000P3SSD8 (serial
   # 2304E6A26DB6), formatted and labelled `models-nvme` on 2026-12-01.
   #
-  # `nofail` is load-bearing: this is a data disk on the fleet's build server and
-  # the AI stack boots without it. A dead 1 TB drive should cost this lane, not
-  # the boot.
-  fileSystems."/models-nvme" = {
-    device = "UUID=5153337f-47f3-4351-87f5-8191d800c186";
-    fsType = "ext4";
-    options = [
-      "noatime"
-      "nofail"
-    ];
-  };
+  # Since the 2026-12-06 single-partition migration the CT1000P3SSD8 is the
+  # slow `/home` disk and every model lives on the fast WD_BLACK root:
+  # /models-nvme is now a plain directory on `/`, not a mount. The old
+  # `fileSystems."/models-nvme"` entry (UUID 5153337f…) was removed here; the
+  # pack was copied to `/models-nvme` by docs/storage-migration-2026-12-06.md
+  # Phase C. Do not re-add a mount: the P3 partition no longer exists.
 
   # The swap table entry (./strata.nix builds strata-swap.json from this and
   # asserts id/port uniqueness across every engine).  `kind` stays the default
