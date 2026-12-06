@@ -20,7 +20,11 @@ weights must read from the WD_BLACK.
 
 - **Phase A complete and verified: `/home` is now `nvme1n1p2` (490G, 363G used, 125G free).**
 - Generation 447 current; `/` still p3, `/models-nvme` still p1.
-- **Phase B starting: p4 (old home) is unmounted and will become the single fast root.**
+- **Phase B: p4 formatted (`cd3678c0…`), root copied, generation 448 built — rebooting into it.**
+- p4 now holds a copy of `/` (140G used, incl `/models` 63G); the root copy was
+  141.4G at 411 MB/s. Old p4 home is gone (p2 is the live copy).
+- Standard mount-point dirs (`/proc /sys /dev /run /tmp /mnt /media /boot /home
+  /models-nvme`) were recreated on p4 after the rsync's exclusions.
 - Host `zen3-nixos` (`192.168.49.50`), repo `/home/cjdell/nixos-config`.
 - Fast disk `nvme0n1`:
   - p1 BIOS-boot 1M (2048–4095); p2 ESP 548M `F281-1075` (4096–1126399)
@@ -78,14 +82,14 @@ rebuild the slow disk. Every copy is disk-local.
 
 ### Phase B — fast disk → one root partition on p4
 
-- [ ] B.1 Confirm p4 is unmounted (p4 is now the old home, not in use)
-- [ ] B.2 `mkfs.ext4 -L nixos-root /dev/nvme0n1p4`; record UUID
-- [ ] B.3 `hardware-configuration.nix`: `/` → new p4 UUID; `/home` stays `da680f9a-…`
-- [ ] B.4 `nixos-rebuild boot --flake .#zen3-nixos`
-- [ ] B.5 Mount p4 at `/mnt/newroot`; rsync:
-      `rsync -aHAX --numeric-ids --one-file-system --exclude={/proc,/sys,/dev,/run,/tmp,/mnt,/media,/boot,/home,/models-nvme,/lost+found} / /mnt/newroot/`
-- [ ] B.6 Verify the boot entry's `init=` path exists under `/mnt/newroot`
-- [ ] B.7 `systemctl reboot` → boot the new entry (gen 445/446 remain fallback)
+- [x] B.1 Confirm p4 unmounted
+- [x] B.2 `mkfs.ext4 -L nixos-root /dev/nvme0n1p4` → UUID `cd3678c0-bb0f-4aa9-9b72-a53986cafaf5`
+- [x] B.3 `hardware-configuration.nix`: `/` → `cd3678c0…`; `/home` stays `da680f9a…`
+- [x] B.4 `nixos-rebuild boot` → **generation 448** (`g9jn6wg…`)
+- [x] B.5 Mount p4 at `/mnt/newroot`; rsync `/` → it (141.4G, 5m44s, 411 MB/s)
+- [x] B.6 Verify: gen448 fstab `/`=p4 `/home`=p2; `init=` path exists on p4;
+      mount-point dirs recreated
+- [ ] B.7 `systemctl reboot` → boot generation 448
 - [ ] B.8 Verify `findmnt /` = `nvme0n1p4`
 - [ ] B.9 `sgdisk --delete=3 /dev/nvme0n1`; `growpart /dev/nvme0n1 4`;
       `partprobe`; `resize2fs /dev/nvme0n1p4`; verify `/` ≈ 931G

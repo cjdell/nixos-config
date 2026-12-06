@@ -67,8 +67,11 @@
     ];
   };
 
+  # Single fast root on the WD_BLACK, built on the old p4 area during the
+  # 2026-12-06 storage migration (docs/storage-migration-2026-12-06.md, Phase B).
+  # Grows rightward into the deleted p3 to the full 931G afterwards.
   fileSystems."/" = {
-    device = "/dev/disk/by-uuid/4424123b-847e-4379-b505-520c85e522dd";
+    device = "/dev/disk/by-uuid/cd3678c0-bb0f-4aa9-9b72-a53986cafaf5";
     fsType = "ext4";
   };
 
