@@ -129,7 +129,8 @@ rebuild the slow disk. Every copy is disk-local.
 - [x] D.3 `mkfs.ext4 -L home` → UUID `9d691584-472a-4954-b97d-8e4a4e173df1`;
       mounted `/mnt/newhome`
 - [x] D.4 Copied `/home` → `/mnt/newhome` (254G, exit 0, metadata verify silent)
-- [ ] D.5 `hardware-configuration.nix`: `/home` → `9d691584…`; `nixos-rebuild boot`; reboot
+- [x] D.5 `hardware-configuration.nix`: `/home` → `9d691584…`; `nixos-rebuild boot`
+      → **generation 450** (`cdl9s1js…`); fstab confirms `/`=cd3678c0, `/home`=9d691584
 - [ ] D.6 Verify `/home` = the new p1; then `umount` old p2, delete p2,
       `echo ',+' | sfdisk --force --no-reread -N 1 /dev/nvme0n1`, `partx -u`,
       `resize2fs`; verify `/home` ≈ 931G
