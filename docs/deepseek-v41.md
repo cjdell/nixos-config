@@ -1,5 +1,11 @@
 # DeepSeek-V4.1-Flash-1017 (`deepseek.service`) — the retired-engine lane
 
+> **2026-12-06 layout update:** the pack now lives on the **fast WD_BLACK root**
+> at `/models-nvme` (a plain directory, no longer a mount) after the
+> single-partition migration in `docs/storage-migration-2026-12-06.md`. The
+> drive-role table below describes the pre-migration layout (the P3 is now
+> `/home`); the engine/flag/register analysis is unchanged.
+
 Added 2026-12-01/02, **staged but not yet switched**: the lane is in the swap
 table and the toplevel builds, but the 248.5 GiB of weights was still
 downloading when this was written, so `deepseek.service` stands down on

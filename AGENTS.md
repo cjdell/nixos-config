@@ -344,7 +344,7 @@ A third way to run **the same v31 pack**: the recurrent-depth adapter from `ales
 - **Switch by name on :8080**: `qwen3.8-flash-next-unsloth-ud-iq4-xs-v31-looped` ↔ `qwen3.8-flash-next-unsloth-ud-iq4-xs-v31` (a swap like any other lane; unit `strata-qwen38-looped`, :8100). **T is fixed at startup per unit** — the fork lacks #7673's per-request `loop_passes` override, and name-blind traffic (Recallium, whose shim forces thinking OFF) follows the live engine, so keep the STOCK unit primary.
 - **The trade** (authors' paired eval): thinking tokens −33.5 %, LiveCodeBench v6 +8 pp at T=2, total wall-clock ~flat; **per-token decode −~30 %** and **−4.2 pp on non-thinking direct** at T=2. It is a comparison lane for long-think agentic work, not the boot default. **Measured here: 48.4 tok/s decode at T=2** (stock lane 62–68) — matches the Strix Halo report, swap ~35 s either way.
 - `--loop-cd-omega` stays 0 (upstream uses 0.15 only for T=3). **The fork REFUSES `--batch` with `--loop-adapter`** — the entry's `noBatch` pins its batch config to parallel=1 so `strata-batch on` cannot crash-loop it. DFlash2 drafts normally at T=2 (88–91 % acceptance per fork + the Strix Halo run).
-- **Adapters live on `/models-nvme`** (the /home partition is 99 % full): `scripts/fetch-looped-flash-next.sh`, HF commits + sha256 pinned — sliderforthewin's **merged** ckpt live (measured faster than the original), alesha-pro's original beside it for adapter A/B.
+- **Adapters live on `/models-nvme`** (on the fast WD_BLACK root, with the rest of the models): `scripts/fetch-looped-flash-next.sh`, HF commits + sha256 pinned — sliderforthewin's **merged** ckpt live (measured faster than the original), alesha-pro's original beside it for adapter A/B.
 
 Details (flags, memory model, our numbers, revert): **`docs/looped-flash-next.md`**.
 
@@ -391,7 +391,7 @@ R9700 lease for it; **the fastest fork is `qwen4-vk`, and we run it**.
   added to the dense list and every doubled tensor is refused); `--mtp` is
   the `mtp_qwen4_rt.py` conversion of the published `mtp-Q8_0` sidecar —
   **not** the shared 48-layer `/home/cjdell/Strata/mtp/rt`.
-- **All data on `/models-nvme`** (`/home` is 99 % full): Strata side
+- **All data on `/models-nvme`** (fast WD_BLACK root): Strata side
   `scripts/fetch-strata-qwen4-35b-a3b.sh` + `repack-strata-qwen4-35b-a3b.sh`
   (trunk view + pack + **40×256** profile via `--n-layer 40` + MTP runtime).
 - Upstream reference (3× V100): 100–104 tok/s decode, 4.5K tok/s prefill,
@@ -405,9 +405,10 @@ our measurements: **`docs/qwen4-35b.md`**.
 ## DeepSeek-V4.1-Flash-1017 lane (`deepseek.service` — LIVE 2026-12-02)
 
 `hosts/zen3-nixos/ai/deepseek.nix` + `./strata-dsv41-package.nix`: id
-`deepseek-v4.1-flash-1017` on `:8098`, **248.5 GiB** of weights on a second NVMe
-(`/models-nvme`, UUID `5153337f…`, declared by this module, not by
-`hardware-configuration.nix`). Full backstory: **`docs/deepseek-v41.md`**.
+`deepseek-v4.1-flash-1017` on `:8098`, **248.5 GiB** of weights on the fast
+WD_BLACK root at `/models-nvme` — a plain directory since the 2026-12-06
+single-partition migration, no longer a mount. Full backstory:
+**`docs/deepseek-v41.md`**.
 
 - **The engine is a retired, never-open-sourced Strata component** (`strata-dsv41`
   0.1.59 = Project Maya's `maya-ds4`, upstream's own comment says so). It has no
@@ -464,7 +465,7 @@ Full write-up: **`docs/leighhack-tailscale.md`**. Diagnose with `sudo ~/nixos-co
 - **`python3` is not on PATH**; use `nix shell nixpkgs#python3 --command …`.
 - **Rust**: `cargo 1.95` is on PATH but `rustc` is broken; use `rustup run stable cargo build --release` with the gcc wrapper from the system if you must build the app outside Nix. Prefer `nixos-rebuild`.
 - **The nginx `/logs` route strips its prefix** with an explicit rewrite (`rewrite ^/logs/?(.*)$ /$1 break;` + `proxy_pass http://127.0.0.1:8083;`).
-- **Partition layout / NVMe naming**: `/` is on the WD Black p3 (250G, at the *end* of the disk), `/home` on p5 (~681G), `/boot` the ESP (548M). There are two NVMe drives and their kernel names (`nvme0n1`/`nvme1n1`) **swap between boots** — always resolve by fs UUID, never by device path.
+- **Partition layout / NVMe naming** (rebuilt 2026-12-06, see `docs/storage-migration-2026-12-06.md`): the **WD_BLACK SN770** (fast) is p1 BIOS-boot + p2 ESP (548M) + one 931G root partition `cd3678c0…` holding the OS **and all models** (`/models`, `/models-nvme`, `/models/cjdell-Models`). The **Crucial P3** (slow) is one 931G `/home` partition `9d691584…`. There are two NVMe drives and their kernel names (`nvme0n1`/`nvme1n1`) **swap between boots** — always resolve by fs UUID, never by device path.
 - **`resize-once.nix` is a disabled one-shot initrd resize** (completed 2026-08-14). Import commented out in `default.nix`; full write-up in `docs/resize-once.md`. ⚠️ The 2026-12-06 second run was aborted after deleting `/home`'s GPT entry; the filesystem was intact and restored as `nvme0n1p4`. Read `docs/resize-once-postmortem-2026-12-06.md` before re-arming.
 - **The ESP fills up** as generations accumulate (each initrd ~65MB); prune the system profile to keep the 548M ESP bootable.
 
