@@ -143,9 +143,13 @@ let
     # warm bimetal near 31 A for 4 h is inside the trip curve's tolerance, and
     # any coincident house load rides on top of it. 6000 W commanded ≈ 6.5–6.6
     # kW AC ≈ ~28–29 A: a real margin under the rating, still above any single
-    # Solis's rating. Raising it again is a one-line change; watch the night
-    # charge (the AC import peak) before lifting it further.
-    MR_MAX_AC_POWER = "6000";
+    # Solis's rating.
+    #
+    # 6250 (2026-12-09): raised from 6000 at the owner's request. 6250 W
+    # commanded ≈ 6.7–6.8 kW AC ≈ ~29–30 A — still under the ~31 A that
+    # tripped at 6500, but a thinner MCB margin than 6000 had, so watch the
+    # night charge (the AC import peak).
+    MR_MAX_AC_POWER = "6250";
 
     # --- Tariff (the Home Assistant energy dashboard's price entities) ------
     # The relay publishes the live import price and this export price as
