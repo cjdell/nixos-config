@@ -547,6 +547,10 @@ impl Config {
             // AllocatorConfig::max_ac_power — the shared coupling breaker
             // carries the SUM of the units' AC currents.
             max_ac_power: number("MR_MAX_AC_POWER", defaults.max_ac_power)?,
+            // Grid import cap (W, import only; 0 = no cap). Bounds how much
+            // the plant may *pull* from the grid; export still follows
+            // MR_MAX_AC_POWER. See AllocatorConfig::max_grid_import.
+            max_grid_import: number("MR_MAX_GRID_IMPORT", defaults.max_grid_import)?,
             pv_solar_location,
             pv_sun_margin_ms: millis("MR_PV_SUN_MARGIN_MS", defaults.pv_sun_margin_ms)?,
             // The plant's priority order is the inverter list's order.

@@ -151,6 +151,13 @@ let
     # night charge (the AC import peak).
     MR_MAX_AC_POWER = "6250";
 
+    # Grid import ceiling (W, positive = import; 0 = no cap): the plant may
+    # never pull more than this from the grid at the coupling point, in either
+    # the balance loop's commanded charge or the open-loop Go night charge.
+    # Import-only — export (discharge) stays governed by MR_MAX_AC_POWER. The
+    # effective night-charge cap is the tighter of the two (min 6250 here).
+    MR_MAX_GRID_IMPORT = "16000";
+
     # --- Tariff (the Home Assistant energy dashboard's price entities) ------
     # The relay publishes the live import price and this export price as
     # sensor.energy_current_price_per_kwh / sensor.energy_export_price_per_kwh,

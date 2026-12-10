@@ -479,6 +479,22 @@ pub struct AllocatorConfig {
     /// [`Allocator::split_charge`] (the open-loop Go charge does not consult
     /// `limits`, so its summed `charge_power` is capped there directly).
     pub max_ac_power: f64,
+    /// Hard ceiling on the plant's **grid import** (W, positive = import),
+    /// `MR_MAX_GRID_IMPORT`. `0` disables the cap.
+    ///
+    /// This bounds only the import direction: the grid power the plant may
+    /// *pull* at the coupling point (house demand the plant covers by
+    /// charging, plus the open-loop Go charge). Export (discharge) is left to
+    /// [`Self::max_ac_power`], so a plant can still push its full breaker
+    /// budget to the grid while never drawing more than this from it.
+    ///
+    /// Like [`Self::max_ac_power`] it clamps the *commanded* charge — in
+    /// [`Allocator::limits`] (so the central PID's output clamp is bounded and
+    /// the authority learner never sees a phantom refusal) *and* in
+    /// [`Allocator::split_charge`] (the open-loop Go charge does not consult
+    /// `limits`). The effective import cap is the tighter of the two, so
+    /// `MR_MAX_AC_POWER` and `MR_MAX_GRID_IMPORT` compose without conflict.
+    pub max_grid_import: f64,
     /// The plant, in priority order; `InverterPolicy::primary` marks the
     /// primary group within it.
     pub inverters: Vec<InverterPolicy>,
@@ -503,6 +519,10 @@ impl Default for AllocatorConfig {
             // No AC breaker cap unless a host names one: a plant wired across
             // circuits that can each carry their own unit needs no such limit.
             max_ac_power: 0.0,
+            // No grid-import cap unless a host names one: a plant whose
+            // import is bounded only by its own AC breaker needs no separate
+            // import ceiling (see AllocatorConfig::max_grid_import).
+            max_grid_import: 0.0,
             inverters: vec![
                 // The large main bank: primary actuator in both directions.
                 InverterPolicy {
@@ -1855,6 +1875,17 @@ impl Allocator {
             (discharge, charge)
         };
 
+        // The grid-import cap (MR_MAX_GRID_IMPORT): the *charge* direction
+        // (pulling from the grid) is clamped to its own ceiling, independent
+        // of the AC breaker's export allowance. Only `charge` is touched —
+        // `discharge` (export) keeps answering to `max_ac_power` alone.
+        let import_cap = self.cfg.max_grid_import;
+        let charge = if import_cap > 0.0 {
+            charge.min(import_cap)
+        } else {
+            charge
+        };
+
         ActuatorLimits { discharge, charge }
     }
 
@@ -2102,7 +2133,14 @@ impl Allocator {
             })
             .collect();
 
-        let cap = self.cfg.max_ac_power;
+        // The night charge is pure import, so it answers to BOTH the shared
+        // AC breaker cap and the grid-import cap: whichever is tighter binds.
+        let cap = match (self.cfg.max_ac_power, self.cfg.max_grid_import) {
+            (ac, import) if ac > 0.0 && import > 0.0 => ac.min(import),
+            (ac, 0.0) => ac,
+            (0.0, import) => import,
+            _ => 0.0,
+        };
         if cap > 0.0 {
             let total: f64 = wants.iter().sum();
             if total > cap {
@@ -4876,6 +4914,60 @@ mod tests {
         // breaker at 5000 W, the clamp is what binds, in both directions.
         assert_eq!(limits.discharge, 5_000.0, "{limits:?}");
         assert_eq!(limits.charge, 5_000.0, "{limits:?}");
+    }
+
+    /// The grid-import cap (`MR_MAX_GRID_IMPORT`) bounds **only** the charge
+    /// (import) direction: the plant may never pull more than this from the
+    /// grid, yet its export authority is untouched and still answers to
+    /// `MR_MAX_AC_POWER` alone. This is what distinguishes it from the AC
+    /// breaker cap, which clamps both directions.
+    #[test]
+    fn the_grid_import_cap_clamps_only_the_charge_direction() {
+        let mut cfg = tandem_plant();
+        cfg.max_grid_import = 5_000.0;
+        let mut alloc = Allocator::new(cfg);
+        mark_available(&mut alloc);
+
+        let limits = alloc.limits();
+        // Import is capped to 5000 W, but discharge stays at the full learned
+        // 6600 W of the two awake Solises — export is not bound by this cap.
+        assert_eq!(limits.charge, 5_000.0, "{limits:?}");
+        assert_eq!(limits.discharge, 6_600.0, "{limits:?}");
+    }
+
+    /// The night charge is pure import, so it answers to the *tighter* of
+    /// `MR_MAX_AC_POWER` and `MR_MAX_GRID_IMPORT`: with the breaker at 7000 W
+    /// and the import cap at 6000 W, the summed charge never exceeds 6000 W.
+    #[test]
+    fn the_night_charge_respects_the_tighter_import_cap() {
+        let mut cfg = tandem_plant();
+        cfg.max_ac_power = 7_000.0;
+        cfg.max_grid_import = 6_000.0;
+        let mut alloc = Allocator::new(cfg);
+        let mut now = 0;
+        alloc.observe(
+            &[fresh(0.0, 0.0), fresh(0.0, 0.0), fresh(0.0, 0.0)],
+            now,
+            DT,
+        );
+
+        let mut out = alloc.idle_allocation();
+        for _ in 0..5_000 {
+            now += TICK_MS;
+            out = alloc.split_charge(DT, now);
+            let states: Vec<InverterState> = out.targets().iter().map(|t| fresh(*t, *t)).collect();
+            alloc.observe(&states, now, DT);
+        }
+
+        let total: f64 = out.targets().iter().map(|t| -t.min(0.0)).sum();
+        assert!(
+            total <= 6_000.0 + 1.0,
+            "the night charge must respect the import cap: {total} W"
+        );
+        assert!(
+            total > 5_900.0,
+            "the import cap should bind exactly, not the looser 7 kW breaker: {total} W"
+        );
     }
 
     /// The cap is opt-in: `0` leaves the plant's authority at its full learned
