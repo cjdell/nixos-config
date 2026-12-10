@@ -165,10 +165,18 @@ impl ControlLaw {
     /// One tick of the open-loop Go-window charge. The central PID does not
     /// run; each bank is charged at its configured rate, capped by the
     /// authority it has been observed to accept.
-    pub fn tick_charge(&mut self, states: &[InverterState], now: u64) -> Allocation {
+    pub fn tick_charge(
+        &mut self,
+        grid_power: f64,
+        meter_fresh: bool,
+        states: &[InverterState],
+        now: u64,
+    ) -> Allocation {
         let (dt, probe_dt) = self.step_seconds(now);
         self.allocator.observe(states, now, probe_dt);
-        let allocation = self.allocator.split_charge(dt, now);
+        let allocation = self
+            .allocator
+            .split_charge(dt, now, grid_power, meter_fresh);
         self.last_allocation = allocation.clone();
         allocation
     }
@@ -649,7 +657,7 @@ mod tests {
             now += SLOW_TICK_MS;
             plant.step(&commanded, SLOW_TICK_MS as f64 / 1000.0);
             let states = plant.states(&commanded);
-            commanded = law.tick_charge(&states, now).targets();
+            commanded = law.tick_charge(0.0, true, &states, now).targets();
         }
         let collapsed = commanded[0].abs();
         assert!(
@@ -669,7 +677,7 @@ mod tests {
             now += SLOW_TICK_MS;
             plant.step(&commanded, SLOW_TICK_MS as f64 / 1000.0);
             let states = plant.states(&commanded);
-            commanded = law.tick_charge(&states, now).targets();
+            commanded = law.tick_charge(0.0, true, &states, now).targets();
             if reached_at.is_none() && commanded[0].abs() > 3_500.0 {
                 reached_at = Some(now);
             }
@@ -699,7 +707,7 @@ mod tests {
                 InverterState::new(charging_target, plant.power(0), true),
                 InverterState::new(0.0, plant.power(1), true).with_soc(RESERVE_SOC),
             ];
-            let allocation = law.tick_charge(&states, now);
+            let allocation = law.tick_charge(0.0, true, &states, now);
             plant.step(&allocation.targets(), 0.01);
             charging_target = allocation.target("solis");
             now += TICK_MS;

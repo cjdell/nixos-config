@@ -247,6 +247,19 @@ const DARK_STANDBY_PROBE_HOLD_MS: u64 = 180_000;
 /// survives without complaint even if it is not.
 const DARK_PROBE_CAP_W: f64 = 300.0;
 
+/// Deadband of the charge-side **grid-import governor** (W). While the
+/// measured grid power sits within this band of `MR_MAX_GRID_IMPORT` the
+/// commanded charge is neither trimmed nor restored, so loop noise around the
+/// cap does not make the night charge saw.
+const IMPORT_GOAL_HYSTERESIS_W: f64 = 300.0;
+/// How fast the governor backs the charge **off** (fraction of full charge per
+/// second) while the grid is over `MR_MAX_GRID_IMPORT`. Deliberately faster
+/// than the restore rate: staying under the ceiling outranks charging fast.
+const IMPORT_CHARGE_DOWN_PER_S: f64 = 0.05;
+/// How fast the governor **restores** the charge toward full (fraction per
+/// second) once headroom returns — the "bring it back up when able" half.
+const IMPORT_CHARGE_UP_PER_S: f64 = 0.02;
+
 /// What one inverter is doing this tick, as the allocator sees it.
 #[derive(Clone, Copy, Debug)]
 pub struct InverterState {
@@ -1182,6 +1195,13 @@ pub struct Allocator {
     pv_warm: bool,
     /// Which tier answered that verdict, for the dashboard (`Allocation`).
     sun_watch: Option<SunWatch>,
+    /// The charge-side **grid-import governor**'s current charge allowance, as
+    /// a fraction of the full AC-capped night-charge desire (`0.0`..`1.0`).
+    /// `1.0` = charge at full rate; the governor walks it down while the
+    /// measured grid power is over `MR_MAX_GRID_IMPORT` and back up when
+    /// headroom returns. Held (never integrated) on a stale meter, and reset
+    /// to `1.0` on every charge-regime entry.
+    charge_import_headroom: f64,
 }
 
 impl Allocator {
@@ -1227,6 +1247,9 @@ impl Allocator {
             sun_feed: None,
             pv_warm: true,
             sun_watch: None,
+            // The night charge always starts at full rate; the governor trims
+            // it only once the measured grid power climbs toward the cap.
+            charge_import_headroom: 1.0,
         }
     }
 
@@ -2111,7 +2134,22 @@ impl Allocator {
     /// single-lead efficiency rule lives in balance mode only — and so does
     /// the standby sleep, which is force-woken by the same argument: a
     /// sleeping bank could not take its share of the charge at all.
-    pub fn split_charge(&mut self, dt: f64, now: u64) -> Allocation {
+    ///
+    /// `grid_power` (measured net import, W) closes the **grid-import
+    /// governor** around the one import term the plant actually commands:
+    /// while the meter is over `max_grid_import` the night charge is trimmed
+    /// back, and it is restored toward full once headroom returns. A stale
+    /// meter (`!meter_fresh`) holds the last allowance rather than integrating
+    /// on a reading nobody measured, mirroring [`Allocator::limits`]'
+    /// hold-on-stale rule — the open-loop charge never *stops* for a stale
+    /// meter, it just stops *moving* the budget.
+    pub fn split_charge(
+        &mut self,
+        dt: f64,
+        now: u64,
+        grid_power: f64,
+        meter_fresh: bool,
+    ) -> Allocation {
         self.charging = true;
 
         // First decide what each bank would charge at on its own, then apply the
@@ -2151,6 +2189,25 @@ impl Allocator {
             }
         }
 
+        // The grid-import governor: house load flows through the meter no
+        // matter what the plant commands, but the plant's *own* charge is the
+        // import we can move. Walk the allowance down while the measured grid
+        // power is over the cap and back up when it falls clear, so the net
+        // import settles just under `max_grid_import`. Disabled (cap 0) or a
+        // stale meter never move it.
+        if self.cfg.max_grid_import > 0.0 && meter_fresh {
+            let over = grid_power - self.cfg.max_grid_import;
+            if over > IMPORT_GOAL_HYSTERESIS_W {
+                self.charge_import_headroom -= IMPORT_CHARGE_DOWN_PER_S * dt;
+            } else if over < -IMPORT_GOAL_HYSTERESIS_W {
+                self.charge_import_headroom += IMPORT_CHARGE_UP_PER_S * dt;
+            }
+            self.charge_import_headroom = self.charge_import_headroom.clamp(0.0, 1.0);
+            for want in wants.iter_mut() {
+                *want *= self.charge_import_headroom;
+            }
+        }
+
         for (slot, want) in self.inverters.iter_mut().zip(wants) {
             let want = -want; // the night charge is a negative (absorbing) target
             slot.target = slew(slot.target, want, slot.policy.slew_w_per_s, dt);
@@ -2170,6 +2227,9 @@ impl Allocator {
         self.wake_since = None;
         self.release_since = None;
         self.unmet = 0.0;
+        // A fresh charge regime re-opens the import budget at full rate; the
+        // governor walks it down only if the grid climbs toward the cap.
+        self.charge_import_headroom = 1.0;
     }
 }
 
@@ -2636,14 +2696,14 @@ mod tests {
             now,
             DT,
         );
-        let out = alloc.split_charge(DT, now);
+        let out = alloc.split_charge(DT, now, 0.0, true);
         assert_eq!(out.state, ReserveState::Charging);
 
         // Drive the targets to their configured values.
         for _ in 0..2_000 {
-            alloc.split_charge(DT, now);
+            alloc.split_charge(DT, now, 0.0, true);
         }
-        let out = alloc.split_charge(DT, now);
+        let out = alloc.split_charge(DT, now, 0.0, true);
         assert!((out.target("solis") + 4_000.0).abs() < 1.0);
         assert!((out.target("solax") + 1_000.0).abs() < 1.0);
 
@@ -2654,9 +2714,9 @@ mod tests {
             now,
             DT,
         );
-        let mut out = alloc.split_charge(DT, now);
+        let mut out = alloc.split_charge(DT, now, 0.0, true);
         for _ in 0..200 {
-            out = alloc.split_charge(DT, now);
+            out = alloc.split_charge(DT, now, 0.0, true);
         }
         assert_eq!(out.target("solax"), 0.0);
         assert!((out.target("solis") + 4_000.0).abs() < 1.0);
@@ -2916,7 +2976,7 @@ mod tests {
         for _ in 0..10_000 {
             now += TICK_MS;
             alloc.observe(&[fresh(0.0, 0.0), fresh(-1_000.0, 0.0)], now, DT);
-            out = alloc.split_charge(DT, now);
+            out = alloc.split_charge(DT, now, 0.0, true);
         }
         let collapsed = out.by_id("solax").unwrap().charge_limit;
         assert!(
@@ -2936,7 +2996,7 @@ mod tests {
                 commanded
             };
             alloc.observe(&[fresh(0.0, 0.0), fresh(commanded, delivered)], now, DT);
-            let out = alloc.split_charge(DT, now);
+            let out = alloc.split_charge(DT, now, 0.0, true);
             commanded = out.target("solax");
             ever = ever.max(delivered.abs());
         }
@@ -3620,7 +3680,7 @@ mod tests {
         );
 
         // The Go window opens: charge regime, every bank must be woken.
-        out = alloc.split_charge(DT, now);
+        out = alloc.split_charge(DT, now, 0.0, true);
         assert!(
             !out.by_id("solis2").unwrap().desired_sleep,
             "the night charge never runs against a sleeping bank"
@@ -4670,7 +4730,7 @@ mod tests {
         assert!(out.dark_standby, "precondition: dark");
 
         now += TICK_MS;
-        let out = alloc.split_charge(DT, now);
+        let out = alloc.split_charge(DT, now, 0.0, true);
         assert!(!out.dark_standby, "the window ends the latch on the spot");
         assert!(!out.by_id("solis").unwrap().desired_sleep);
         assert!(!out.by_id("solis2").unwrap().desired_sleep);
@@ -4826,7 +4886,7 @@ mod tests {
         let mut out = alloc.idle_allocation();
         for _ in 0..5_000 {
             now += TICK_MS;
-            out = alloc.split_charge(DT, now);
+            out = alloc.split_charge(DT, now, 0.0, true);
             let states: Vec<InverterState> = out.targets().iter().map(|t| fresh(*t, *t)).collect();
             alloc.observe(&states, now, DT);
         }
@@ -4954,7 +5014,7 @@ mod tests {
         let mut out = alloc.idle_allocation();
         for _ in 0..5_000 {
             now += TICK_MS;
-            out = alloc.split_charge(DT, now);
+            out = alloc.split_charge(DT, now, 0.0, true);
             let states: Vec<InverterState> = out.targets().iter().map(|t| fresh(*t, *t)).collect();
             alloc.observe(&states, now, DT);
         }
@@ -4967,6 +5027,131 @@ mod tests {
         assert!(
             total > 5_900.0,
             "the import cap should bind exactly, not the looser 7 kW breaker: {total} W"
+        );
+    }
+
+    /// The **grid-import governor** closes the loop the static cap cannot: the
+    /// plant's own charge is the one import term it commands, so when the
+    /// *measured* grid power climbs over `MR_MAX_GRID_IMPORT` (house load has
+    /// risen — the kettle), the night charge is walked back to pull the net
+    /// import under the ceiling. House load flows through the meter regardless;
+    /// this is the controllable half of staying under 16000 W.
+    #[test]
+    fn the_grid_import_governor_backs_the_charge_off_over_the_cap() {
+        let mut cfg = tandem_plant();
+        cfg.max_ac_power = 0.0; // no breaker cap: let the governor be the lever
+        cfg.max_grid_import = 5_000.0;
+        let mut alloc = Allocator::new(cfg);
+        let mut now = 0;
+        alloc.observe(
+            &[fresh(0.0, 0.0), fresh(0.0, 0.0), fresh(0.0, 0.0)],
+            now,
+            DT,
+        );
+
+        // Phase A: grid clear of the cap → charge reaches its full desire.
+        let mut out = alloc.idle_allocation();
+        for _ in 0..5_000 {
+            now += TICK_MS;
+            out = alloc.split_charge(DT, now, 0.0, true);
+            let states: Vec<InverterState> = out.targets().iter().map(|t| fresh(*t, *t)).collect();
+            alloc.observe(&states, now, DT);
+        }
+        let full: f64 = out.targets().iter().map(|t| -t.min(0.0)).sum();
+        assert!(
+            full > 4_000.0,
+            "should be charging at the cap-scaled desire: {full} W"
+        );
+
+        // Phase B: a load pushes the meter over the cap → the charge retreats.
+        for _ in 0..600 {
+            now += TICK_MS;
+            out = alloc.split_charge(DT, now, 6_000.0, true);
+            let states: Vec<InverterState> = out.targets().iter().map(|t| fresh(*t, *t)).collect();
+            alloc.observe(&states, now, DT);
+        }
+        let trimmed: f64 = out.targets().iter().map(|t| -t.min(0.0)).sum();
+        assert!(
+            trimmed < full * 0.8,
+            "over-cap grid power must back the charge off: {full} -> {trimmed} W"
+        );
+    }
+
+    /// The other half of the request — "bring it back up when able": once the
+    /// load drops and headroom returns, the governor ramps the charge back
+    /// toward full.
+    #[test]
+    fn the_grid_import_governor_restores_the_charge_when_headroom_returns() {
+        let mut cfg = tandem_plant();
+        cfg.max_ac_power = 0.0;
+        cfg.max_grid_import = 5_000.0;
+        let mut alloc = Allocator::new(cfg);
+        let mut now = 0;
+        alloc.observe(
+            &[fresh(0.0, 0.0), fresh(0.0, 0.0), fresh(0.0, 0.0)],
+            now,
+            DT,
+        );
+
+        // Drive to full, then over the cap to back it off.
+        let mut out = alloc.idle_allocation();
+        for _ in 0..5_000 {
+            now += TICK_MS;
+            out = alloc.split_charge(DT, now, 0.0, true);
+            let states: Vec<InverterState> = out.targets().iter().map(|t| fresh(*t, *t)).collect();
+            alloc.observe(&states, now, DT);
+        }
+        for _ in 0..600 {
+            now += TICK_MS;
+            out = alloc.split_charge(DT, now, 6_000.0, true);
+            let states: Vec<InverterState> = out.targets().iter().map(|t| fresh(*t, *t)).collect();
+            alloc.observe(&states, now, DT);
+        }
+        let low: f64 = out.targets().iter().map(|t| -t.min(0.0)).sum();
+
+        // Load leaves: the meter reads well under the cap → charge climbs back.
+        for _ in 0..4_000 {
+            now += TICK_MS;
+            out = alloc.split_charge(DT, now, 0.0, true);
+            let states: Vec<InverterState> = out.targets().iter().map(|t| fresh(*t, *t)).collect();
+            alloc.observe(&states, now, DT);
+        }
+        let restored: f64 = out.targets().iter().map(|t| -t.min(0.0)).sum();
+        assert!(
+            restored > low + 1_000.0,
+            "headroom must restore the charge: {low} -> {restored} W"
+        );
+    }
+
+    /// A stale grid meter must not move the budget: the open-loop charge
+    /// never *stops* for a stale reading, it just freezes the governor at its
+    /// last allowance rather than integrating blind on power nobody measured.
+    #[test]
+    fn the_grid_import_governor_holds_on_a_stale_meter() {
+        let mut cfg = tandem_plant();
+        cfg.max_ac_power = 0.0;
+        cfg.max_grid_import = 5_000.0;
+        let mut alloc = Allocator::new(cfg);
+        let mut now = 0;
+        alloc.observe(
+            &[fresh(0.0, 0.0), fresh(0.0, 0.0), fresh(0.0, 0.0)],
+            now,
+            DT,
+        );
+
+        // Over the cap, but the meter is stale → headroom never moves, charge
+        // reaches full exactly as if the cap were absent.
+        let mut out = alloc.idle_allocation();
+        for _ in 0..5_000 {
+            now += TICK_MS;
+            out = alloc.split_charge(DT, now, 9_000.0, false);
+            let states: Vec<InverterState> = out.targets().iter().map(|t| fresh(*t, *t)).collect();
+            alloc.observe(&states, now, DT);
+        }
+        let total: f64 = out.targets().iter().map(|t| -t.min(0.0)).sum();
+        assert!(
+            total > 4_000.0,
+            "a stale meter must freeze the governor at the capped charge, not trim it: {total} W"
         );
     }
 
@@ -4999,7 +5184,7 @@ mod tests {
         let mut out = alloc.idle_allocation();
         for _ in 0..5_000 {
             now += TICK_MS;
-            out = alloc.split_charge(DT, now);
+            out = alloc.split_charge(DT, now, 0.0, true);
             let states: Vec<InverterState> = out.targets().iter().map(|t| fresh(*t, *t)).collect();
             alloc.observe(&states, now, DT);
         }
@@ -5051,7 +5236,7 @@ mod tests {
         let mut out = alloc.idle_allocation();
         for _ in 0..5_000 {
             now += TICK_MS;
-            out = alloc.split_charge(DT, now);
+            out = alloc.split_charge(DT, now, 0.0, true);
             let states: Vec<InverterState> = out.targets().iter().map(|t| fresh(*t, *t)).collect();
             alloc.observe(&states, now, DT);
         }

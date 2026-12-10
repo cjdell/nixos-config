@@ -534,8 +534,10 @@ impl Controller {
                 let allocation = if charging {
                     // The Go charge is open-loop with respect to the grid
                     // meter (it integrates battery readings), so a stale
-                    // meter does not stop it.
-                    law.tick_charge(&states, now)
+                    // meter does not stop it — but the fresh reading still
+                    // closes the grid-import governor on the commanded
+                    // charge, and a stale one merely freezes it.
+                    law.tick_charge(meter_power, !meter_stale, &states, now)
                 } else if meter_stale {
                     law.hold()
                 } else {
