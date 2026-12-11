@@ -51,7 +51,7 @@
     # ./diamcp.nix
     ./gpu-panel.nix
     ./gpu-mode.nix
-    ./lfm3.nix    # re-enabled with the restored /home (Models/LFM3-1.7B exists)
+    ./lfm3.nix # re-enabled with the restored /home (Models/LFM3-1.7B exists)
     # Re-enabled 2026-11-04 while Avalon was live (it passes
     # --log-prompts-dir). Under Strata nothing new is written to llama-logs/,
     # so the viewer keeps serving the historical index; harmless either way.
@@ -221,9 +221,19 @@
                 type = lib.types.enum [
                   "strata"
                   "llama"
+                  "vk"
                 ];
                 default = "strata";
-                description = "readiness/drain dialect: strata = /v1/status loaded+activity.in_flight; llama = llama-server /slots (served only once the model is loaded; --slots)";
+                description = "readiness/drain dialect: strata = /v1/status loaded+activity.in_flight; llama = llama-server /slots (served only once the model is loaded; --slots); vk = qwen4-vk's server.py, whose /health answers only after the engine subprocess printed READY and which reports no in-flight count at all (the shim then counts its own proxied streams)";
+              };
+              # Some engines advertise nothing but an id on /v1/models (qwen4-vk's
+              # server.py: {"id": model_name, "object": "model"}). The shim then
+              # synthesises the context window from the unit's --max-ctx, which is
+              # exactly what opencode's auto-context plugin reads to size a model.
+              maxCtx = lib.mkOption {
+                type = lib.types.int;
+                default = 0;
+                description = "context window the shim advertises in meta.n_ctx for an engine that reports none (0 = do not advertise)";
               };
             };
           }

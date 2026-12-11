@@ -57,7 +57,7 @@ ever moves WITHIN the llm lease):
     reload into a killed request). Decisions are logged to the journal.
 
 Env: SWAP_CONFIG = the JSON table (written by ./strata.nix):
-  {"models": [{"id","unit","port","vram_min_mib","kind"?}...], "default_port": N}
+  {"models": [{"id","unit","port","vram_min_mib","kind"?,"max_ctx"?}...], "default_port": N}
   kind (default "strata") is the engine's readiness/drain dialect:
     strata — GET /v1/status: loaded:true, activity.in_flight;
     llama  — GET /slots (a llama-server endpoint, answered only once the
@@ -70,6 +70,19 @@ Env: SWAP_CONFIG = the JSON table (written by ./strata.nix):
              llama engine is live the shim SYNTHESIZES /v1/status itself
              (llama-server has none) so gpu-mode.sh's json_field parsing
              keeps working per kind.
+    vk     — qwen4-vk (harsha-gouru/qwen4-vk, ./qwen4-vk.nix), a from-scratch
+             Vulkan engine behind a bare stdlib server.py: /health, /v1/models,
+             /v1/chat/completions, /v1/completions, /slots/0 and nothing else.
+             Its HTTP side is created only AFTER EngineClient has spawned the
+             C++ binary and read the "READY" line, so an answering /health IS
+             loaded:true. It reports no in-flight count anywhere (one engine
+             subprocess, one lock, one request at a time), so the drain rule
+             uses the shim's own per-port proxy count (INFLIGHT), and /v1/status
+             is synthesized for it exactly as for llama.
+  max_ctx is the window the shim puts in meta.n_ctx for an engine whose
+  /v1/models reports only an id. opencode's auto-context plugin reads exactly
+  that to size a model, so a lane that self-reports nothing would otherwise
+  inherit whatever the client guesses.
   SWAP_PROBE_MAX_TOKENS (default 4), SWAP_PROBE_MAX_CHARS (default 1024),
   SWAP_DRAIN_SECS (default 180, 0 = never wait).
 """
@@ -173,12 +186,43 @@ def llama_slots(model, timeout=3.0):
     return True, busy
 
 
+def vk_health(model, timeout=3.0):
+    """qwen4-vk's /health, or None if its serve side is not up.
+
+    server.py builds ThreadingHTTPServer only after EngineClient.__init__ has
+    spawned the `qwen4_vk` binary and read its "READY" line, so there is no
+    "serve up but engine loading" middle state to distinguish: an answer means
+    the model is resident."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{model['port']}/health", timeout=timeout) as r:
+            return json.loads(r.read().decode())
+    except Exception:
+        return None
+
+
+# Requests this shim is currently streaming to each engine port. The vk engine
+# has no endpoint that could answer "how many requests are in flight" (single
+# subprocess, single lock), so this is the only drain signal it has — and it is
+# a harmless cross-check for the other kinds. Incremented when _proxy starts an
+# upstream leg, decremented when that leg ends (including a client cancel).
+INFLIGHT = {}
+INFLIGHT_LOCK = threading.Lock()
+
+
+def count_proxy(port, delta):
+    with INFLIGHT_LOCK:
+        INFLIGHT[port] = max(0, INFLIGHT.get(port, 0) + delta)
+
+
 def loaded_of(model):
     """Is this table entry's engine loaded? (serve-up-but-loading -> False for
     strata; the live_model() caller keeps that as a weaker 'best' hint.)"""
-    if model.get("kind") == "llama":
+    kind = model.get("kind")
+    if kind == "llama":
         loaded, _ = llama_slots(model)
         return bool(loaded)
+    if kind == "vk":
+        return vk_health(model) is not None
     st = status_of(model["port"])
     return bool(st and st.get("loaded"))
 
@@ -186,9 +230,12 @@ def loaded_of(model):
 def inflight_of(model):
     """Requests the engine is currently answering (best-effort: a probe that
     cannot be parsed counts 0 — the same tolerance the strata path has)."""
-    if model.get("kind") == "llama":
+    kind = model.get("kind")
+    if kind == "llama":
         _, busy = llama_slots(model)
         return busy or 0
+    if kind == "vk":
+        return INFLIGHT.get(model["port"], 0)
     st = status_of(model["port"])
     return int(((st or {}).get("activity") or {}).get("in_flight", 0) or 0)
 
@@ -199,8 +246,8 @@ def live_model():
     for m in MODELS:
         if loaded_of(m):
             return m["id"]
-        if m.get("kind") == "llama":
-            continue  # llama-server is up exactly when it is loaded; no middle state
+        if m.get("kind") in ("llama", "vk"):
+            continue  # both serve exactly when loaded; there is no middle state
         if status_of(m["port"]) is not None:
             best = best or m["id"]  # serve is up but the engine is loading/unloaded
     return best
@@ -406,7 +453,13 @@ class Handler(BaseHTTPRequestHandler):
         self._send(code, json.dumps(obj).encode())
 
     def _advertise(self):
-        """GET /v1/models: both families, llama-router-style (unloaded = loads on use)."""
+        """GET /v1/models: every family, llama-router-style (unloaded = loads on use).
+
+        This is the single source of truth the fleet's clients read: opencode's
+        auto-context plugin builds its model picker from here, so an engine that
+        answers /v1/models with only an id (qwen4-vk's server.py) still needs a
+        status and a context window — the shim knows both (which unit is live,
+        what --max-ctx it was started with) and fills them in."""
         data, seen = [], set()
         live = live_model()
         for m in MODELS:
@@ -414,15 +467,23 @@ class Handler(BaseHTTPRequestHandler):
                 with urllib.request.urlopen(f"http://127.0.0.1:{m['port']}/v1/models", timeout=4) as r:
                     theirs = json.loads(r.read().decode()).get("data", [])
                 for d in theirs:
-                    if d.get("id") not in seen:
-                        seen.add(d.get("id"))
-                        data.append(d)
+                    if d.get("id") in seen:
+                        continue
+                    seen.add(d.get("id"))
+                    if "status" not in d:
+                        d["status"] = {"value": "loaded" if d.get("id") == live else "unloaded"}
+                    if "meta" not in d and m.get("max_ctx"):
+                        d["meta"] = {"n_ctx": int(m["max_ctx"])}
+                    data.append(d)
             except Exception:
                 pass
             if m["id"] not in seen:
                 seen.add(m["id"])
-                data.append({"id": m["id"], "object": "model",
-                             "status": {"value": "unloaded" if m["id"] != live else "loaded"}})
+                entry = {"id": m["id"], "object": "model",
+                         "status": {"value": "unloaded" if m["id"] != live else "loaded"}}
+                if m.get("max_ctx"):
+                    entry["meta"] = {"n_ctx": int(m["max_ctx"])}
+                data.append(entry)
         self._json(200, {"object": "list", "data": data,
                          "swap": {"live": live, "default": BOOT}})
 
@@ -467,13 +528,15 @@ class Handler(BaseHTTPRequestHandler):
         close-delimited upstreams fine; it is itself a fresh downstream
         connection per request either way)."""
         self.close_connection = True
+        port = self.upstream_port
+        count_proxy(port, 1)  # the only in-flight signal a `vk` engine has
         cancelled = threading.Event()
         state = {"conn": None}
 
         def upstream():
             conn = None
             try:
-                conn = http.client.HTTPConnection("127.0.0.1", self.upstream_port, timeout=3700)
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3700)
                 state["conn"] = conn
                 if cancelled.is_set():
                     return
@@ -496,12 +559,13 @@ class Handler(BaseHTTPRequestHandler):
                 pass  # client hung up mid-stream; the watcher logs the cancel
             except Exception as e:
                 if not cancelled.is_set():
-                    log(f"proxy {method} {self.path} -> :{self.upstream_port} failed: {e}")
+                    log(f"proxy {method} {self.path} -> :{port} failed: {e}")
                     try:
                         self._json(502, {"error": {"type": "bad_gateway", "message": f"strata-swap: {e}"}})
                     except Exception:
                         pass
             finally:
+                count_proxy(port, -1)
                 if conn is not None:
                     try:
                         conn.close()
@@ -557,15 +621,18 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/v1/status":
                 return self._status_stub()
             return self._json(503, {"error": {"type": "unavailable", "message": "the LLM lease is off: gpu-mode llm"}})
-        if path == "/v1/status" and BY_ID[live].get("kind") == "llama":
-            # Synthesize the strata-dialect /v1/status: llama-server has no
-            # such endpoint (a proxy pass would 404), and gpu-mode.sh's
+        if path == "/v1/status" and BY_ID[live].get("kind") in ("llama", "vk"):
+            # Synthesize the strata-dialect /v1/status: neither engine has one
+            # (a proxy pass would 404), and gpu-mode.sh's
             # json_field(loaded/in_flight/model) on :8080 must keep reading
             # the truth for whichever engine is live.
-            _, busy = llama_slots(BY_ID[live])
             return self._json(200, {
-                "service": "strata-swap", "engine": "llama.cpp", "model": live,
-                "loaded": True, "in_flight": busy or 0, "auto_load": False,
+                "service": "strata-swap",
+                "engine": "llama.cpp" if BY_ID[live].get("kind") == "llama" else "qwen4-vk",
+                "model": live,
+                "loaded": True,
+                "in_flight": inflight_of(BY_ID[live]),
+                "auto_load": False,
                 "models": [m["id"] for m in MODELS],
             })
         self.upstream_port = BY_ID[live]["port"]

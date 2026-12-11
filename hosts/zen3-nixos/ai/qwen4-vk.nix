@@ -11,15 +11,20 @@
 # load). The pin also brings the FP8 E4M3 QSA KV cache (`d43a8fc`) which
 # upstream says fits 512K on this card — we keep the benchmarked 262K budget.
 #
-# It is NOT a Strata engine and NOT a :8080 swap entry: server.py implements
-# the r9700-model-hub contract (/health, /v1/models, /v1/chat/completions,
-# /v1/completions, /slots/0) — no `/v1/status loaded:true`, which is what
-# ./strata-swap.py polls before forwarding. So it lives on its own port with
-# its own vhost, and ./strata.nix keeps the :8080 id
-# `qwen4-35b-a3b-ud-q4_k_xl` (the Strata #7774 lane). Both share the card:
-# `ai.strataEngineUnits` mkAppends `qwen4-vk`, so `gpu-mode sd|game|off`
-# stops it like every other llm-lease holder, and it has no `wantedBy` —
-# start it when the R9700 is free: `sudo systemctl start qwen4-vk`.
+# It is NOT a Strata engine, but it IS a :8080 swap entry (since 2026-12-11):
+# server.py implements the r9700-model-hub contract (/health, /v1/models,
+# /v1/chat/completions, /v1/completions, /slots/0) — no `/v1/status loaded:true`,
+# so ./strata-swap.py is taught a third readiness dialect, `kind = "vk"`:
+# /health answering IS loaded (the HTTP side only opens after the engine
+# subprocess prints READY), and since that engine has no in-flight endpoint the
+# shim counts its own proxied streams for the drain rule. The model is therefore
+# selectable by name on :8080 alongside ./strata.nix's
+# `qwen4-35b-a3b-ud-q4_k_xl` lane, and everything that reads :8080's /v1/models
+# (opencode's auto-context plugin, every other client) sees it with no config
+# anywhere. Both share the card: the swap table also puts `qwen4-vk` in
+# `ai.strataEngineUnits`, so `gpu-mode sd|game|off` stops it like every other
+# llm-lease holder, and it has no `wantedBy` — a swap or `sudo systemctl start
+# qwen4-vk` is what brings it up.
 #
 # Data (scripts/fetch-qwen4-vk.sh + scripts/pack-qwen4-vk.sh, all on
 # /models-nvme — /home is 99 % full): the official Qwen FP8 safetensors
@@ -44,6 +49,22 @@ let
   maxCtx = 262144; # the benchmarked budget: FP16 KV + DFlash2 at 26.52 GiB
 in
 {
+  # strata-swap routing entry (consumed in ./strata.nix's swapConfig). `id` must
+  # equal what server.py's /v1/models reports, i.e. the unit's --model-name.
+  # vramMinMiB: the loaded engine measured 26.52 GiB (NVFP4 MoE 16.88 + dense
+  # FP8 + 262K FP16 KV 5.42 + DFlash2 codebooks), so the shim waits for
+  # ~27 GiB free after stopping the Strata unit it is replacing.
+  ai.swapEngines = [
+    {
+      id = "qwen4-35b-a3b";
+      unit = "qwen4-vk";
+      port = port;
+      vramMinMiB = 27500;
+      kind = "vk";
+      maxCtx = maxCtx;
+    }
+  ];
+
   systemd.services.qwen4-vk = {
     description = "qwen4-vk (Qwen4-35B-A3B, NVFP4 MoE + FP8 dense + DFlash2 K=4 — the fastest Qwen4 lane on the R9700)";
     documentation = [ "https://github.com/harsha-gouru/qwen4-vk" ];
@@ -56,6 +77,11 @@ in
 
     serviceConfig = {
       Type = "simple";
+      # Lease rule, mirroring Strata's `before_load` hook (./strata.nix): an
+      # engine that wants 26.5 GiB of the card never starts next to sd-server.
+      # In the normal llm mode (and at boot) sd-server is already stopped, so
+      # this is a no-op there.
+      ExecStartPre = [ "${pkgs.systemd}/bin/systemctl stop sd-server" ];
       ExecStart = "${py}/bin/python3 ${pkg}/share/qwen4-vk/server.py --model-dir ${modelDir} --shader-dir ${pkg}/share/qwen4-vk/shaders --max-ctx ${toString maxCtx} --host 127.0.0.1 --port ${toString port} --model-name qwen4-35b-a3b";
       Restart = "on-failure";
       RestartSec = "10s";
@@ -83,10 +109,10 @@ in
     };
   };
 
-  # Join the llm-lease stop list WITHOUT touching ./strata.nix's roster:
-  # mkAfter lands after the primary-first list, so `gpu-mode sd|game|off`
-  # stops this unit too and nothing re-grabs the card mid-lease.
-  ai.strataEngineUnits = lib.mkAfter [ "qwen4-vk" ];
+  # NOTE: this unit is already in `ai.strataEngineUnits` — ./strata.nix builds
+  # that list from the swap table (`[strata] ++ partners ++ ai.swapEngines`), so
+  # the entry above is what makes `gpu-mode sd|game|off` stop it; naming it here
+  # too would put the unit in the lease list twice.
 
   services.nginx.virtualHosts = {
     # ---- IP vhost (192.168.49.50): API-only prefix, like /lfm3/. ----

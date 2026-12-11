@@ -1447,6 +1447,7 @@ let
             unit = "strata";
             port = primaryPort;
             vram_min_mib = vramMinFor m;
+            max_ctx = m.context or 0;
           }
         ]
         ++ map (p: {
@@ -1454,6 +1455,7 @@ let
           unit = p.unit;
           port = p.port;
           vram_min_mib = vramMinFor p.mm;
+          max_ctx = p.mm.context or 0;
         }) partnerConfigs
         ++ map (e: {
           id = e.id;
@@ -1461,6 +1463,7 @@ let
           port = e.port;
           vram_min_mib = e.vramMinMiB;
           kind = e.kind;
+          max_ctx = e.maxCtx;
         }) config.ai.swapEngines;
       }
     );
