@@ -253,6 +253,29 @@
           }
         ];
       }
+      # zen3-nixos' model shim (hosts/zen3-nixos/ai/strata-swap.py): per-lane
+      # requests/errors, wall seconds, tokens in/out, first-token latency,
+      # DFlash2 draft attempts/acceptance, inflight, swap count + last swap
+      # duration, and free VRAM on the R9700. Nothing else on the fleet reports
+      # LLM telemetry, so this is the whole job.
+      {
+        job_name = "zen3-llm";
+        metrics_path = "/swap/metrics/prometheus";
+        scrape_interval = "15s";
+        static_configs = [
+          {
+            targets = [ "192.168.49.50:80" ];
+          }
+        ];
+        relabel_configs = [
+          {
+            source_labels = [ "__address__" ];
+            regex = "([^:]+):.*";
+            target_label = "instance";
+            replacement = "zen3-nixos";
+          }
+        ];
+      }
     ];
 
     alertmanagers = [
