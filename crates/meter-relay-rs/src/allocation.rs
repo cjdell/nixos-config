@@ -1082,7 +1082,7 @@ struct SunFeed {
 
 /// The effective PV sun window as the dashboard sees it: which tier answered
 /// the question this tick, and with which instants.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SunWatch {
     /// `"ha"` — Home Assistant's `sun.sun`; `"computed"` — the sunrise
     /// equation from `MR_PV_SUN_LAT/LON`; never a value when neither tier

@@ -6,6 +6,11 @@ mod parser;
 mod pid;
 mod rawmodbus;
 mod telemetry;
+// ui::App is referenced by web.rs::router() on the native SSR pass, so the
+// module lands in `native + web` builds; the wasm client is `web` alone. The
+// browser surface inside stays cfg(target_arch)-gated item by item, like the
+// Deserialize-vs-engine split in diagnostics.rs.
+#[cfg(any(feature = "web", not(target_arch = "wasm32")))]
 mod ui;
 mod util;
 

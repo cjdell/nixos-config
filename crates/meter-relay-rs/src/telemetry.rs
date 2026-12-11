@@ -17,7 +17,7 @@ use crate::pid::PidSnapshot;
 /// the registers it has. A Solax, for instance, exposes nothing but battery
 /// power and state of charge, and saying so is honest — the alternative is the
 /// 0.0 this used to publish, which reads as "measured zero" on the dashboard.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct InverterTelemetry {
     /// Stable key, matching the policy id ("solis").
     pub id: String,
@@ -79,7 +79,7 @@ pub struct InverterTelemetry {
     pub pid: PidSnapshot,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CentralTelemetry {
     pub grid_power: f64,
     pub grid_voltage: f64,
@@ -88,7 +88,7 @@ pub struct CentralTelemetry {
 }
 
 /// State of the reserve group: whether it is being used, and why.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ReserveTelemetry {
     pub engaged: bool,
     pub state: ReserveState,
@@ -109,7 +109,7 @@ pub struct ReserveTelemetry {
     pub dark_standby: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StatusSnapshot {
     pub ts: u64,
     pub central: CentralTelemetry,

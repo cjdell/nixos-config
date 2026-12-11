@@ -93,7 +93,7 @@ impl ConnectionState {
 }
 
 /// How a connection was identified, and how much the guess is worth.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Identification {
     /// `listen_fingerprint`, `probe_slave`, `probe_meter`, `configured`, `none`.
     pub method: String,
@@ -155,14 +155,14 @@ impl Identification {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RecentError {
     pub at: u64,
     pub kind: String,
     pub detail: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ConnectionReport {
     pub id: String,
     pub role: String,
@@ -545,7 +545,7 @@ impl std::fmt::Debug for ConnectionStats {
 
 /// What the startup discovery phase concluded, for the top of the diagnostics
 /// page. It is written once and then only read.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DiscoveryReport {
     /// `auto` or `off`.
     pub mode: String,
@@ -560,7 +560,7 @@ pub struct DiscoveryReport {
     pub log: Vec<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ConnectionsResponse {
     pub ts: u64,
     pub discovery: Option<DiscoveryReport>,
