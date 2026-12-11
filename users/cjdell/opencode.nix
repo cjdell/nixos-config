@@ -86,6 +86,12 @@ in
       # no rebuild, so the hand-written provider/model entry (which pinned the
       # ever-changing llama.cpp alias ID) is gone. Matches the Mac setup,
       # whose opencode.json likewise has no provider block.
+      #
+      # Same goes for the leighhack sibling (plugins/leighhack.ts): no
+      # provider.leighhack block here. It registers the leighhack provider
+      # (https://llm.leighhack.org/v1, Bearer key) and reads every model +
+      # its context window live from that server's /v1/models — nothing
+      # hardcoded. Unlike strata it never becomes the catalog default.
     };
 
     skills = ./opencode/skills;
