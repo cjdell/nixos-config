@@ -1,0 +1,98 @@
+{
+  "title": "zen3 LLM lanes (strata-swap)",
+  "uid": "zen3-llm-lanes",
+  "schemaVersion": 39,
+  "version": 1,
+  "time": { "from": "now-6h", "to": "now" },
+  "refresh": "15s",
+  "annotations": { "list": [] },
+  "templating": { "list": [] },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Throughput by lane (tokens/s, wall-clock incl. prefill)",
+      "type": "timeseries",
+      "gridPos": { "h": 10, "w": 12, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "name": "Prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(strata_swap_tokens_out_total[5m]) / rate(strata_swap_seconds_total[5m])",
+          "legendFormat": "{{model}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Requests per minute",
+      "type": "timeseries",
+      "gridPos": { "h": 10, "w": 12, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "name": "Prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(strata_swap_requests_total[5m]) * 60",
+          "legendFormat": "{{model}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "DFlash2 draft acceptance % (qwen4-vk, non-streaming calls)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 10 },
+      "datasource": { "type": "prometheus", "name": "Prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * rate(strata_swap_draft_accepted_total[10m]) / rate(strata_swap_draft_attempts_total[10m])",
+          "legendFormat": "{{model}}"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "First-token latency (s, rolling average)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 10 },
+      "datasource": { "type": "prometheus", "name": "Prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "strata_swap_first_token_seconds_avg",
+          "legendFormat": "{{model}}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "R9700 free VRAM (MiB)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 18 },
+      "datasource": { "type": "prometheus", "name": "Prometheus" },
+      "targets": [
+        { "refId": "A", "expr": "strata_swap_vram_free_mib", "legendFormat": "free" }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Requests in flight",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 18 },
+      "datasource": { "type": "prometheus", "name": "Prometheus" },
+      "targets": [
+        { "refId": "A", "expr": "strata_swap_inflight", "legendFormat": "{{model}}" }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Which engine holds the card",
+      "type": "table",
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 18 },
+      "datasource": { "type": "prometheus", "name": "Prometheus" },
+      "targets": [
+        { "refId": "A", "expr": "strata_swap_model_loaded", "legendFormat": "{{model}}" }
+      ]
+    }
+  ]
+}
