@@ -379,6 +379,41 @@ this card is HRX Loom's 5.3–6.2K tok/s (see the watchlist), and stock
 llama.cpp Vulkan does 3.7–3.8K. If prefill ever becomes the bottleneck here, the
 fix is a chunked GDN prefill or a different engine, not a flag.
 
+### One root cause, two symptoms: the batch dimension does not parallelise
+
+`forward_batch(B)` costs roughly `B × forward_batch(1)`. Two independent
+measurements pin this:
+
+- **Prefill** gets only ~10× over single-token decode (1200 vs 117 tok/s) at
+  B=256, not the ~100×+ a tensor-core GEMM pass would. The batch buys weight
+  reuse in cache, not parallelism: 30 of 40 layers run `gdn_step`'s
+  `for (uint t = 0; t < pc.B; ++t)` scalar recurrence, and the MoE path uses the
+  `*_matvec` shaders because each of 256 experts only sees ~8 tokens.
+- **DFlash2 spec decoding is therefore a net loss on this card.** The drafter
+  engages when `prompt.size() <= df_W` (2048), so it is *on* for short-prompt
+  traffic and off beyond it — and the measured decode rate flips:
+
+  | prompt | drafting | acceptance | decode tok/s |
+  | --- | --- | --- | --- |
+  | 1906 (natural doc) | K=4 on | 236/655 (36 %) | **67.1** |
+  | 1852 (filler) | K=4 on | 201/790 (25 %) | **56.2** |
+  | 2230 (natural doc) | off | 0/0 | **117.1** |
+  | 3300 (natural doc) | off | 0/0 | **117.8** |
+
+  400 tokens at 655 draft attempts = 164 steps, each verifying 5 tokens. If each
+  forward costs what a single token costs, that is 820 forwards for 400 tokens =
+  2.05 forwards/token → 117/2.05 = 57 tok/s, which is what we measure. Upstream's
+  130.1 → 173.9 tok/s DFlash2 headline needs acceptance far above the ~30 % this
+  pack achieves here.
+- The knob is unreachable per request: `server.py`'s generate payload never
+  carries `spec_k`, so only the binary's `--spec-k` (default 4) applies —
+  passing `"spec_k": 0` in the request body does nothing. Making `--spec-k 0`
+  the unit default (postPatch `server.py`'s `cmd` list, or set it in the
+  derivation) is the one-line lever, and it would raise short-prompt decode from
+  ~67 to ~117 tok/s. Measure again before trusting it: the engram/PLE reads at
+  B=1 are what put decode at 73 % of the memory roofline, so the crossover for
+  drafting is purely a function of acceptance.
+
 ## Follow-ups / known unknowns
 
 - **Rebase done 2026-12-11**: `strata-q4-package.nix` now points at official

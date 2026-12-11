@@ -414,6 +414,15 @@ Full deep dive (ecosystem: llama.cpp #33626, Unsloth/ggml quant tables, the
 Strata PR stack, the qwen4-vk optimization ladder, R9700 community numbers) +
 our measurements: **`docs/qwen4-35b.md`**.
 
+- **Pick the lane by prefill, not by the decode headline.** `qwen4-vk` prefills
+  ~1.1–1.3K tok/s, the Strata `q4_lite` lane ~5.0–5.4K; the vk lane only wins
+  when the answer is longer than ~21 % of the prompt, so long-context/agent
+  traffic belongs to `qwen4-35b-a3b-ud-q4_k_xl`. Cause: in that engine
+  `forward_batch(B)` costs ~B single forwards (30 of 40 layers run `gdn_step`'s
+  serial scalar recurrence, the MoE path is matvec-shaped at ~8 tokens/expert),
+  which also makes its DFlash2 drafting (engaged only for prompts ≤ 2048 tokens,
+  acceptance ~30 % here) a net loss: decode 67 tok/s with drafting, 117 without.
+
 ## DeepSeek-V4.1-Flash-1017 lane (`deepseek.service` — LIVE 2026-12-02)
 
 `hosts/zen3-nixos/ai/deepseek.nix` + `./strata-dsv41-package.nix`: id
