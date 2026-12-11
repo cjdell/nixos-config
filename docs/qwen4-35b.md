@@ -275,6 +275,37 @@ flags:
   lane's `strata-vision` via `visionPackage` — no third encoder build;
   `gpu = false` (CPU reader) keeps the expert cache untouched.
 
+## Watching the lanes: what measures what
+
+- **`GET :8080/swap/metrics`** (JSON) and **`/swap/metrics/prometheus`** — the
+  shim's own counters, per lane: requests/errors, wall seconds, tokens in/out,
+  first-token latency, inflight, swap count + last swap duration, and free VRAM
+  from amd-smi (cached 10 s). Cumulative since the shim started. The shim is the
+  right place for this: it is already in the path of every request to every
+  engine, so one implementation covers the strata, llama and vk lanes. Note
+  `tok_per_s` here is tokens_out / wall seconds *including prefill*, so it sits
+  below an engine's decode-only figure by design.
+- **qwen4-vk's own `timings` block** rides on every response (streaming included,
+  in the final SSE chunk): `prompt_per_second`, `predicted_per_second`,
+  `cached_tokens`, `draft_n`, `draft_n_accepted` — the DFlash2 acceptance ratio.
+  It has no dashboard and no `/metrics`: `server.py` is a bare stdlib server.
+- **`POST :8102/v1/lab/profile`** `{"prompt":"...","steps":8}` — per-kernel
+  profile of the decode loop: GPU µs/token vs wall, the breakdown
+  (`moe_nvfp4_sh` 23.7 %, `gdn_projs` 19.7 %, `hc_mix` 17.9 %, `lm_head_argmax`
+  13.1 %, `qsa_all` 9.0 % …) and the memory roofline (measured 468 of 640 GB/s,
+  73 %). The engine's fastest lever is whichever op dominates that table.
+- **gpu-panel** (`http://192.168.49.50/gpu/`, `gpu.ai.chrisdell.info`) — live
+  VRAM/power/temperature/clock telemetry straight from sysfs, plus the fan and
+  power-cap controls.
+- **Grafana/Prometheus** on N100-NAS: the `zen3-llm` scrape job points at
+  `192.168.49.50/swap/metrics/prometheus` every 15 s
+  (`hosts/N100-NAS/monitoring.nix`).
+
+⚠️ `bench_vs_llamacpp.py` ships in the qwen4-vk package but hardcodes
+`/sys/class/drm/card1` for VRAM. On this box **card0 is the R9700** (the 5950X
+CPU swap re-enumerated the bus) and card1 is a 4 GiB card, so its VRAM column is
+nonsense here — and it spawns llama.cpp, which this host does not have.
+
 ## Follow-ups / known unknowns
 
 - **Rebase done 2026-12-11**: `strata-q4-package.nix` now points at official
