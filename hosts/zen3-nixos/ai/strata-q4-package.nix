@@ -1,7 +1,15 @@
-# Strata Qwen4-35B-A3B (q4_lite) — PR Niko1221/Strata#7774 (saatvik-viniak:
-# qwen4-35b-a3b @ ac85058cad20, base main 781d7d55 = the v0.2.25 tree,
-# engine 0.1.73) for the R9700 (HIP/gfx1201) — the q4 lane
+# Strata Qwen4-35B-A3B (q4_lite) — official upstream tag v0.2.29
+# (Niko1221/Strata @ 3f72fa2) for the R9700 (HIP/gfx1201) — the q4 lane
 # (./strata.nix models.qwen4-35b-a3b, strata-qwen4-35b-a3b.service, :8101).
+# Qwen4 intake merged into main in v0.2.26; the AMD HIP engine reached 0.1.74.1
+# (long-chat crash fix #7884) then 0.1.75.1/0.1.76 (Qwen4 reads long prompts
+# 1.5-4x faster, incl. a Radeon RX 9000 prompt-reading fix). v0.2.29 adopts
+# Qwen's updated MTP draft layer (republished 2026-12-07; upstream measured
+# +7-10 % decode on an R9700). DFlash2 in Strata is NVIDIA-only as of 0.2.29;
+# open PRs #9165 (gfx12 ROUTE_WIN/Q8_PACKED + parallel_stack_table, +39-49 %
+# at c=6) and #9169 (gfx12 DFlash2 defaults) are the ones to re-check when
+# they merge. Revert = this file's git history (the #7774 PR pin ran 12-04 to
+# 12-11).
 #
 # WHAT THIS IS. Qwen4-35B-A3B (released 2026-12-03, Apache-2.0) is the first
 # public model on the `qwen4exp` architecture at the `q4_lite` SHAPE: the same
@@ -31,16 +39,12 @@
 # 0.1.70 fork. One unit, one binary: this build cannot move a Qwen3.8 answer
 # by one token, exactly the isolation rule from ./strata-q36-package.nix.
 #
-# WHY THE PR BRANCH AND NOT A RELEASE. As of 2026-12-04 #7774 is still OPEN
-# (v0.2.25 predates the model by hours; the follow-up PRs #7782/#7783/#7784
-# are the serve-template / --n-layer / intake polish landing on main around
-# it). This pin is the documented, benchmarked branch (docs/QWEN4_35B.md in
-# the tree: 100.6-104.3 tok/s chat decode, 2,550-4,756 tok/s prefill on
-# V100s, 1M-context needle correct, MTP sidecar +15 % chat / +27 % agent).
-# Revert/retire: when upstream ships q4_lite in a tag, this file becomes the
-# same fetchFromGitHub at refs/tags/v0.2.26 (or whatever carries it) and the
-# PR-branch comment block goes away — same path the inkling/looped lanes
-# took. Track #7773/#7774.
+# WHY THE TAG. #7774 merged and upstream shipped Qwen4 in v0.2.26; v0.2.29 is
+# the latest tag (Dec 8). Note #8641: RX 7900 XTX (gfx1100) Compact/Ultra HIP
+# launch failures in 0.2.28-0.2.29 — gfx1100-specific; the R9700 passed the
+# 36/36 prompt quality gate from 0.2.26 on. The engine's q4_lite shape now
+# also carries upstream's q4_opt.hpp decode/prefill speed-ups (ported from
+# alesha-pro/Strata qwen4-opt) and the Loop add-on (off by default here).
 #
 # WHAT THIS PACKAGE SKIPS vs ./strata-package.nix: the #879 kernel-audit
 # diff (Qwen3.8 grouped-expert files; STRATA_KERNEL_AUDIT=1 from ./strata.nix
@@ -82,14 +86,14 @@ let
 in
 stdenv.mkDerivation (finalAttrs: {
   pname = "strata";
-  version = "0.2.25-q4-pr7774";
+  version = "0.2.29-q4";
 
-  # saatvik-viniak:qwen4-35b-a3b, PR #7774 head, on main 781d7d55 (v0.2.25).
+  # Official q4_lite engine, tag v0.2.29 (AMD HIP engine generation 0.1.75/0.1.76).
   src = fetchFromGitHub {
-    owner = "saatvik-viniak";
+    owner = "Niko1221";
     repo = "Strata";
-    rev = "ac85058cad203cbd5aa2ea726fe2156a162eb0ef";
-    hash = "sha256-VuzC71cRxHVhtdwGKqOX70DdnkjyOgnUnTvj86hCraM=";
+    rev = "3f72fa282604d2405e00a73c928c5076bc0c0df0";
+    hash = "sha256-R6x4TS2vj+8aZYD5hf2Jh5QJ5G9BGKelgNyRwxhM6f0=";
   };
 
   # The cmake hook cd's into build/ first, so this is relative to build/.
@@ -144,15 +148,19 @@ stdenv.mkDerivation (finalAttrs: {
 
   postPatch = ''
     # (1) the int8 KV cache block scale, decode path (--kv int8) — see
-    # ./strata-package.nix for the full why.
+    # ./strata-package.nix for the full why. Upstream now branches the divisor
+    # on --kv fp8 (STRATA_KVF8_IS) but still does not saturate the fp16 scale;
+    # amax is already an absolute value, so fminf is the clamp. Matches BOTH
+    # occurrences (HIP and CUDA bodies).
     substituteInPlace engine/src/kernels/cuda/kv_q8.cu \
-      --replace-fail 'const uint16_t sbits = f16_from_f32(amax / 127.0f);' \
-                     'const uint16_t sbits = f16_from_f32(fabsf(amax / 127.0f) > 65504.0f ? (amax < 0.0f ? -65504.0f : 65504.0f) : amax / 127.0f);'
+      --replace-fail 'const uint16_t sbits = f16_from_f32(amax / (STRATA_KVF8_IS(fp8) ? kKvFp8Max : 127.0f));' \
+                     'const uint16_t sbits = f16_from_f32(fminf(amax / (STRATA_KVF8_IS(fp8) ? kKvFp8Max : 127.0f), 65504.0f));'
 
-    # (2) the prompt path's int8 KV append (kv_append_kernel).
+    # (2) the prompt path's int8 KV append (kv_append_kernel); hf_sat is
+    # defined upstream in this same file (HIP branch).
     substituteInPlace engine/src/prefill/kernels.cu \
-      --replace-fail 'const uint16_t sb = hf(amax / 127.0f);' \
-                     'const uint16_t sb = hf_sat(amax / 127.0f);'
+      --replace-fail 'const uint16_t sb = hf(amax / (STRATA_KVF8_IS(fp8) ? strata::kernels::kKvFp8Max : 127.0f));' \
+                     'const uint16_t sb = hf_sat(amax / (STRATA_KVF8_IS(fp8) ? strata::kernels::kKvFp8Max : 127.0f));'
   '';
 
   installPhase = ''

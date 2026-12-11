@@ -23,8 +23,12 @@
 #   * mtp-Q8_0 (2.01 GB)  — the MTP drafter sidecar, converted by
 #     mtp_qwen4_rt.py into the core/mtp.cpp runtime layout (the PR measured
 #     40.3 % acceptance at --spec 4, +15 % chat / +27 % agent).
-# Size + SHA-256 pins (the HF LFS oids as read 2026-12-04 ~10:00Z): a
-# truncated or corrupted download cannot pass. REVISION MATTERS LESS HERE THAN
+# Size + SHA-256 pins (the HF LFS oids; the shards as read 2026-12-04, the
+# MTP sidecar re-pinned 2026-12-11 after Qwen republished the draft layer on
+# 2026-12-07 — same size, new bytes; Strata 0.2.29 measured +7-10 % decode
+# with it): a truncated or corrupted download cannot pass. The repo also now
+# carries DFlash draft files (MTP/dflash-Qwen4-35B-A3B-Q4_K_M/Q8_0.gguf) for
+# llama.cpp — this engine's MTP runtime is built from the Q8_0 sidecar only. REVISION MATTERS LESS HERE THAN
 # FOR THE OLDER LANES: the release is <48 h old and Unsloth is still
 # re-uploading the repo — pinning an exact commit that HEAD moves past gets
 # the resolve URL 404'd off the CDN mid-download (measured 2026-12-04: rev
@@ -63,7 +67,7 @@ OUT=/models-nvme/Qwen4-35B-A3B-UD-Q4_K_XL-GGUF
 declare -A FILES=(
   [Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf]="24719106144 c70ce391c1a6bb464837e52c5c5648292cb48b7ab38fb01b2238ed0676b97cb8"
   [Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf]="11520258240 419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"
-  [mtp-Qwen4-35B-A3B-Q8_0.gguf]="2006805984 397b01d27efe1fc0f3f53bafb33f9d4f065cb1c22d7e4b5d042823e03b571f89"
+  [mtp-Qwen4-35B-A3B-Q8_0.gguf]="2006805984 09ee7bbed8eb6e8108c4d5eadbfb34f24e899a74ebae65a6675e7b0d660d7cf6"
 )
 # subpath on the HF repo for files stored in a subdirectory (fetched flat)
 declare -A SUBPATH=(
