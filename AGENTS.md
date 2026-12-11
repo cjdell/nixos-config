@@ -368,10 +368,16 @@ R9700 lease for it; **the fastest fork is `qwen4-vk`, and we run it**.
   fixes) / 26.52 GiB / 2.71 s cold load. K=4 is the binary's `--spec-k`
   default and
   `auto` prefers DFlash2 when `dflash2_meta.json` is present, so the max run
-  line is just `systemctl start qwen4-vk`. **Not a :8080 swap entry** (serves
-  `/health` + OpenAI routes, not Strata's `/v1/status`): `127.0.0.1:8102`,
+  line is just `systemctl start qwen4-vk`. **A :8080 swap entry since
+  2026-12-11**: `strata-swap.py` has a `kind = "vk"` dialect for it (`/health`
+  answering = loaded — server.py opens its HTTP side only after the engine
+  prints READY — and the drain rule counts the shim's own proxied streams,
+  because that engine reports no in-flight count anywhere), so naming
+  `qwen4-35b-a3b` on :8080 swaps the card like any other lane (measured 14 s in,
+  40 s back to flash-next). Direct routes still work: `127.0.0.1:8102`,
   `/qwen4-vk/` on the IP vhost, allow-listed `qwen4-vk.ai.chrisdell.info`.
-  `ai.strataEngineUnits` `mkAfter`-joins the gpu-mode stop list; no
+  The swap-table entry is what puts the unit in `ai.strataEngineUnits` (the
+  gpu-mode stop list) — naming it there as well would list it twice; no
   `wantedBy`; `MESA_VK_DEVICE_SELECT=1002:7551!` pin. Data:
   `scripts/fetch-qwen4-vk.sh` (official `Qwen/Qwen4-35B-A3B-FP8` 33 shards
   ~57 GB + `RadixArk/…-Dflash2`, size+sha256 pinned, `REV=HEAD` lesson same

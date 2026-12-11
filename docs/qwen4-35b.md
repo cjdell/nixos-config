@@ -154,11 +154,17 @@ stability context for this card family.
 
 ## Our lanes: two ways to run it, and which one is fastest
 
-Since 2026-12-04 this box runs **both** engines, sharing the R9700 lease:
+Since 2026-12-04 this box runs **both** engines, sharing the R9700 lease.
+Since 2026-12-11 **both are selectable by name on `:8080`**: the shim learned a
+third readiness dialect (`kind = "vk"` — `/health` answering is loaded, and the
+drain rule counts the shim's own proxied streams because that engine reports no
+in-flight count), so opencode's `auto-context` plugin sees `qwen4-35b-a3b` in
+the picker with nothing hardcoded per client. Measured swaps on this box:
+`qwen4-35b-a3b` ⇄ flash-next v31 in **14 s** and back in **40 s**.
 
 | Lane | Engine | Endpoint | Measured ceiling (upstream, this card) |
 | --- | --- | --- | --- |
-| **`qwen4-vk` — the max-speed lane** | `harsha-gouru/qwen4-vk` (Vulkan 1.3, NVFP4 MoE + FP8 dense, DFlash2 K=4) | `127.0.0.1:8102`, `http://192.168.49.50/qwen4-vk/`, `https://qwen4-vk.ai.chrisdell.info` | **173.9 tok/s decode** (upstream at `5300c0d`; 130.1 without drafting), 26.52 GiB, 2.71 s cold load |
+| **`qwen4-vk` — the max-speed lane** | `harsha-gouru/qwen4-vk` (Vulkan 1.3, NVFP4 MoE + FP8 dense, DFlash2 K=4) | name `qwen4-35b-a3b` on `:8080`; also `127.0.0.1:8102`, `http://192.168.49.50/qwen4-vk/`, `https://qwen4-vk.ai.chrisdell.info` | **173.9 tok/s decode** (upstream at `5300c0d`; 130.1 without drafting), 26.52 GiB, 2.71 s cold load |
 | `strata-qwen4-35b-a3b` — the :8080 swap lane | official Strata v0.2.29 (`q4_lite`, engine 0.1.77, MTP `--spec 4`) | name `qwen4-35b-a3b-ud-q4_k_xl` on `:8080` | **135–143 tok/s measured on our card** (2026-12-11, engine journal, 400-token greedy runs) |
 
 ### The max-speed lane: `qwen4-vk.service` (:8102)
@@ -186,17 +192,24 @@ flags:
   **0 GiB VRAM**. Pure FP8 experts alone are 33.5 GiB and would overflow the
   card before KV — the NVFP4 packing of *only* the routed experts is what
   fits 256K lossless FP16 KV on 32 GiB.
-- **Why not a :8080 swap entry**: `server.py` implements the r9700-model-hub
-  contract (`/health`, `/v1/models`, `/v1/chat/completions`,
-  `/v1/completions`, `/slots/0` KV save/restore at 0.07 s) — no
-  `/v1/status loaded:true`, which is what `./strata-swap.py` polls before it
-  forwards a swap. So it keeps its own port + allow-listed
-  `qwen4-vk.ai.chrisdell.info` vhost (lfm3 pattern), and `./strata.nix`
-  keeps the `:8080` id on the Strata lane.
-- **Lease**: `ai.strataEngineUnits` `mkAfter`-appends `qwen4-vk` — the
-  `gpu-mode sd|game|off` stop list without touching strata.nix's roster —
-  and the unit has no `wantedBy`, plus `ConditionPathExists` on the pack's
-  `meta.json` so an unpacked host stays cleanly inactive. The `MESA_VK_DEVICE_SELECT=1002:7551!`
+- **Why it took a third dialect to be a :8080 swap entry**: `server.py`
+  implements the r9700-model-hub contract (`/health`, `/v1/models`,
+  `/v1/chat/completions`, `/v1/completions`, `/slots/0` KV save/restore at
+  0.07 s) — no `/v1/status loaded:true`, which is what `./strata-swap.py` polls
+  before it forwards a swap. Since 2026-12-11 the shim knows `kind = "vk"`:
+  an answering `/health` **is** loaded (server.py opens its HTTP side only
+  after the engine subprocess prints `READY`), and because that engine reports
+  no in-flight count anywhere (one subprocess, one lock), the drain rule uses
+  the shim's own per-port proxy count. So `qwen4-35b-a3b` is selectable on
+  :8080 by name exactly like the Strata lanes, and its `--max-ctx` is
+  synthesized into `meta.n_ctx` for clients that read it (opencode's
+  auto-context plugin).
+- **Lease**: joining `ai.swapEngines` puts the unit in `ai.strataEngineUnits`
+  (strata.nix builds that list as primary + partners + swapEngines), so
+  `gpu-mode sd|game|off` stops it; `ExecStartPre` stops `sd-server` the same
+  way Strata's `before_load` hook does. The unit has no `wantedBy`, plus
+  `ConditionPathExists` on the pack's `meta.json` so an unpacked host stays
+  cleanly inactive. The `MESA_VK_DEVICE_SELECT=1002:7551!`
   + `XDG_DATA_DIRS=/run/opengl-driver/share` pair is the standard R9700 pin
   (otherwise the console iGPU sorts first as Vulkan0).
 - **Data** (`/models-nvme/qwen4-vk/`): `scripts/fetch-qwen4-vk.sh` pins
