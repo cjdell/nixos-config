@@ -13,12 +13,16 @@
 //! mode, which is how the S6's latched meter rejection was cleared, and it is
 //! not something a stray LAN request should be able to do by accident.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::Arc;
 
 use serde::Deserialize;
+#[cfg(not(target_arch = "wasm32"))]
 use serde_json::{json, Value};
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::parser::ModbusRequest;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::transport::ModbusSlaveGroup;
 
 /// One Modbus read is capped at 125 registers by the spec; the largest block
@@ -141,11 +145,13 @@ fn check_range(address: u16, count: u16) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub struct RawModbus {
     group: Arc<ModbusSlaveGroup>,
     write_enabled: bool,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl RawModbus {
     pub fn new(group: Arc<ModbusSlaveGroup>, write_enabled: bool) -> Arc<Self> {
         Arc::new(Self {

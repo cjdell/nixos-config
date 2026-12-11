@@ -1,3 +1,5 @@
+#[cfg(test)]
+use std::borrow::Cow;
 use std::convert::Infallible;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -361,7 +363,7 @@ mod tests {
                     stale: false,
                     battery_power: -100.0,
                     control_power: -100.0,
-                    power_source: "battery",
+                    power_source: Cow::Borrowed("battery"),
                     solar_power: Some(200.0),
                     battery_voltage: Some(51.2),
                     solar_voltage: Some(300.0),
@@ -390,7 +392,7 @@ mod tests {
                     stale: false,
                     battery_power: -25.0,
                     control_power: -25.0,
-                    power_source: "battery",
+                    power_source: Cow::Borrowed("battery"),
                     // This make/model reports nothing but power and SOC.
                     solar_power: None,
                     battery_voltage: None,
@@ -421,7 +423,7 @@ mod tests {
                 dark_standby: false,
             },
             sun: Some(crate::allocation::SunWatch {
-                source: "computed",
+                source: Cow::Borrowed("computed"),
                 next_rising_ms: 1_796_197_440_000,
                 next_setting_ms: 1_796_226_780_000,
             }),

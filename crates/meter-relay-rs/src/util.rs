@@ -1,4 +1,6 @@
+#[cfg(not(target_arch = "wasm32"))]
 use chrono::{Local, NaiveTime};
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// CRC-16/MODBUS, matching the TypeScript implementation exactly.
@@ -17,6 +19,7 @@ pub fn crc16(data: &[u8]) -> u16 {
     crc
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -24,6 +27,7 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn is_within_time_range(start: &str, end: &str) -> bool {
     let parse = |s: &str| NaiveTime::parse_from_str(s, "%H:%M").unwrap_or_default();
     let now = Local::now().time();
@@ -33,6 +37,7 @@ pub fn is_within_time_range(start: &str, end: &str) -> bool {
 }
 
 /// Octopus Go cheap window: 00:30 - 05:29 local time.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn is_octopus_go_time_range() -> bool {
     is_within_time_range("00:30", "05:29")
 }

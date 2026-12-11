@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -1140,10 +1141,10 @@ impl Controller {
                     stale: !inverter.fresh(power_regs, POWER_STALE_MS),
                     battery_power: readings.battery_power,
                     control_power: inverter.driver.control_power(),
-                    power_source: match inverter.cfg.power_source {
+                    power_source: Cow::Borrowed(match inverter.cfg.power_source {
                         PowerSource::Battery => "battery",
                         PowerSource::Ac => "ac",
-                    },
+                    }),
                     solar_power: readings.solar_power,
                     battery_voltage: readings.battery_voltage,
                     solar_voltage: readings.solar_voltage,
@@ -1276,7 +1277,7 @@ fn empty_inverter(share: &crate::allocation::InverterAllocation, pid: crate::pid
         control_power: 0.0,
         // Not a real source: `present: false` is the honest answer here, and a
         // dashboard must not dress a missing inverter up as an idle one.
-        power_source: "battery",
+        power_source: Cow::Borrowed("battery"),
         solar_power: None,
         battery_voltage: None,
         solar_voltage: None,

@@ -68,7 +68,9 @@
 //! the windup the review measured at midday, where the loop asked for a mean
 //! -1861 W of charge against 179 W of actual acceptance and stayed pinned.
 
-use serde::Serialize;
+use std::borrow::Cow;
+
+use serde::{Deserialize, Serialize};
 
 /// Tolerated gap between requested and delivered power before an authority
 /// estimate is revised downwards (W).
@@ -587,7 +589,7 @@ impl AllocatorConfig {
 /// are kept verbatim (even though "solis_only" now means "the primary group
 /// alone", and a group may hold two inverters) so existing InfluxDB/Grafana
 /// queries keep matching historical data.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReserveState {
     /// The primary group alone can meet the demand; the reserve is standing by.
@@ -1080,13 +1082,17 @@ struct SunFeed {
 
 /// The effective PV sun window as the dashboard sees it: which tier answered
 /// the question this tick, and with which instants.
-#[derive(Clone, Debug, serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct SunWatch {
     /// `"ha"` — Home Assistant's `sun.sun`; `"computed"` — the sunrise
     /// equation from `MR_PV_SUN_LAT/LON`; never a value when neither tier
     /// answered (then the window is fail-safe-open and `Allocation::sun_watch`
     /// is `null`).
-    pub source: &'static str,
+    ///
+    /// `Cow`, not `&'static str`: the server fills a `'static` literal (which
+    /// coerces in), and `Cow` is the wire type that also `Deserialize`s on the
+    /// client.
+    pub source: Cow<'static, str>,
     pub next_rising_ms: u64,
     pub next_setting_ms: u64,
 }
@@ -1635,7 +1641,7 @@ impl Allocator {
                 return (
                     warm,
                     Some(SunWatch {
-                        source: "ha",
+                        source: Cow::Borrowed("ha"),
                         next_rising_ms: feed.next_rising_ms,
                         next_setting_ms: feed.next_setting_ms,
                     }),
@@ -1651,7 +1657,7 @@ impl Allocator {
                 return (
                     warm,
                     Some(SunWatch {
-                        source: "computed",
+                        source: Cow::Borrowed("computed"),
                         next_rising_ms: rise,
                         next_setting_ms: set,
                     }),

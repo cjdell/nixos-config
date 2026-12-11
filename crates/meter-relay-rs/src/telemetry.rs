@@ -1,7 +1,11 @@
+use std::borrow::Cow;
+#[cfg(not(target_arch = "wasm32"))]
 use std::collections::VecDeque;
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Arc, RwLock};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+#[cfg(not(target_arch = "wasm32"))]
 use tokio::sync::broadcast;
 
 use crate::allocation::{ReserveState, SunWatch};
@@ -13,7 +17,7 @@ use crate::pid::PidSnapshot;
 /// the registers it has. A Solax, for instance, exposes nothing but battery
 /// power and state of charge, and saying so is honest — the alternative is the
 /// 0.0 this used to publish, which reads as "measured zero" on the dashboard.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct InverterTelemetry {
     /// Stable key, matching the policy id ("solis").
     pub id: String,
@@ -49,7 +53,11 @@ pub struct InverterTelemetry {
     pub control_power: f64,
     /// Which register `control_power` came from, so a panel can name the other
     /// figure instead of silently dropping it.
-    pub power_source: &'static str,
+    ///
+    /// `Cow`, not `&'static str`: the server always fills a `'static`
+    /// literal (which coerces in), and `Cow` is the wire type that also
+    /// `Deserialize`s on the client.
+    pub power_source: Cow<'static, str>,
     pub solar_power: Option<f64>,
     pub battery_voltage: Option<f64>,
     pub solar_voltage: Option<f64>,
@@ -71,7 +79,7 @@ pub struct InverterTelemetry {
     pub pid: PidSnapshot,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CentralTelemetry {
     pub grid_power: f64,
     pub grid_voltage: f64,
@@ -80,7 +88,7 @@ pub struct CentralTelemetry {
 }
 
 /// State of the reserve group: whether it is being used, and why.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ReserveTelemetry {
     pub engaged: bool,
     pub state: ReserveState,
@@ -101,7 +109,7 @@ pub struct ReserveTelemetry {
     pub dark_standby: bool,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct StatusSnapshot {
     pub ts: u64,
     pub central: CentralTelemetry,
@@ -133,6 +141,7 @@ impl StatusSnapshot {
 
 /// Shared latest telemetry plus a bounded history buffer, with a broadcast
 /// channel for Server-Sent Events clients.
+#[cfg(not(target_arch = "wasm32"))]
 pub struct Telemetry {
     inner: RwLock<StatusSnapshot>,
     history: RwLock<VecDeque<StatusSnapshot>>,
@@ -140,6 +149,7 @@ pub struct Telemetry {
     max_history: usize,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Telemetry {
     pub fn new(initial: StatusSnapshot, max_history: usize) -> Arc<Self> {
         let (tx, _) = broadcast::channel(64);

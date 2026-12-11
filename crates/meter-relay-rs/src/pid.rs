@@ -19,7 +19,7 @@
 //!   forever and then be displayed as if it meant something. It is now pinned
 //!   at zero when it is not in the loop.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Maximum share of the output range that the integral term (Ki * I) may
 /// occupy.
@@ -52,7 +52,7 @@ const SLOW_ERROR_TAU_S: f64 = 10.0;
 /// non-zero `kd` safe rather than to invite one.
 const DEFAULT_DERIVATIVE_TAU_S: f64 = 2.0;
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct PidMetrics {
     /// Mean |error| over the current window (W).
     pub mean_absolute_error: f64,
@@ -74,7 +74,7 @@ pub struct PidMetrics {
     pub slow_error: f64,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PidSnapshot {
     pub set_point: f64,
     /// Most recent *true* error, before the deadband (W).

@@ -6,12 +6,16 @@
 //! [`ConnectionReport`]s. Nothing here is on the control path: a lock is held
 //! for a few instructions and never across an `await`.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::collections::VecDeque;
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Arc, Mutex};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::endpoint::Endpoint;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::util::now_ms;
 
 /// Health is judged over a sliding window of recent exchanges rather than over
@@ -19,16 +23,19 @@ use crate::util::now_ms;
 /// clean for the last hour is healthy, and a lifetime average would hide that.
 pub const DEFAULT_WINDOW_SECS: u64 = 60;
 /// Bounded ring of recent outcomes used for the error rate.
+#[cfg(not(target_arch = "wasm32"))]
 const OUTCOME_WINDOW: usize = 1024;
 /// How many individual errors the page shows verbatim.
+#[cfg(not(target_arch = "wasm32"))]
 const RECENT_ERRORS: usize = 6;
 /// Above this share of failed exchanges in the window the connection is
 /// reported unhealthy even while it is nominally up.
+#[cfg(not(target_arch = "wasm32"))]
 const UNHEALTHY_ERROR_RATE: f64 = 0.2;
 
 /// What a connection is for. Discovered at startup, not configured by port
 /// number — see `discovery.rs`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
     /// The local USB reader on the physical grid meter (this service is the
@@ -58,7 +65,7 @@ impl Role {
 /// Where a connection is in its lifecycle. `Down` and `Unidentified` are the
 /// two states worth waking up for: the first is a line that was working and
 /// dropped, the second one the discovery phase could not place at all.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ConnectionState {
     /// Declared, not started yet.
@@ -86,7 +93,7 @@ impl ConnectionState {
 }
 
 /// How a connection was identified, and how much the guess is worth.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Identification {
     /// `listen_fingerprint`, `probe_slave`, `probe_meter`, `configured`, `none`.
     pub method: String,
@@ -148,14 +155,14 @@ impl Identification {
     }
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RecentError {
     pub at: u64,
     pub kind: String,
     pub detail: String,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ConnectionReport {
     pub id: String,
     pub role: String,
@@ -202,11 +209,13 @@ pub struct ConnectionReport {
     pub recent_errors: Vec<RecentError>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct Outcomes {
     entries: VecDeque<(u64, bool)>,
     failures: u64,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct Inner {
     state: ConnectionState,
     identity: Option<String>,
@@ -235,6 +244,7 @@ struct Inner {
 
 /// One connection's live counters. Cheap to clone-share; tick it from the
 /// transport tasks and read it from the web handler.
+#[cfg(not(target_arch = "wasm32"))]
 pub struct ConnectionStats {
     id: String,
     role: Role,
@@ -248,6 +258,7 @@ pub struct ConnectionStats {
     inner: Mutex<Inner>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl ConnectionStats {
     pub fn new(
         id: impl Into<String>,
@@ -522,6 +533,7 @@ impl ConnectionStats {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl std::fmt::Debug for ConnectionStats {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ConnectionStats")
@@ -533,7 +545,7 @@ impl std::fmt::Debug for ConnectionStats {
 
 /// What the startup discovery phase concluded, for the top of the diagnostics
 /// page. It is written once and then only read.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DiscoveryReport {
     /// `auto` or `off`.
     pub mode: String,
@@ -548,7 +560,7 @@ pub struct DiscoveryReport {
     pub log: Vec<String>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ConnectionsResponse {
     pub ts: u64,
     pub discovery: Option<DiscoveryReport>,
@@ -556,11 +568,13 @@ pub struct ConnectionsResponse {
 }
 
 /// The set of connections the service knows about, in display order.
+#[cfg(not(target_arch = "wasm32"))]
 pub struct Diagnostics {
     connections: Mutex<Vec<(u32, Arc<ConnectionStats>)>>,
     discovery: Mutex<Option<DiscoveryReport>>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Diagnostics {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {

@@ -1,10 +1,16 @@
 use std::fmt;
+
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
 
+#[cfg(not(target_arch = "wasm32"))]
 use anyhow::{anyhow, bail, Context};
+#[cfg(not(target_arch = "wasm32"))]
 use tokio::net::TcpStream;
+#[cfg(not(target_arch = "wasm32"))]
 use tokio::time::timeout;
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::stream::BoxStream;
 
 /// Line speed for every serial endpoint unless the spec says otherwise. The
@@ -57,6 +63,7 @@ impl Endpoint {
 
     /// Opens the endpoint. Every connection in the service goes through here,
     /// so the connect timeout is applied in exactly one place.
+    #[cfg(not(target_arch = "wasm32"))]
     pub async fn connect(&self, connect_timeout: Duration) -> anyhow::Result<BoxStream> {
         match self {
             Self::Serial { path, baud } => {
@@ -93,6 +100,7 @@ impl fmt::Display for Endpoint {
 
 /// Widest `host:from-to` range we will expand. A typo like `2000-2999` should
 /// be an error, not two thousand connection attempts.
+#[cfg(not(target_arch = "wasm32"))]
 const MAX_PORT_RANGE: u16 = 32;
 
 /// Parses a comma-separated endpoint list into concrete endpoints.
@@ -106,6 +114,7 @@ const MAX_PORT_RANGE: u16 = 32;
 /// tcp://192.168.49.30:2002
 /// 192.168.49.30:2000-2003      (expands to four endpoints)
 /// ```
+#[cfg(not(target_arch = "wasm32"))]
 pub fn parse_specs(spec: &str, baud: u32) -> anyhow::Result<Vec<Endpoint>> {
     let mut out = Vec::new();
     for raw in spec.split(',') {
@@ -118,6 +127,7 @@ pub fn parse_specs(spec: &str, baud: u32) -> anyhow::Result<Vec<Endpoint>> {
     Ok(out)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn parse_one(item: &str, baud: u32) -> anyhow::Result<Vec<Endpoint>> {
     if let Some(rest) = item.strip_prefix("tcp://") {
         return parse_tcp(rest);
@@ -137,6 +147,7 @@ fn parse_one(item: &str, baud: u32) -> anyhow::Result<Vec<Endpoint>> {
     parse_tcp(item)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn parse_tcp(rest: &str) -> anyhow::Result<Vec<Endpoint>> {
     let (host, port_spec) = rest.rsplit_once(':').ok_or_else(|| {
         anyhow!("endpoint {rest:?} is neither host:port nor an absolute device path")

@@ -1,35 +1,60 @@
+// --- Shared: serde wire types the browser also speaks -----------------------
 mod allocation;
-mod alerts;
-mod config;
-mod control;
-mod controller;
 mod diagnostics;
-mod discovery;
 mod endpoint;
-mod home_assistant;
-mod influx;
-mod inverter_controller;
-mod inverters;
-mod meter;
 mod parser;
 mod pid;
 mod rawmodbus;
-mod registers;
-mod serial;
-mod stream;
 mod telemetry;
-mod transport;
+mod ui;
 mod util;
+
+// --- Native only: the control loop and everything that talks to it ----------
+#[cfg(not(target_arch = "wasm32"))]
+mod alerts;
+#[cfg(not(target_arch = "wasm32"))]
+mod config;
+#[cfg(not(target_arch = "wasm32"))]
+mod control;
+#[cfg(not(target_arch = "wasm32"))]
+mod controller;
+#[cfg(not(target_arch = "wasm32"))]
+mod discovery;
+#[cfg(not(target_arch = "wasm32"))]
+mod home_assistant;
+#[cfg(not(target_arch = "wasm32"))]
+mod influx;
+#[cfg(not(target_arch = "wasm32"))]
+mod inverter_controller;
+#[cfg(not(target_arch = "wasm32"))]
+mod inverters;
+#[cfg(not(target_arch = "wasm32"))]
+mod meter;
+#[cfg(not(target_arch = "wasm32"))]
+mod registers;
+#[cfg(not(target_arch = "wasm32"))]
+mod serial;
+#[cfg(not(target_arch = "wasm32"))]
+mod stream;
+#[cfg(not(target_arch = "wasm32"))]
+mod transport;
+#[cfg(not(target_arch = "wasm32"))]
 mod web;
 
+#[cfg(feature = "server")]
 use std::sync::Arc;
 
+#[cfg(feature = "server")]
 use anyhow::Context;
+#[cfg(feature = "server")]
 use tracing_subscriber::EnvFilter;
 
+#[cfg(feature = "server")]
 use crate::config::Config;
+#[cfg(feature = "server")]
 use crate::controller::Controller;
 
+#[cfg(feature = "server")]
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
@@ -63,6 +88,7 @@ async fn main() -> anyhow::Result<()> {
 /// where?". It reads and probes but never serves or controls anything, needs no
 /// publishing credentials, and exits non-zero when a required connection could
 /// not be identified — so it can gate a deploy script.
+#[cfg(all(feature = "server", not(target_arch = "wasm32")))]
 async fn report_endpoints(config: &Config) -> anyhow::Result<()> {
     let outcome = discovery::discover(config, None).await;
 
@@ -106,4 +132,12 @@ async fn report_endpoints(config: &Config) -> anyhow::Result<()> {
     } else {
         anyhow::bail!("unidentified required connections: {}", missing.join(", "))
     }
+}
+
+/// The wasm pass: `dx build --platform web` enables `web` and compiles this
+/// entry into the client bundle. Stage 4 replaces the placeholder with the
+/// real Live/Diagnostics pages.
+#[cfg(feature = "web")]
+fn main() {
+    dioxus::launch(ui::App);
 }
