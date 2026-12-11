@@ -285,10 +285,11 @@ flags:
   engine, so one implementation covers the strata, llama and vk lanes. Note
   `tok_per_s` here is tokens_out / wall seconds *including prefill*, so it sits
   below an engine's decode-only figure by design.
-- **qwen4-vk's own `timings` block** rides on every response (streaming included,
-  in the final SSE chunk): `prompt_per_second`, `predicted_per_second`,
-  `cached_tokens`, `draft_n`, `draft_n_accepted` — the DFlash2 acceptance ratio.
-  It has no dashboard and no `/metrics`: `server.py` is a bare stdlib server.
+- **qwen4-vk's own `timings` block** rides on every response: `prompt_per_second`,
+  `predicted_per_second`, `cached_tokens` — plus `draft_n` / `draft_n_accepted`
+  (the DFlash2 acceptance ratio) **only on non-streaming responses**: the SSE
+  end-chunk carries the first three but not the draft counters. So the shim's
+  `draft_*` numbers accumulate from non-stream calls only.
 - **`POST :8102/v1/lab/profile`** `{"prompt":"...","steps":8}` — per-kernel
   profile of the decode loop: GPU µs/token vs wall, the breakdown
   (`moe_nvfp4_sh` 23.7 %, `gdn_projs` 19.7 %, `hc_mix` 17.9 %, `lm_head_argmax`
