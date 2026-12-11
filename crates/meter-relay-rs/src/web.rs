@@ -1,5 +1,6 @@
 #[cfg(test)]
 use std::borrow::Cow;
+use std::any::Any;
 use std::convert::Infallible;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -10,6 +11,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, get_service};
 use axum::Router;
+use dioxus::prelude::{DioxusRouterExt, ServeConfig};
 use futures::stream::{self, Stream, StreamExt};
 use serde_json::json;
 use tokio::net::TcpListener;
@@ -56,6 +58,12 @@ pub fn router(
     inverters: Vec<(String, Arc<InverterController>)>,
 ) -> Router {
     let index = web_dir.join("index.html");
+    let state = AppState {
+        telemetry,
+        diagnostics,
+        raw,
+        inverters,
+    };
 
     let api = Router::new()
         .route("/stats", get(stats))
@@ -65,12 +73,7 @@ pub fn router(
         .route("/api/connections", get(connections))
         .route("/api/modbus", get(modbus_read).post(modbus_write))
         .route("/api/inverter/{id}/target", get(target_state).post(force_target))
-        .with_state(AppState {
-            telemetry,
-            diagnostics,
-            raw,
-            inverters,
-        })
+        .with_state(state.clone())
         // Live plant state is only worth its response time: the dashboard's
         // whole purpose is "now", and a browser-rewound JSON reply is the same
         // class of lie as a stale bundle.
@@ -98,8 +101,34 @@ pub fn router(
             HeaderValue::from_static(ENTRY_CACHE),
         ));
 
+    // The Dioxus app rides the *same* listener as the REST API: the SSR entry
+    // document answers on any path the REST routes and hashed bundles do not
+    // claim, and server functions/SSR receive `AppState` through
+    // `context_providers` (consumed with `consume_context`) — no globals.
+    // The return type is inferred (`Router<FullstackState>`: dioxus's state
+    // type is `pub` in dioxus-server but not re-exported through `dioxus`).
+    let serve_config = ServeConfig::builder().context_providers(Arc::new(vec![Box::new(
+        move || Box::new(state.clone()) as Box<dyn Any>,
+    )
+        as Box<dyn Fn() -> Box<dyn Any> + Send + Sync>]));
+
     api.merge(hashed)
         .merge(pages)
+        .serve_dioxus_application(serve_config, crate::ui::App)
+        // Any response that names no cache policy — above all the SSR entry
+        // document dioxus generates — gets the entry policy: these files are
+        // small, and the alternative is what bit us — Nix store paths carry a
+        // normalised mtime, so every deploy answers with the same
+        // `last-modified: 1970`, a browser may treat that as fresh
+        // indefinitely, and a dashboard whose whole job is "what is the plant
+        // doing right now" keeps showing the previous build (seen 2026-11-28:
+        // a corrected panel was live and invisible). The explicit `no-store`
+        // and immutable layers below the merge win, because `if_not_present`
+        // never rewrites a header that is already there.
+        .layer(SetResponseHeaderLayer::if_not_present(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static(ENTRY_CACHE),
+        ))
         .layer(CorsLayer::permissive())
 }
 
@@ -460,6 +489,16 @@ mod tests {
         telemetry: Arc<Telemetry>,
         diagnostics: Arc<Diagnostics>,
     ) -> std::net::SocketAddr {
+        // `serve_dioxus_application` enumerates its asset dir at router-build
+        // time and panics when missing. In the shipped binary the Nix package
+        // places `public/` beside it; a `cargo test` binary has no such dir
+        // beside `target/debug/deps/`, so point the documented override at an
+        // empty scratch directory — the tests only speak REST, and an empty
+        // dir adds no asset routes.
+        let public = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test-public");
+        std::fs::create_dir_all(&public).unwrap();
+        std::env::set_var("DIOXUS_PUBLIC_PATH", &public);
+
         let app = router(
             telemetry,
             diagnostics,
