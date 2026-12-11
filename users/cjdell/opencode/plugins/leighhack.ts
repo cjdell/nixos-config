@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { Model, Plugin, Provider } from "@opencode/plugin"
 
 // Auto-detect models and context windows for the leighhack OpenAI-compatible
@@ -20,8 +21,12 @@ import { Model, Plugin, Provider } from "@opencode/plugin"
 //   endpoint:    server root, default "https://llm.leighhack.org/v1"
 //                (or the LEIGHHACK_ENDPOINT environment variable)
 //   providerID:  catalog provider ID, default "leighhack"
-//   apiKey:      bearer token, default "caffeine1234"
-//                (or the LEIGHHACK_API_KEY environment variable)
+//   apiKey:      bearer token override. Otherwise the key is read from the
+//                sops secret /run/secrets/leighhack_api_key (declared in
+//                common/sops.nix, 0440 root:wheel), then the LEIGHHACK_API_KEY
+//                environment variable. There is no plaintext default: on hosts
+//                without sops the provider registers keyless (requests 401),
+//                the same graceful degradation as the brave MCP server.
 //   pollSeconds: re-probe interval in seconds (default 60)
 
 type ServerEntry = {
@@ -50,10 +55,23 @@ export default Plugin.define({
       (typeof ctx.options.endpoint === "string" ? ctx.options.endpoint : undefined) ??
       process.env.LEIGHHACK_ENDPOINT ??
       "https://llm.leighhack.org/v1"
+    // The bearer key is never hardcoded: prefer an explicit option, then the
+    // LEIGHHACK_API_KEY env var, then the sops secret file (0440 root:wheel,
+    // readable by cjdell who is in wheel). Absent file (hosts without sops)
+    // yields "" — the provider still registers, requests just 401.
+    const readSecretFile = (): string | undefined => {
+      try {
+        const v = readFileSync("/run/secrets/leighhack_api_key", "utf8").trim()
+        return v.length > 0 ? v : undefined
+      } catch {
+        return undefined
+      }
+    }
     const apiKey =
       (typeof ctx.options.apiKey === "string" ? ctx.options.apiKey : undefined) ??
       process.env.LEIGHHACK_API_KEY ??
-      "caffeine1234"
+      readSecretFile() ??
+      ""
     const pollMs = Math.max(5, Number(ctx.options.pollSeconds ?? 60)) * 1000
     const modelsURL = `${endpoint.replace(/\/+$/, "")}/models`
 

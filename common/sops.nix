@@ -23,6 +23,16 @@
         group = "wheel";
         mode = "0440";
       };
+      # leighhack LLM endpoint bearer key, read by the leighhack opencode
+      # provider plugin (users/cjdell/opencode/plugins/leighhack.ts) which runs
+      # as cjdell. Same 0440 root:wheel as brave_api_key — cjdell is in wheel on
+      # every host, so the plugin can read it and nobody else can. Hosts without
+      # sops simply lack the file; the plugin then falls back to the
+      # LEIGHHACK_API_KEY env var (or registers the provider keyless).
+      leighhack_api_key = {
+        group = "wheel";
+        mode = "0440";
+      };
     };
   };
 
