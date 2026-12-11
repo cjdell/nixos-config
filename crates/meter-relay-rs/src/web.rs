@@ -62,7 +62,7 @@ pub fn router(
         .route("/api/events", get(events))
         .route("/api/connections", get(connections))
         .route("/api/modbus", get(modbus_read).post(modbus_write))
-        .route("/api/inverter/:id/target", get(target_state).post(force_target))
+        .route("/api/inverter/{id}/target", get(target_state).post(force_target))
         .with_state(AppState {
             telemetry,
             diagnostics,
@@ -83,7 +83,7 @@ pub fn router(
     // only thing naming it, is never served from cache), so answering a miss
     // with the same header is not a trap.
     let hashed = Router::new()
-        .route("/assets/*file", get_service(ServeDir::new(&web_dir)))
+        .route("/assets/{*file}", get_service(ServeDir::new(&web_dir)))
         .layer(SetResponseHeaderLayer::overriding(
             header::CACHE_CONTROL,
             HeaderValue::from_static(ASSET_CACHE),
@@ -117,7 +117,7 @@ pub async fn serve(
     Ok(())
 }
 
-/// `POST /api/inverter/:id/target {"watts": 1500, "seconds": 90}` — pin one
+/// `POST /api/inverter/{id}/target {"watts": 1500, "seconds": 90}` — pin one
 /// line's target for a bounded window, replacing the allocator's. This is the
 /// end-to-end command-path test: the relay biases the meter by
 /// `kp * (target - measured)`, the inverter nulls the bias by dispatching, so
@@ -134,7 +134,7 @@ fn sixty() -> u64 {
     60
 }
 
-/// `GET /api/inverter/:id/target` — is an override pinned, and what is the
+/// `GET /api/inverter/{id}/target` — is an override pinned, and what is the
 /// line actually commanded to right now?
 async fn target_state(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     let Some((id, controller)) = state
