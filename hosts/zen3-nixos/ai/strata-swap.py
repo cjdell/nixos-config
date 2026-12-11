@@ -597,6 +597,16 @@ class Handler(BaseHTTPRequestHandler):
                     "tokens_in": s.get("tokens_in", 0),
                     "stream_bytes": s.get("stream_bytes", 0),
                     "tok_per_s": round(out / secs, 1) if secs > 0 and out else None,
+                    # Rough prefill rate: everything before the first token IS the
+                    # prefill (plus a little framing), so tokens_in / first-token
+                    # time is the closest thing to a prefill number an OpenAI-shaped
+                    # response gives. Prefix-cached turns inflate it, which is the
+                    # point: it is the rate the caller actually experiences.
+                    "prefill_tok_s_approx": (
+                        round(s.get("tokens_in", 0) / s["first_token_seconds"], 1)
+                        if s.get("tokens_in") and s.get("first_token_seconds")
+                        else None
+                    ),
                     "first_token_s_avg": (
                         round(s["first_token_seconds"] / first_n, 3) if first_n else None
                     ),
@@ -640,6 +650,8 @@ class Handler(BaseHTTPRequestHandler):
             ]
             if r["first_token_s_avg"] is not None:
                 lines.append(f"strata_swap_first_token_seconds_avg{{{q}}} {r['first_token_s_avg']}")
+            if r["prefill_tok_s_approx"] is not None:
+                lines.append(f"strata_swap_prefill_tok_s_approx{{{q}}} {r['prefill_tok_s_approx']}")
             if r["draft_attempts"]:
                 lines.append(f"strata_swap_draft_attempts_total{{{q}}} {r['draft_attempts']}")
                 lines.append(f"strata_swap_draft_accepted_total{{{q}}} {r['draft_accepted']}")

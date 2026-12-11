@@ -93,6 +93,26 @@
       "targets": [
         { "refId": "A", "expr": "strata_swap_model_loaded", "legendFormat": "{{model}}" }
       ]
+    },
+    {
+      "id": 8,
+      "title": "Prefill rate (tokens/s, approx = prompt tokens / time-to-first-token)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 26 },
+      "datasource": { "type": "prometheus", "name": "Prometheus" },
+      "targets": [
+        { "refId": "A", "expr": "strata_swap_prefill_tok_s_approx", "legendFormat": "{{model}}" }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "Prompt tokens consumed (cumulative)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 26 },
+      "datasource": { "type": "prometheus", "name": "Prometheus" },
+      "targets": [
+        { "refId": "A", "expr": "strata_swap_tokens_in_total", "legendFormat": "{{model}}" }
+      ]
     }
   ]
 }
