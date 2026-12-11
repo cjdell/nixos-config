@@ -159,7 +159,7 @@ Since 2026-12-04 this box runs **both** engines, sharing the R9700 lease:
 | Lane | Engine | Endpoint | Measured ceiling (upstream, this card) |
 | --- | --- | --- | --- |
 | **`qwen4-vk` — the max-speed lane** | `harsha-gouru/qwen4-vk` (Vulkan 1.3, NVFP4 MoE + FP8 dense, DFlash2 K=4) | `127.0.0.1:8102`, `http://192.168.49.50/qwen4-vk/`, `https://qwen4-vk.ai.chrisdell.info` | **173.9 tok/s decode** (upstream at `5300c0d`; 130.1 without drafting), 26.52 GiB, 2.71 s cold load |
-| `strata-qwen4-35b-a3b` — the :8080 swap lane | Strata PR #7774 (`q4_lite`, engine 0.1.73, MTP `--spec 4`) | name `qwen4-35b-a3b-ud-q4_k_xl` on `:8080` | ~100–104 tok/s (V100 reference; our box TBD) |
+| `strata-qwen4-35b-a3b` — the :8080 swap lane | official Strata v0.2.29 (`q4_lite`, engine 0.1.77, MTP `--spec 4`) | name `qwen4-35b-a3b-ud-q4_k_xl` on `:8080` | **135–143 tok/s measured on our card** (2026-12-11, engine journal, 400-token greedy runs) |
 
 ### The max-speed lane: `qwen4-vk.service` (:8102)
 
@@ -218,15 +218,21 @@ flags:
 
 ### The :8080 swap lane: `strata-qwen4-35b-a3b` (:8101)
 
-- **Engine**: `hosts/zen3-nixos/ai/strata-q4-package.nix` — PR #7774 head
-  `ac85058cad20` on `main@781d7d55` (v0.2.25 tree, engine 0.1.73), built
+- **Engine**: `hosts/zen3-nixos/ai/strata-q4-package.nix` — **official tag
+  v0.2.29** (`3f72fa2`), rebased 2026-12-11 from the PR #7774 head
+  `ac85058cad20` (v0.2.25 tree, engine 0.1.73). Built
   `-DSTRATA_GEOMETRY=q4_lite -DSTRATA_NATIVE_EXPERTS=ON`, HIP/gfx1201, with
-  our two int8-KV fp16-overflow clamps and the serve retryable-guard carried
-  verbatim from `./strata-package.nix`. `nix build .#strata-q4`.
+  our int8-KV fp16-overflow clamps re-anchored (upstream now branches the KV
+  scale divisor on `--kv fp8` but still never saturates the fp16 scale) and
+  the serve retryable-guard carried verbatim. `nix build .#strata-q4`.
 - **Data** (`/models-nvme`, since `/home` is 99 % full):
-  `scripts/fetch-strata-qwen4-35b-a3b.sh` pins revision `85a51187d937` +
-  size + LFS sha256 for `UD-Q4_K_XL` shard 1 (24.7 GB), shard 2 (11.5 GB
-  IQ4_NL engram) and the `mtp-Q8_0` sidecar (2.0 GB).
+  `scripts/fetch-strata-qwen4-35b-a3b.sh` defaults to `REV=HEAD` with size +
+  LFS sha256 as the integrity gate: `UD-Q4_K_XL` shard 1 (24.7 GB), shard 2
+  (11.5 GB IQ4_NL engram) and the `mtp-Q8_0` sidecar (2.0 GB — re-pinned
+  2026-12-11 after Qwen republished the draft layer on 2026-12-07; same size,
+  new bytes, +7–10 % decode per upstream's R9700 table. **Caution:** a
+  re-pinned same-size file defeats `wget -c` resume — move the old file aside
+  before re-fetching).
   `scripts/repack-strata-qwen4-35b-a3b.sh` produces the four artifacts the
   run line reads, in order: **trunk view** (`qwen4_split_gguf.py`,
   ~23 GB, merged tensors split + blk.40 dropped), **pack** (`iq_pack.py
@@ -258,11 +264,44 @@ flags:
 
 ## Follow-ups / known unknowns
 
-- **Re-tag when upstream ships**: #7774 is open as of 2026-12-04; when
-  q4_lite lands in a release (0.2.26+), repoint `strata-q4-package.nix` at
-  the tag and drop the PR-branch header block. Track #7773/#7774.
-  `qwen4-vk` is likewise pinned to a days-old `main` — re-bump the pin +
-  re-verify the benchmark numbers when the repo settles.
+- **Rebase done 2026-12-11**: `strata-q4-package.nix` now points at official
+  tag v0.2.29. `qwen4-vk` is pinned to `5300c0d` (Dec 5) — both repos move
+  daily; re-bump pins and re-measure before trusting.
+- **Watchlist (verified 2026-12-11, nothing deployed)**:
+  - **Niko1221/Strata #9165/#9169** — open PRs adding Linux gfx12
+    `STRATA_ROUTE_WIN`/`STRATA_Q8_PACKED` + a 9-switch `parallel_stack_table`
+    batch stack (+12–18 % solo, +39–49 % at c=6) and DFlash2 gfx12 defaults
+    (`--draft-cap 4 --draft-conf 0.10`, +40–65 % bit-exact). CyberZenSec's
+    `Qwen4-35B-A3B-Strata-1x-R9700` recipe runs them on main@7db50583b
+    (engine 0.1.78): 6×128K all-VRAM, 228 tok/s aggregate @ c=6, 4,216 tok/s
+    prefill @ 120.5K, 10,240/10,240 experts resident. Golden rule: **never
+    trade GPU experts for hot KV** (expert spill collapsed solo decode
+    159.6 → 102.9). They also report `--draft mtp` page-faulting on gfx1201
+    in that build — contradicts our official-0.1.77 run, which is fine.
+  - **HRX Loom** (`ROCm/hrx-system`, `hrx-loom[hf]==0.3.0`, AMD official):
+    R9700 card measured 149–164 tok/s decode and **5.3–6.2K tok/s prefill**
+    (+89–140 % vs best llama.cpp) — the fastest prefill seen on this card.
+    Greedy-first engine, 262K/request on 32 GB; open gfx1201 issues #3624
+    (elastic pool backing) and #3627 (MTP hangs). Candidate for a future
+    prefill-heavy lane; packaging a PyPI wheel + native libs is real work.
+  - **llama.cpp RDNA kernel picks**: `stbraune/llama.cpp-qwen4-gfx1100` has
+    RDNA sparse-tile FA for top-k masks (mainline GCN-only), row-wise K/V
+    dequant (`dequantize_rows_f16`, biggest depth win), and qwen4exp graph
+    fusions — +38–70 % decode at 100–200K on gfx1100; several look portable
+    to gfx1201. Mainline follow-ups #33702 (MTP eh_proj single matmul) and
+    #33778 (MTP norm over full hc width) ≈ +2 % decode.
+  - **stew675/llama-cpp-rdna-boosts** r420+: claims ~145 t/s single-stream /
+    2 slots × 262K + vision on one R9700. Recipes worth stealing even for
+    stock llama.cpp: `--spec-draft-mtp-vocab 65536`, MTP n-max 2 (adaptive
+    hurts), `--lazy-mode mlock` (PLE in page cache), `--fit off` with host
+    experts, q8_0 KV. Known bug: `-sm tensor` + MTP corrupts multi-GPU
+    output; workaround `LLAMA_FUSED_HC_MIX=0`.
+  - **Unsloth repo now ships DFlash drafts** (`MTP/dflash-Qwen4-35B-A3B-Q4_K_M/Q8_0.gguf`)
+    for llama.cpp — not read by our Strata lane (MTP sidecar only) or
+    qwen4-vk (RadixArk safetensors pack).
+  - **GSQ-RCO packs** (ISTA-DASLab, 13.4–16.6 GB IQ2_S/IQ3_XXS/IQ3_S):
+    upstream's R9700 table puts them at 143–163 tok/s with the new MTP — the
+    small-pack option if the UD-Q4_K_XL set ever needs trimming.
 - **DFlash2 on the Strata lane**: the PR's custom-pack route
   (`"dflash2": {"pack": …, "family": "qwen4", "tap": "block-input"}`) would
   bring the K=4 win behind the `:8080` shim; today that speed lives on the

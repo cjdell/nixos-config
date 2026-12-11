@@ -380,12 +380,14 @@ R9700 lease for it; **the fastest fork is `qwen4-vk`, and we run it**.
   `/models-nvme/qwen4-vk/models/qwen4-nvfp4-bf16`; the two argparse-less
   upstream scripts are patched in-tree to read `$QWEN4_VK_MODELS`).
 - **`strata-qwen4-35b-a3b` — the :8080 swap lane (:8101)**: Unsloth's
-  `UD-Q4_K_XL` on **PR Niko1221/Strata#7774** (`saatvik-viniak:qwen4-35b-a3b@ac85058`,
-  base = the v0.2.25 tree, engine 0.1.73, `-DSTRATA_GEOMETRY=q4_lite`) — the PR
-  is **open**, so this was the only buildable pin; the follow-ups #7782/#7783/#7784
-  circle the same base. **Switch by name on :8080**: `qwen4-35b-a3b-ud-q4_k_xl`
-  (id `qwen4-35b-a3b-ud-q4_k_xl`). Text-only (`vision = null`), MTP `--spec 4`
-  (DFlash2-for-Strata is the open follow-up).
+  `UD-Q4_K_XL` on **official Strata tag v0.2.29** (Niko1221/Strata@3f72fa2,
+  `-DSTRATA_GEOMETRY=q4_lite`; #7774 merged, q4_lite shipped in v0.2.26; the
+  PR-branch pin ran 12-04→12-11 and is in git history). Smoke-measured
+  **135–143 tok/s** on this card with the Dec-7 MTP draft layer. **Switch by
+  name on :8080**: `qwen4-35b-a3b-ud-q4_k_xl`. Text-only (`vision = null`),
+  MTP `--spec 4` — DFlash2 in Strata is still NVIDIA-only; open PRs
+  **#9165/#9169** bring the gfx12 batch stack + DFlash2 defaults (CyberZenSec
+  measured 228 tok/s aggregate at 6×128K on one R9700 with them).
 - **The Strata run line has three load-bearing quirks** (all from the PR's
   `docs/QWEN4_35B.md`): `--native` is the **40-block trunk view**
   (`qwen4_split_gguf.py` splits llama.cpp's merged tensors and drops the
