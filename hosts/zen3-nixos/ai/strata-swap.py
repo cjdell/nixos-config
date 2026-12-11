@@ -23,6 +23,13 @@ start only on demand):
                        {"value": "unloaded"}} — the same "listed, loads on
                        use" form the serve layer itself uses for an
                        idle-unloaded model.
+   GET  /swap/metrics   the shim's own counters (JSON): requests/errors, wall
+                       seconds, tokens in/out, first-token latency, DFlash2
+                       draft attempts/acceptance, inflight per lane, swap count
+                       + last swap duration, free VRAM — cumulative since the
+                       shim started.
+   GET  /swap/metrics/prometheus   the same numbers in Prometheus text format,
+                       scraped by the Grafana stack on N100-NAS.
   POST /v1/chat/completions (and /v1/completions, /v1/messages,
                        /v1/responses)   — the body's `model`, EXACT-matched
                        against the table, picks the engine. A name that is not
@@ -90,6 +97,7 @@ Env: SWAP_CONFIG = the JSON table (written by ./strata.nix):
 import http.client
 import json
 import os
+import re
 import select
 import shutil
 import socket
@@ -136,6 +144,13 @@ HOP_BY_HOP = {
     "host",
     "content-length",
 }
+
+# Metric extraction from the proxied bodies (see STATS below): the chunks are
+# bytes and JSON keys are ASCII, so byte regexes are the right tool.
+RE_COMPLETION = re.compile(rb'"completion_tokens":\s*(\d+)')
+RE_PROMPT = re.compile(rb'"prompt_tokens":\s*(\d+)')
+RE_DRAFT_N = re.compile(rb'"draft_n":\s*(\d+)')
+RE_DRAFT_ACCEPT = re.compile(rb'"draft_n_accepted":\s*(\d+)')
 
 with open(CONFIG_PATH) as f:
     CFG = json.load(f)
@@ -212,6 +227,62 @@ INFLIGHT_LOCK = threading.Lock()
 def count_proxy(port, delta):
     with INFLIGHT_LOCK:
         INFLIGHT[port] = max(0, INFLIGHT.get(port, 0) + delta)
+
+
+# Per-lane counters, exposed on GET /swap/metrics (JSON) and
+# GET /swap/metrics/prometheus (Prometheus text, scraped by the Grafana stack on
+# N100-NAS). The shim is the right place to measure: it is already in the path
+# of every request to every engine, so one implementation covers strata, llama
+# and vk lanes without any engine-side work. Numbers are cumulative since the
+# shim started (a restart resets them — the journal keeps the history).
+#
+# tokens_out / tokens_in come from the engines' own `usage` block, which is
+# present in a non-streaming response and in the final SSE chunk of a streaming
+# one (parsed once per request). `stream_bytes` is the raw fallback when an
+# engine reports no usage at all. draft_* is qwen4-vk's timings block: the
+# DFlash2 acceptance ratio, which is the number that says whether the drafter
+# is earning its keep.
+STATS = {}
+STATS_LOCK = threading.Lock()
+SWAPS = {"count": 0, "last_seconds": 0.0, "last_from": None, "last_to": None}
+STARTED = time.time()
+_VRAM_CACHE = {"at": 0.0, "mib": None}
+
+
+def stat(model_id):
+    return STATS.setdefault(
+        model_id,
+        {
+            "requests": 0,
+            "errors": 0,
+            "seconds": 0.0,
+            "first_token_seconds": 0.0,
+            "first_token_count": 0,
+            "tokens_out": 0,
+            "tokens_in": 0,
+            "stream_bytes": 0,
+            "draft_attempts": 0,
+            "draft_accepted": 0,
+        },
+    )
+
+
+def vram_free_mib_cached():
+    """amd-smi is a subprocess; a scrape every 15 s should not fork it more than
+    once per 10 s, so the shim caches the reading."""
+    now = time.monotonic()
+    if now - _VRAM_CACHE["at"] > 10:
+        _VRAM_CACHE["mib"] = free_vram_mib()
+        _VRAM_CACHE["at"] = now
+    return _VRAM_CACHE["mib"]
+
+
+def record_swap(frm, to, seconds, ok):
+    SWAPS["count"] += 1
+    SWAPS["last_seconds"] = round(seconds, 1)
+    SWAPS["last_from"] = frm
+    SWAPS["last_to"] = to
+    SWAPS["last_ok"] = ok
 
 
 def loaded_of(model):
@@ -392,8 +463,11 @@ def do_swap(target_id):
         log(f"start {target['unit']} failed: {e}")
         started = False
     if started and wait_loaded(target):
-        log(f"swap done in {time.monotonic() - t0:.0f}s: {target_id} loaded")
+        secs = time.monotonic() - t0
+        record_swap(cur_id, target_id, secs, True)
+        log(f"swap done in {secs:.0f}s: {target_id} loaded")
         return True
+    record_swap(cur_id, target_id, time.monotonic() - t0, False)
     log(f"FAILED to bring up {target_id}; rolling {cur_id} back")
     try:
         systemctl("start", cur["unit"])
@@ -493,6 +567,84 @@ class Handler(BaseHTTPRequestHandler):
                          "auto_load": False, "models": [m["id"] for m in MODELS],
                          "hint": "gpu-mode llm"})
 
+    def _metrics(self):
+        """GET /swap/metrics — the shim's own counters, per lane.
+
+        Cumulative since the shim started. `tok_per_s` is tokens_out / seconds
+        the shim spent proxying that lane, which is the honest number for a
+        single-slot engine: it counts the request's whole wall time, prefill
+        included, so it sits below the engine's own decode-only figure."""
+        live = live_model()
+        with STATS_LOCK:
+            rows = []
+            for m in MODELS:
+                s = STATS.get(m["id"]) or {}
+                secs = s.get("seconds", 0.0)
+                out = s.get("tokens_out", 0)
+                first_n = s.get("first_token_count", 0)
+                draft = s.get("draft_attempts", 0)
+                rows.append({
+                    "model": m["id"],
+                    "unit": m["unit"],
+                    "port": m["port"],
+                    "kind": m.get("kind", "strata"),
+                    "live": m["id"] == live,
+                    "inflight": INFLIGHT.get(m["port"], 0),
+                    "requests": s.get("requests", 0),
+                    "errors": s.get("errors", 0),
+                    "seconds_busy": round(secs, 2),
+                    "tokens_out": out,
+                    "tokens_in": s.get("tokens_in", 0),
+                    "stream_bytes": s.get("stream_bytes", 0),
+                    "tok_per_s": round(out / secs, 1) if secs > 0 and out else None,
+                    "first_token_s_avg": (
+                        round(s["first_token_seconds"] / first_n, 3) if first_n else None
+                    ),
+                    "draft_attempts": draft,
+                    "draft_accepted": s.get("draft_accepted", 0),
+                    "draft_accept_pct": (
+                        round(100.0 * s["draft_accepted"] / draft, 1) if draft else None
+                    ),
+                })
+        return {
+            "service": "strata-swap",
+            "started": STARTED,
+            "uptime_seconds": round(time.time() - STARTED, 1),
+            "live": live,
+            "vram_free_mib": vram_free_mib_cached(),
+            "swaps": SWAPS,
+            "models": rows,
+        }
+
+    def _metrics_prometheus(self):
+        """The same counters in Prometheus text format, for the scrape on N100-NAS."""
+        m = self._metrics()
+        lines = [
+            f"strata_swap_uptime_seconds {m['uptime_seconds']}",
+            f"strata_swap_swaps_total {m['swaps']['count']}",
+            f"strata_swap_swap_seconds_last {m['swaps']['last_seconds']}",
+        ]
+        if m["vram_free_mib"] is not None:
+            lines.append(f"strata_swap_vram_free_mib {m['vram_free_mib']}")
+        for r in m["models"]:
+            q = f'model="{r["model"]}"'
+            lines += [
+                f"strata_swap_requests_total{{{q}}} {r['requests']}",
+                f"strata_swap_errors_total{{{q}}} {r['errors']}",
+                f"strata_swap_seconds_total{{{q}}} {r['seconds_busy']}",
+                f"strata_swap_tokens_out_total{{{q}}} {r['tokens_out']}",
+                f"strata_swap_tokens_in_total{{{q}}} {r['tokens_in']}",
+                f"strata_swap_stream_bytes_total{{{q}}} {r['stream_bytes']}",
+                f"strata_swap_inflight{{{q}}} {r['inflight']}",
+                f"strata_swap_model_loaded{{{q}}} {1 if r['live'] else 0}",
+            ]
+            if r["first_token_s_avg"] is not None:
+                lines.append(f"strata_swap_first_token_seconds_avg{{{q}}} {r['first_token_s_avg']}")
+            if r["draft_attempts"]:
+                lines.append(f"strata_swap_draft_attempts_total{{{q}}} {r['draft_attempts']}")
+                lines.append(f"strata_swap_draft_accepted_total{{{q}}} {r['draft_accepted']}")
+        return "\n".join(lines) + "\n"
+
     CLIENT_POLL = 0.5  # seconds between downstream EOF checks
 
     def _client_gone(self):
@@ -509,7 +661,7 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, ValueError):
             return True
 
-    def _proxy(self, method, body=None):
+    def _proxy(self, method, body=None, model_id=None):
         """Stream through to `self.upstream_port` (chunk-by-chunk: SSE included),
         and CANCEL the upstream the moment the downstream client disappears.
 
@@ -532,6 +684,39 @@ class Handler(BaseHTTPRequestHandler):
         count_proxy(port, 1)  # the only in-flight signal a `vk` engine has
         cancelled = threading.Event()
         state = {"conn": None}
+        t0 = time.monotonic()
+        acc = {
+            "bytes": 0, "first": None, "out": 0, "in": 0,
+            "draft": 0, "accepted": 0, "status": None,
+        }
+
+        def absorb(chunk):
+            """Count the streamed bytes and lift `usage` / `timings` out of them.
+
+            Each key is taken ONCE per request: OpenAI-style `usage` appears in a
+            non-streaming body and in the final SSE chunk (qwen4-vk's server.py
+            emits both `usage` and its own `timings` block with draft_n /
+            draft_n_accepted). A chunk boundary can split the JSON, so the regex
+            only counts what is fully inside a chunk — a missed tail costs one
+            number, never a wrong one."""
+            acc["bytes"] += len(chunk)
+            if acc["first"] is None:
+                acc["first"] = time.monotonic() - t0
+            if b'"completion_tokens"' in chunk:
+                m = RE_COMPLETION.search(chunk)
+                if m:
+                    acc["out"] += int(m.group(1))
+            if b'"prompt_tokens"' in chunk:
+                m = RE_PROMPT.search(chunk)
+                if m:
+                    acc["in"] += int(m.group(1))
+            if b'"draft_n_accepted"' in chunk:
+                m = RE_DRAFT_ACCEPT.search(chunk)
+                if m:
+                    acc["accepted"] += int(m.group(1))
+                m = RE_DRAFT_N.search(chunk)
+                if m:
+                    acc["draft"] += int(m.group(1))
 
         def upstream():
             conn = None
@@ -542,6 +727,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 conn.request(method, self.path, body=body, headers=self._headers())
                 resp = conn.getresponse()
+                acc["status"] = resp.status
                 if cancelled.is_set():
                     return
                 self.send_response(resp.status, resp.reason)
@@ -553,6 +739,7 @@ class Handler(BaseHTTPRequestHandler):
                     chunk = resp.read(64 * 1024)
                     if not chunk:
                         break
+                    absorb(chunk)
                     self.wfile.write(chunk)
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError):
@@ -566,6 +753,21 @@ class Handler(BaseHTTPRequestHandler):
                         pass
             finally:
                 count_proxy(port, -1)
+                if model_id:
+                    with STATS_LOCK:
+                        s = stat(model_id)
+                        s["requests"] += 1
+                        s["seconds"] += time.monotonic() - t0
+                        s["stream_bytes"] += acc["bytes"]
+                        if acc["first"] is not None:
+                            s["first_token_seconds"] += acc["first"]
+                            s["first_token_count"] += 1
+                        s["tokens_out"] += acc["out"]
+                        s["tokens_in"] += acc["in"]
+                        s["draft_attempts"] += acc["draft"]
+                        s["draft_accepted"] += acc["accepted"]
+                        if (acc["status"] or 0) >= 400:
+                            s["errors"] += 1
                 if conn is not None:
                     try:
                         conn.close()
@@ -616,6 +818,10 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if path == "/v1/models":
             return self._advertise()
+        if path in ("/swap/metrics", "/v1/swap/metrics"):
+            return self._json(200, self._metrics())
+        if path in ("/swap/metrics/prometheus", "/v1/swap/metrics/prometheus"):
+            return self._send(200, self._metrics_prometheus().encode(), "text/plain; charset=utf-8")
         live = live_model()
         if live is None:
             if path == "/v1/status":
@@ -636,7 +842,7 @@ class Handler(BaseHTTPRequestHandler):
                 "models": [m["id"] for m in MODELS],
             })
         self.upstream_port = BY_ID[live]["port"]
-        return self._proxy("GET")
+        return self._proxy("GET", model_id=live)
 
     def do_POST(self):
         path = self.path.split("?", 1)[0]
@@ -664,7 +870,11 @@ class Handler(BaseHTTPRequestHandler):
         if err:
             return self._json(err.pop("_status", 503), err)
         self.upstream_port = port
-        return self._proxy("POST", body)
+        # `target` is only set when the request named a table model, and after a
+        # successful swap the live lane IS that target; anything else goes to
+        # whatever is live. Either way the counters key on the engine that
+        # actually answered.
+        return self._proxy("POST", body, model_id=target or live)
 
     do_PUT = do_POST  # serve has none today; treat like POST for completeness
 
