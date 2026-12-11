@@ -77,21 +77,19 @@ in
         };
       };
 
-      # NB: no provider.strata block here on purpose. The auto-context plugin
-      # (xdg.configFile below) registers the whole strata provider itself and
-      # adds one model per entry the server's /v1/models reports — ID, real
-      # context window from meta.n_ctx, modalities — plus a stable alias
-      # (qwen3.8-flash-next-ud-iq4-xs) that always tracks the loaded model and
-      # becomes the default. Server-side model swaps need no config edits and
-      # no rebuild, so the hand-written provider/model entry (which pinned the
-      # ever-changing llama.cpp alias ID) is gone. Matches the Mac setup,
-      # whose opencode.json likewise has no provider block.
-      #
-      # Same goes for the leighhack sibling (plugins/leighhack.ts): no
-      # provider.leighhack block here. It registers the leighhack provider
-      # (https://llm.leighhack.org/v1, Bearer key) and reads every model +
-      # its context window live from that server's /v1/models — nothing
-      # hardcoded. Unlike strata it never becomes the catalog default.
+      # NB: no provider.* blocks here on purpose. The auto-context plugin
+      # (xdg.configFile below) is a single unified dynamic-provider plugin: it
+      # is given a LIST of OpenAI-compatible servers and registers every model
+      # each one advertises — ID, real context window from meta.n_ctx,
+      # modalities — read live from each server's /v1/models, nothing
+      # hardcoded. There are no per-endpoint plugin files; adding an endpoint
+      # is one entry in the plugin's SERVERS list. The local strata lane is the
+      # catalog default (with a stable alias, qwen3.8-flash-next-ud-iq4-xs, that
+      # always tracks the loaded model); leighhack (https://llm.leighhack.org/v1,
+      # bearer key from the sops secret /run/secrets/leighhack_api_key) is an
+      # additional selectable provider that never becomes the default. Server-
+      # side model swaps need no config edits and no rebuild. Matches the Mac
+      # setup, whose opencode.json likewise has no provider block.
     };
 
     skills = ./opencode/skills;
@@ -114,11 +112,13 @@ in
       force = true;
     };
 
-    # The auto-context plugin (registers the self-hosted strata provider and
-    # one model per entry its /v1/models reports, with the advertised context
-    # window and modalities, plus a stable alias as the default — see the
-    # file's header comment). opencode auto-loads *.ts from plugins/, so no
-    # `plugins` entry in settings is needed; defaults suffice.
+    # The auto-context plugin is the fleet's single unified dynamic-provider
+    # plugin: given a list of OpenAI-compatible servers it registers every
+    # model each advertises (context window + modalities read live from each
+    # server's /v1/models), with the strata lane as the catalog default — see
+    # the file's header comment and its SERVERS list. opencode auto-loads *.ts
+    # from plugins/, so no `plugins` entry in settings is needed; defaults
+    # suffice.
     "opencode/plugins" = {
       source = ./opencode/plugins;
       recursive = true;

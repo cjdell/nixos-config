@@ -25,9 +25,9 @@
         group = "wheel";
         mode = "0440";
       };
-      # leighhack LLM endpoint bearer key for the leighhack opencode provider
-      # plugin (users/cjdell/opencode/plugins/leighhack.ts). Same shared fleet
-      # file and 0440 root:wheel as brave_api_key.
+      # leighhack LLM endpoint bearer key for the unified opencode dynamic-
+      # provider plugin (users/cjdell/opencode/plugins/auto-context.ts). Same
+      # shared fleet file and 0440 root:wheel as brave_api_key.
       leighhack_api_key = {
         sopsFile = ../../secrets/secrets.yaml;
         group = "wheel";

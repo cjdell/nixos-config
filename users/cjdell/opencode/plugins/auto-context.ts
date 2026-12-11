@@ -1,27 +1,31 @@
+import { readFileSync } from "node:fs"
 import { Model, Plugin, Provider } from "@opencode/plugin"
 
-// Auto-detect models and context windows for self-hosted OpenAI-compatible servers.
+// Unified dynamic-provider plugin: ONE plugin, given a LIST of OpenAI-compatible
+// servers, registers every model each server advertises — no per-endpoint
+// plugin files.
 //
-// Adds the provider itself plus one OpenCode model per entry the server's
-// `/models` endpoint reports, using the server-advertised ID, `meta.n_ctx` as
-// the context limit, and `architecture.{input,output}_modalities` as
-// capabilities. Adding or removing models on the server, or changing n_ctx, is
-// picked up on the next poll with no opencode.json edits — no model or provider
-// entry is needed in the config at all.
+// For each entry in SERVERS (below) it probes that server's `/models` endpoint
+// and adds one OpenCode model per reported entry, using the server-advertised
+// ID, `meta.n_ctx` as the context limit, and `architecture.{input,output}_
+// modalities` as capabilities. Adding or removing a model on any server, or
+// changing n_ctx, is picked up on the next poll with no opencode.json edits and
+// no model or context size hardcoded here.
 //
-// It also maintains one stable alias ID that always points at the server's
-// currently-loaded model, so sessions and references keep working when the
-// llama.cpp alias changes, and makes that alias the catalog default unless
-// `setDefault: false` is passed.
+// Adding an endpoint = one entry in SERVERS. If it needs a bearer key, point
+// `secretFile` at a sops secret (materialised at /run/secrets/<name> by
+// common/sops.nix) and/or `apiKeyEnv` at an env var; the key is never written
+// in this file. A server with neither registers keyless (requests 401) rather
+// than failing to load — the same graceful degradation as the brave MCP server
+// on hosts without sops.
 //
-// Options (via the object form in opencode.json `plugins`; all optional):
-//   endpoint:    server root, default "https://strata.ai.chrisdell.info/v1"
-//                (or the STRATA_ENDPOINT environment variable)
-//   providerID:  catalog provider ID, default "strata"
-//   stableID:    alias ID kept pointing at the loaded model, default
-//                "qwen3.8-flash-next-ud-iq4-xs"; set "" to disable
-//   setDefault:  make the alias the catalog default (default true)
-//   pollSeconds: re-probe interval in seconds (default 60)
+// One entry may set `setDefault: true` (and optionally a `stableID` alias that
+// always tracks that server's currently-loaded model); that provider becomes
+// the catalog default. Exactly one should — the local strata lane.
+//
+// Options (object form in opencode.json `plugins`, all optional):
+//   servers:      override the built-in SERVERS list (array of the same shape)
+//   pollSeconds:  re-probe interval in seconds (default 60)
 
 type ServerEntry = {
   id: string
@@ -40,26 +44,78 @@ type ModelsResponse = {
   }>
 }
 
+type ServerConfig = {
+  providerID: string
+  endpoint: string
+  endpointEnv?: string
+  secretFile?: string
+  apiKeyEnv?: string
+  stableID?: string
+  setDefault?: boolean
+}
+
+// The given list. Endpoints are not secret; keys are read from secretFile /
+// apiKeyEnv at runtime, never stored here.
+const SERVERS: ServerConfig[] = [
+  {
+    // Local Strata lane — the catalog default, with a stable alias that always
+    // tracks the loaded model. No bearer key.
+    providerID: "strata",
+    endpoint: "https://strata.ai.chrisdell.info/v1",
+    endpointEnv: "STRATA_ENDPOINT",
+    stableID: "qwen3.8-flash-next-ud-iq4-xs",
+    setDefault: true,
+  },
+  {
+    // leighhack LLM endpoint — additional selectable provider, never default.
+    // Key comes from the sops secret (common/sops.nix), overridable by env.
+    providerID: "leighhack",
+    endpoint: "https://llm.leighhack.org/v1",
+    endpointEnv: "LEIGHHACK_ENDPOINT",
+    secretFile: "/run/secrets/leighhack_api_key",
+    apiKeyEnv: "LEIGHHACK_API_KEY",
+  },
+]
+
+const resolveEndpoint = (s: ServerConfig): string =>
+  (s.endpointEnv && process.env[s.endpointEnv]) || s.endpoint
+
+const resolveKey = (s: ServerConfig): string => {
+  if (s.apiKeyEnv && process.env[s.apiKeyEnv]) return process.env[s.apiKeyEnv]!.trim()
+  if (s.secretFile) {
+    try {
+      const v = readFileSync(s.secretFile, "utf8").trim()
+      if (v) return v
+    } catch {
+      // No secret file on this host (e.g. no sops) — register keyless.
+    }
+  }
+  return ""
+}
+
 export default Plugin.define({
   id: "auto-context",
   async setup(ctx) {
-    const providerID =
-      typeof ctx.options.providerID === "string" ? ctx.options.providerID : "strata"
-    const endpoint =
-      (typeof ctx.options.endpoint === "string" ? ctx.options.endpoint : undefined) ??
-      process.env.STRATA_ENDPOINT ??
-      "https://strata.ai.chrisdell.info/v1"
-    const stableID =
-      typeof ctx.options.stableID === "string" ? ctx.options.stableID : "qwen3.8-flash-next-ud-iq4-xs"
-    const setDefault = ctx.options.setDefault !== false
+    const configured: ServerConfig[] = Array.isArray(ctx.options.servers)
+      ? (ctx.options.servers as ServerConfig[])
+      : SERVERS
     const pollMs = Math.max(5, Number(ctx.options.pollSeconds ?? 60)) * 1000
-    const modelsURL = `${endpoint.replace(/\/+$/, "")}/models`
 
-    // providerID -> detected inventory. Mutated in place; read synchronously
-    // by the transforms below.
+    const servers = configured.map((s) => {
+      const endpoint = resolveEndpoint(s)
+      return {
+        ...s,
+        endpoint,
+        apiKey: resolveKey(s),
+        modelsURL: `${endpoint.replace(/\/+$/, "")}/models`,
+      }
+    })
+
+    // providerID -> detected inventory. Mutated in place; read synchronously by
+    // the transforms below.
     const detected = new Map<string, ServerEntry[]>()
 
-    const toInfo = (id: string, entry: ServerEntry) => {
+    const toInfo = (providerID: string, id: string, entry: ServerEntry, stableID?: string) => {
       const info = Model.Info.default(Provider.ID.make(providerID), Model.ID.make(id)) as any
       // The alias keeps its catalog ID but sends requests as the loaded model.
       info.modelID = entry.id
@@ -74,19 +130,23 @@ export default Plugin.define({
       return info
     }
 
-    const modelsFor = (entries: readonly ServerEntry[]) => {
-      const models: any[] = entries.map((entry) => toInfo(entry.id, entry))
+    const modelsFor = (s: (typeof servers)[number]) => {
+      const entries = detected.get(s.providerID) ?? []
+      const models: any[] = entries.map((entry) => toInfo(s.providerID, entry.id, entry, s.stableID))
       const primary = entries.find((entry) => entry.loaded) ?? entries[0]
-      if (stableID && primary && !entries.some((entry) => entry.id === stableID)) {
-        models.push(toInfo(stableID, primary))
+      if (s.stableID && primary && !entries.some((entry) => entry.id === s.stableID)) {
+        models.push(toInfo(s.providerID, s.stableID, primary, s.stableID))
       }
       return models
     }
 
-    const probe = async (): Promise<boolean> => {
+    const probe = async (s: (typeof servers)[number]): Promise<boolean> => {
       let changed = false
       try {
-        const response = await fetch(modelsURL, { signal: AbortSignal.timeout(5000) })
+        const response = await fetch(s.modelsURL, {
+          ...(s.apiKey ? { headers: { Authorization: `Bearer ${s.apiKey}` } } : {}),
+          signal: AbortSignal.timeout(5000),
+        })
         if (!response.ok) return false
         const body = (await response.json()) as ModelsResponse
         const entries: ServerEntry[] = (body.data ?? [])
@@ -105,7 +165,7 @@ export default Plugin.define({
             loaded: entry.status?.value === "loaded",
           }))
         if (entries.length === 0) return false
-        const previous = detected.get(providerID)
+        const previous = detected.get(s.providerID)
         const same =
           previous !== undefined &&
           previous.length === entries.length &&
@@ -116,7 +176,7 @@ export default Plugin.define({
               old.loaded === entries[i].loaded,
           )
         if (!same) {
-          detected.set(providerID, entries)
+          detected.set(s.providerID, entries)
           changed = true
         }
       } catch {
@@ -126,28 +186,31 @@ export default Plugin.define({
     }
 
     await ctx.provider.transform((editor) => {
-      const entries = detected.get(providerID)
-      if (!entries) return
-      editor.add({
-        info: {
-          ...Provider.Info.empty(Provider.ID.make(providerID)),
-          name: providerID,
-          activation: "enabled",
-          package: "@opencode/ai/providers/openai-compatible",
-          settings: { baseURL: endpoint, provider: providerID, apiKey: "" },
-        } as any,
-        models: modelsFor(entries) as any,
-      })
+      for (const s of servers) {
+        const entries = detected.get(s.providerID)
+        if (!entries) continue
+        editor.add({
+          info: {
+            ...Provider.Info.empty(Provider.ID.make(s.providerID)),
+            name: s.providerID,
+            activation: "enabled",
+            package: "@opencode/ai/providers/openai-compatible",
+            settings: { baseURL: s.endpoint, provider: s.providerID, apiKey: s.apiKey },
+          } as any,
+          models: modelsFor(s) as any,
+        })
+      }
     })
 
     await ctx.model.transform((editor) => {
-      if (!setDefault) return
-      const models = editor.list(providerID)
+      const def = servers.find((s) => s.setDefault)
+      if (!def) return
+      const models = editor.list(def.providerID)
       if (models.length === 0) return
-      const target = models.find((model) => model.id === stableID) ?? models[0]
+      const target = models.find((model) => model.id === def.stableID) ?? models[0]
       const current = editor.default.get()
-      if (current?.providerID === providerID && current.modelID === target.id) return
-      editor.default.set(providerID, target.id)
+      if (current?.providerID === def.providerID && current.modelID === target.id) return
+      editor.default.set(def.providerID, target.id)
     })
 
     // Force one registry rebuild so the transforms run at least once (they
@@ -155,19 +218,24 @@ export default Plugin.define({
     await ctx.model.list()
 
     const apply = async () => {
-      if (await probe()) {
+      let changed = false
+      for (const s of servers) {
+        if (await probe(s)) changed = true
+      }
+      if (changed) {
         await ctx.provider.reload()
         await ctx.model.reload()
       }
     }
 
-    // The first probe can fail while the plugin runtime is still activating,
-    // so retry quickly (bounded) until the server reports models.
+    // The first probe can fail while the plugin runtime is still activating, so
+    // retry quickly (bounded) until every server has reported models.
+    const allDetected = () => servers.every((s) => detected.has(s.providerID))
     let retries = 0
     let fast: ReturnType<typeof setInterval> | undefined
     const applyOrRetry = () => {
       void apply().finally(() => {
-        if (detected.size === 0 && ++retries < 10 && fast) return
+        if (!allDetected() && ++retries < 10 && fast) return
         if (fast !== undefined) {
           clearInterval(fast)
           fast = undefined
