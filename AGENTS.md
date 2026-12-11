@@ -358,12 +358,15 @@ table, native MTP head, **1M** context, multimodal). Two engines share the
 R9700 lease for it; **the fastest fork is `qwen4-vk`, and we run it**.
 
 - **`qwen4-vk.service` — the max-speed lane (:8102)**: `harsha-gouru/qwen4-vk`
-  (MIT, pinned `27a2d0dd`, `./qwen4-vk-package.nix`) is a from-scratch C++17 +
+  (MIT, pinned `5300c0d`, `./qwen4-vk-package.nix`) is a from-scratch C++17 +
   **Vulkan 1.3** engine (42 SPIR-V Wave64/WMMA shaders, zero ROCm, zero GGUF)
   measured on this exact card: routed MoE packed to **NVFP4** (16.88 GiB) +
   per-row FP8 dense, 20.5 GiB engram CPU-mmapped (**0 GiB VRAM**), 262K
-  **lossless FP16 KV**, and RadixArk **DFlash2 K=4** — **147.4 tok/s decode /
-  26.52 GiB / 2.71 s cold load**. K=4 is the binary's `--spec-k` default and
+  **lossless FP16 KV**, and RadixArk **DFlash2 K=4** — upstream at this pin
+  measures **130.1 tok/s B=1 / 173.9 tok/s with DFlash2** (Dec-5 commits:
+  4-wave `gdn_step`, `s_lut2` LUTs, double-buffered B=1 command buffer, bug
+  fixes) / 26.52 GiB / 2.71 s cold load. K=4 is the binary's `--spec-k`
+  default and
   `auto` prefers DFlash2 when `dflash2_meta.json` is present, so the max run
   line is just `systemctl start qwen4-vk`. **Not a :8080 swap entry** (serves
   `/health` + OpenAI routes, not Strata's `/v1/status`): `127.0.0.1:8102`,

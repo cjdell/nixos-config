@@ -4,9 +4,10 @@
 # (45 GLSL compute shaders, RDNA4 Wave64 subgroups + VK_KHR_cooperative_matrix
 # WMMA) measured on an R9700 gfx1201: NVFP4-packed routed MoE + per-row FP8
 # dense, the 20B Engram CPU-mmapped (0 GiB VRAM), RadixArk DFlash2 K=4
-# (the binary's `--spec-k` default) — **147.4 tok/s decode at 26.52 GiB VRAM
-# / 262K lossless FP16 KV**, ~1.4× our Strata #7774 lane. Zero ROCm, zero
-# GGUF: it packs the official Qwen/Qwen4-35B-A3B-FP8 safetensors directly.
+# (the binary's `--spec-k` default) — at the `5300c0d` pin upstream measures
+# **130.1 tok/s B=1 / 173.9 tok/s with DFlash2 at 26.52 GiB VRAM / 262K
+# lossless FP16 KV**, ~1.7× our Strata #7774 lane. Zero ROCm, zero GGUF: it
+# packs the official Qwen/Qwen4-35B-A3B-FP8 safetensors directly.
 #
 # Built at the pinned main commit (the repo is days old and moving; the
 # benchmark numbers in ./qwen4-vk.nix are from this tree). `nix build
@@ -28,13 +29,13 @@
 }:
 stdenv.mkDerivation (finalAttrs: {
   pname = "qwen4-vk";
-  version = "0-unstable-2026-12-04";
+  version = "0-unstable-2026-12-05";
 
   src = fetchFromGitHub {
     owner = "harsha-gouru";
     repo = "qwen4-vk";
-    rev = "27a2d0dd5aa65146fb131971ddd8cc5823606326";
-    hash = "sha256-F1iqCsNC5JvuyHYzZYd6cGLM95ySxltdv8pH5dPDw1U=";
+    rev = "5300c0d82d9fc2fe8c7b43933045b1d51aba5a90";
+    hash = "sha256-UhnYwMbbuji1u8qLSzwMj0Ux4LlHJlfkrNj0PzEIn/c=";
   };
 
   nativeBuildInputs = [
@@ -80,7 +81,7 @@ stdenv.mkDerivation (finalAttrs: {
   '';
 
   meta = {
-    description = "Pure-Vulkan Qwen4-35B-A3B engine (NVFP4 MoE + FP8 dense + DFlash2), measured 147 tok/s on an R9700";
+    description = "Pure-Vulkan Qwen4-35B-A3B engine (NVFP4 MoE + FP8 dense + DFlash2), measured 130 tok/s B=1 / 174 tok/s with DFlash2 on an R9700";
     homepage = "https://github.com/harsha-gouru/qwen4-vk";
     license = lib.licenses.mit;
     mainProgram = "qwen4_vk";

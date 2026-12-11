@@ -6,8 +6,10 @@
 # 20.5B Engram n-gram table CPU-mmapped (0 GiB VRAM), 262K context with
 # lossless FP16 KV (5.42 GiB), and RadixArk's DFlash2 drafter — the engine's
 # `--spec-k` default is 4, so with `dflash2_meta.json` present `auto` picks
-# DFlash2 and the documented max speed (147.4 tok/s decode, 26.52 GiB, 2.71 s
-# cold load, 1.46K tok/s prefill) is just the default run line.
+# DFlash2 and the documented max speed is just the default run line (at
+# `5300c0d`: 130.1 tok/s B=1, 173.9 tok/s DFlash2, 26.52 GiB, 2.71 s cold
+# load). The pin also brings the FP8 E4M3 QSA KV cache (`d43a8fc`) which
+# upstream says fits 512K on this card — we keep the benchmarked 262K budget.
 #
 # It is NOT a Strata engine and NOT a :8080 swap entry: server.py implements
 # the r9700-model-hub contract (/health, /v1/models, /v1/chat/completions,

@@ -112,7 +112,7 @@ A/B candidate for a future lane:
 
 | Engine (262,144 ctx, R9700) | VRAM | Cold load | code decode | 16K prefill / decode |
 | --- | ---: | ---: | ---: | ---: |
-| qwen4-vk NVFP4 MoE + FP8 dense + **DFlash2 K=4** | **26.52 GiB** | 2.71 s | **147.4 tok/s** | 1,469 / 96.4 |
+| qwen4-vk NVFP4 MoE + FP8 dense + **DFlash2 K=4** | **26.52 GiB** | 2.71 s | **173.9 tok/s** (at `5300c0d`; 130.1 B=1 without drafting; `27a2d0dd` read 147.4) | 1,469 / 96.4 |
 | qwen4-vk same + MTP K=3 | 26.98 GiB | 5.19 s | 98.4 | 1,475 / 88.7 |
 | llama.cpp Vulkan Q4_K_M + MTP K=3 | 30.97 GiB | 6.77 s | 84.7 | 1,619 / 96.6 |
 | llama.cpp Vulkan Q4_K_M | 29.33 GiB | 5.38 s | 85.4 | 3,784 / 83.2 |
@@ -158,7 +158,7 @@ Since 2026-12-04 this box runs **both** engines, sharing the R9700 lease:
 
 | Lane | Engine | Endpoint | Measured ceiling (upstream, this card) |
 | --- | --- | --- | --- |
-| **`qwen4-vk` — the max-speed lane** | `harsha-gouru/qwen4-vk` (Vulkan 1.3, NVFP4 MoE + FP8 dense, DFlash2 K=4) | `127.0.0.1:8102`, `http://192.168.49.50/qwen4-vk/`, `https://qwen4-vk.ai.chrisdell.info` | **147.4 tok/s decode**, 26.52 GiB, 2.71 s cold load |
+| **`qwen4-vk` — the max-speed lane** | `harsha-gouru/qwen4-vk` (Vulkan 1.3, NVFP4 MoE + FP8 dense, DFlash2 K=4) | `127.0.0.1:8102`, `http://192.168.49.50/qwen4-vk/`, `https://qwen4-vk.ai.chrisdell.info` | **173.9 tok/s decode** (upstream at `5300c0d`; 130.1 without drafting), 26.52 GiB, 2.71 s cold load |
 | `strata-qwen4-35b-a3b` — the :8080 swap lane | Strata PR #7774 (`q4_lite`, engine 0.1.73, MTP `--spec 4`) | name `qwen4-35b-a3b-ud-q4_k_xl` on `:8080` | ~100–104 tok/s (V100 reference; our box TBD) |
 
 ### The max-speed lane: `qwen4-vk.service` (:8102)
@@ -166,11 +166,18 @@ Since 2026-12-04 this box runs **both** engines, sharing the R9700 lease:
 `hosts/zen3-nixos/ai/qwen4-vk.nix` + `./qwen4-vk-package.nix` build the
 from-scratch C++17 + Vulkan 1.3 engine (`make all` → 42 SPIR-V pipes + the
 `qwen4_vk` binary; g++ + `glslc` + `vulkan-loader`, **no ROCm, no GGUF**) at
-the pinned main commit `27a2d0dd`. Run line = the upstream benchmark's exact
-configuration, and the **max speed is the default**: the binary's `--spec-k`
-defaults to **4**, and `--spec-type auto` picks DFlash2 over MTP whenever
-`dflash2_meta.json` sits in the model dir — so `systemctl start qwen4-vk`
-gives the 147.4 tok/s DFlash2 K=4 path with no flags:
+the pinned main commit `5300c0d` (Dec 5; the Dec-4 pin `27a2d0dd` was the
+first benchmark). The Dec-5 commits are pure kernel wins on this card —
+4-wave `gdn_step` (4.4×) + 4-wave `hc_post_norm` → 130.1/173.9, `s_lut2`
+nibble-pair LUTs in the MoE shaders, a double-buffered record-ahead B=1
+command buffer, GDN/PLE state checkpoints, and correctness fixes (MTP H/32,
+readback barriers, draft-KV validity) — plus `d43a8fc`, an FP8 E4M3 QSA KV
+cache that upstream says fits 512K on 32 GB. Run line = the upstream
+benchmark's exact configuration, and the **max speed is the default**: the
+binary's `--spec-k` defaults to **4**, and `--spec-type auto` picks DFlash2
+over MTP whenever `dflash2_meta.json` sits in the model dir — so
+`systemctl start qwen4-vk` gives the 173.9 tok/s DFlash2 K=4 path with no
+flags:
 
 - **Memory** (the fork's own budget table, `ctx=262144`): routed MoE NVFP4
   (group-16 E2M1 + E4M3 scales) 16.88 GiB + per-row FP8 dense/lm_head 2.21 +
