@@ -285,6 +285,12 @@ flags:
   engine, so one implementation covers the strata, llama and vk lanes. Note
   `tok_per_s` here is tokens_out / wall seconds *including prefill*, so it sits
   below an engine's decode-only figure by design.
+- **`prefill_tok_s_approx`** (same two endpoints) is `tokens_in / first_token_seconds`
+  — everything before the first token *is* the prefill, so this is the rate the
+  caller actually experiences, prefix caches included. Two things it is not: a
+  clean engine-side number (it carries framing and queueing), and a *cold* rate
+  (a turn that reuses a cached prefix scores high). Use it to compare lanes at
+  the same context, not to benchmark an engine.
 - **qwen4-vk's own `timings` block** rides on every response: `prompt_per_second`,
   `predicted_per_second`, `cached_tokens` — plus `draft_n` / `draft_n_accepted`
   (the DFlash2 acceptance ratio) **only on non-streaming responses**: the SSE
@@ -306,6 +312,72 @@ flags:
 `/sys/class/drm/card1` for VRAM. On this box **card0 is the R9700** (the 5950X
 CPU swap re-enumerated the bus) and card1 is a 4 GiB card, so its VRAM column is
 nonsense here — and it spawns llama.cpp, which this host does not have.
+
+## Prefill: the `qwen4-vk` lane is 4× slower, and it is the engine (measured 2026-12-11)
+
+The decode headline (173.9 tok/s upstream, ~115 here) is real, but prefill is
+where this fork is far behind. Warm one lane, run every length on it, then swap
+once and repeat — no swap cost inside a block:
+
+| ctx | vk prefill (tok/s) | vk decode | Strata prefill | Strata decode | vk wall | Strata wall |
+| --- | --- | --- | --- | --- | --- | --- |
+| 7.7K | 1174 | 114.6 | 5297 | 84.2 | 8.6 s | 3.9 s |
+| 30.7K | 1307 | 110.7 | 5264 | 70.8 | 25.3 s | 8.1 s |
+| 61.4K | 2039\* | 106.5 | 5435 | 63.5 | 32.1 s | 15.0 s |
+| 122.7K | 1889\* | 100.4 | 5131\* | 67.0 | 131.5 s | 42.7 s |
+| 134.2K (direct `:8101`) | — | — | 5003 (30684 reused) | 64.9 | — | 22.7 s |
+
+\* inflated: both engines reuse a cached prefix, so the headline rate is
+`prompt_tokens / prefill_seconds` over a prompt that was partly free. The
+**cold, new-token** rate is what matters: **vk 1.05–1.3K tok/s, Strata
+5.0–5.4K tok/s**, flat with context length on both sides.
+
+So the crossover is arithmetic, not taste. With vk at (P,D) = (1200,115) and
+Strata at (5300,85), the vk lane wins only when
+
+```
+n/P_v + g/D_v < n/P_s + g/D_s   →   g/n > 0.21
+```
+
+i.e. **the answer must be longer than ~21 % of the prompt**. A 2K-prompt chat
+turn that generates 500 tokens: yes, vk. An agent turn at 60K context that emits
+500 tokens (g/n = 0.008): no — Strata is ~2× faster end to end, and the gap
+widens with context. Name `qwen4-35b-a3b-ud-q4_k_xl` for long-context work;
+name `qwen4-35b-a3b` for short-prompt, long-answer interactive use.
+
+**Why it is slow — not bandwidth.** During a 57.5K-token prefill the card reads
+`GFX 96–100 %` and `MEM 9–12 %` (amd-smi, sampled every 2 s): the CUs are
+occupied, the memory bus is nearly idle, so prefill is serialized, not
+roofline-limited. The structural facts, straight from `qwen4_vk.cpp` at
+`5300c0d`:
+
+- `static constexpr uint32_t MAX_BATCH = 256` — a prefill is a chain of
+  256-token `forward_batch` calls; every scratch buffer is sized to it.
+- 30 of the 40 layers are GDN (linear attention). `gdn_step.spv` dispatches
+  `gdn_nv * (gdn_dv/64)` = 64 workgroups × 4 waves and the kernel body is
+  `for (uint t = 0; t < pc.B; ++t) { … }` — a **serial fp32 recurrence over the
+  batch** with no tensor cores. A delta-rule state update is inherently
+  sequential in t; parallelising it needs a chunked/associative-scan rewrite.
+- MoE: 256 experts, top-8 → at B=256 each expert sees ~8 tokens, which the
+  engine handles with the matvec shaders (`moe_nvfp4_matvec.spv`,
+  `matvec_fp8.spv`) rather than GEMMs. Decode-shaped kernels are used for
+  prefill.
+- DFlash2 in vk is gated by `prompt.size() <= df_W` (2048), so spec decoding
+  never engages for long-context traffic — `draft=0/0` beyond 2048 tokens. Its
+  decode is still ~100–115 tok/s there, i.e. the decode advantage survives
+  without drafting.
+- `/v1/lab/profile` profiles **decode** steps only (the prefill loop runs
+  before `prof_active` is set), so there is no per-kernel prefill breakdown to
+  chase from the endpoint.
+
+**It is upstream's state of the art, not our configuration.** The fork's own
+README benchmarks 1332 tok/s prefill at 5.6K and 1441 at 16K on this card — we
+measure 1174 at 7.7K and 1307 at 30.7K. Every commit in its optimization ladder
+(`4.4×` on `gdn_step`, `s_lut2` LUTs, the double-buffered B=1 command buffer) is
+decode work; no open issue touches prefill. The fastest prefill ever measured on
+this card is HRX Loom's 5.3–6.2K tok/s (see the watchlist), and stock
+llama.cpp Vulkan does 3.7–3.8K. If prefill ever becomes the bottleneck here, the
+fix is a chunked GDN prefill or a different engine, not a flag.
 
 ## Follow-ups / known unknowns
 
