@@ -185,11 +185,22 @@ in {
           # marked 2 by ./firewall.nix's prerouting chain looks in table 200, and
           # that table's default is the hub.  `Family = "ipv4"` because the hub
           # is an IPv4-only handoff and there is no IPv6 default here at all.
+          #
+          # `Priority` is 210, **not** 200, and the number is a fact about the
+          # tailnet, not about this table. Tailscale installs its inversion rule
+          # (`fwmark 0xffffffff → table 200`) at pref 200; networkd flushes the
+          # pref slots its `.network` files declare on every reconfigure, so
+          # claiming 200 deleted tailscale's rule and tailscaled re-added it ~2
+          # minutes later (`router: somebody (likely systemd-networkd) deleted
+          # ip rules; restoring Tailscale's`, measured 2026-12-12 every ~123 s
+          # with tailnet reachability broken in between). 210 is free; the
+          # *table* stays 200, which is the number `./firewall.nix`'s marks and
+          # `wan-manager`'s `--hub-table` both name.
           routingPolicyRules = [
             {
               FirewallMark = MARK_HUB;
               Table = TABLE_HUB;
-              Priority = 200;
+              Priority = 210;
               Family = "ipv4";
             }
           ];

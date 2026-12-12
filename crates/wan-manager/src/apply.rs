@@ -60,6 +60,10 @@ pub fn ensure_forwarding() -> Vec<String> {
 /// The two rules `machines/gw/networking.nix` declares. Re-adding them is how a
 /// `switch` that fails to load networkd's files does not take the policy with
 /// it; the declarative copy is still the source of truth when it is there.
+/// The prefs match the file's (100, and **210** not 200 — tailscale owns
+/// pref 200 for its inversion rule, and a pref-200 claim here deleted it: see
+/// `10-uplink.network`'s `Priority` comment for the measured 2026-12-12 log).
+/// The tables are still the config's `tunnel_table`/`hub_table`.
 pub fn ensure_policy_rules(cfg: &Config) -> Vec<String> {
     let mut out = Vec::new();
     let Some(text) = run(
@@ -95,7 +99,7 @@ pub fn ensure_policy_rules(cfg: &Config) -> Vec<String> {
             "rule",
             "add",
             "pref",
-            "200",
+            "210",
             "fwmark",
             "2",
             "lookup",
