@@ -73,7 +73,6 @@ members = [
   "hackspace-mcp",
   "llm-hub",
   "llm-node",
-  "magnitude-monitor",
   "moonraker-exporter",
   "netd",
   "network-status",

@@ -105,11 +105,6 @@
     "jenkins"
     "llm"
     "login"
-    "magnitude"
-    # The engine's residency & speed page on services2, kept off `magnitude.int` because
-    # that name is the inference proxy the agent dials — the page is a render loopback on
-    # 127.0.0.1:8214 (`machines/services2/magnitude-monitor.nix`).
-    "magnitude-status"
     "mcp"
     "monster"
     "network-info"
@@ -121,8 +116,7 @@
     "services1-status"
     "services2-status"
     # One name per Strata engine, each `<engine>-<box>`, so the three LAN endpoints read
-    # the same way as `magnitude.int` and `qwen4.int` do: the box is in the name, and a
-    # number is not.  They were `strata`, `strata2` and `strata3` until 2026-12-11 — the
+    # the same way as `qwen4.int` does: the box is in the name, and a number is not.  They were `strata`, `strata2` and `strata3` until 2026-12-11 — the
     # old labels answer nothing now, and `common/llm-endpoints.nix` keys them the same way.
     "strata-aibox"
     "strata-services2"

@@ -30,14 +30,6 @@
     ./status.nix
     ./strata.nix
     ./llm-node.nix
-    # Magnitude, the second engine on this card and the box's inference default since
-    # 2026-12-08: `~/.magnitude` is state, so this module owns the unit, the driver shim and
-    # the network block and nothing else (its header says why that is the whole list).
-    ./magnitude.nix
-    # The residency & speed page for that engine — two units, one timer that reads the
-    # app's loopback API and one that renders the last snapshot (its header explains why
-    # the probe is `leigh-admin` and why the name is not `magnitude.int`).
-    ./magnitude-monitor.nix
 
     ./configuration.nix
     ./hardware-configuration.nix

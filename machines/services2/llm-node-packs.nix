@@ -26,58 +26,41 @@
 # `./llm-node.nix` supplies the commands.
 {
   # Menu order is the order a person reads the page in; the join is by id, never by order.
-  # `qwen4-35b-a3b-balanced` leads because it is the boot pack since 2026-12-08: the quality
-  # row, taken after Compact's 3.69 % "changes a sure word" produced agent turns that thought
-  # for 377 s and looped. It decodes 2.4x slower (measured below), and that is the trade that
-  # was asked for: slow and correct over fast and brain-damaged.
+  # `qwen3.8-flash-next-q2_0` leads because it is what boot loads since 2026-12-12 — the 180B at
+  # 2-bit with the whole 262144 window, ensured at every activation by `systemd.services.llm-node-warm`
+  # in `./llm-node.nix`. `qwen4-35b-a3b-balanced` is the quality row and is one `ensure` away; it held
+  # the boot flag from 2026-12-08 until the second engine on this card was removed.
   order = [
-    # The box's inference default since 2026-12-08: a different engine (Magnitude) with its
-    # own unit, not one of the three packs the node runs itself. It leads because it is what
-    # boot starts and what pi is on.
-    "qwen4-35b-a3b-nvfp4"
+    "qwen3.8-flash-next-q2_0"
     "qwen4-35b-a3b-balanced"
     "qwen3.8-flash-next-coder-iq1m"
-    "qwen3.8-flash-next-q2_0"
     "inkling-2-mini"
   ];
 
   packs = {
-    # **Magnitude, and the only pack here that is a unit.** `./llm-node.nix` renders it with
-    # `unit = "magnitude.service"` and no argv (the controller's own words for that field: "a
-    # pack provided by a unit is handed back, not started — the unit keeps its own user, state
-    # dir, restart policy and conditions"). `./magnitude.nix` owns the unit; this file owns
-    # what the menu says about it.
-    #
-    # The id is the box's name for the row — it is what `llm-node ensure` takes, what the
-    # router's qualified id carries, and what `llm-node packs` prints. **It is not the
-    # engine's model id**: Magnitude names the model after the GGUF it read
-    # (`hf:magnitudedev/…-00001-of-00002.gguf`), and that string is `common/llm-plans.nix`'s
-    # `modelId` for this row — the join key, kept beside the pack id for the reason
-    # `plan.rs::Combo::model_id` states.
-    "qwen4-35b-a3b-nvfp4" = {
-      title = "Qwen4-35B-A3B (NVFP4) — Magnitude, tiers across VRAM, RAM and SSD";
-      default = true;
-      # The unit's start, measured 2026-12-08 (`STRATA.md`): the engine reads ~45 GB from SSD,
-      # compiles/tunes its kernels on the first start after an update, then pins the model —
-      # ~2 min warm, ~4 min after `magnitude update`. A wait, not a promise.
-      loadMs = 180000;
-      log = "/home/leigh-admin/.magnitude/logs/inference.log";
-    };
+    # **There is no NVFP4 row here any more.** Magnitude — the second engine on this card, with its
+    # own unit, its own 45 GB pack and its own `*.int` name — was removed on 2026-12-12. Measured on
+    # the same card the same day (`./STRATA.md`, "Retired engines"): prefill ~1,900 tok/s against
+    # strata's ~640, decode 33.7 tok/s against 41–47, and a served window of 131,072 — under the
+    # 136–153 K prompt tokens this box's own agent sessions run at. One card, one engine, and the one
+    # that stayed is the one that answers the turns.
 
-    # The engine the box boots with, so that pi and the Slack bot — which dial
-    # `strata-services2.int.leighhack.org` directly and have no idea any of this exists — find a model
-    # loaded. `machines/services2/strata.nix` owns its flags; 55 s is that module's measured
-    # time to `ready:`.
+    # Every pack the node can load answers the same name on the same port, because pi and the Slack
+    # bot dial `strata-services2.int.leighhack.org` directly and have no idea any of this exists.
+    # `machines/services2/strata.nix` owns this pack's flags; 55 s is that module's measured time to
+    # `ready:` — the quickest of the four, which is why a boot unit that loads it is a cheap fallback
+    # if the default pack ever fails to come up.
     "qwen3.8-flash-next-coder-iq1m" = {
       title = "Qwen3.8-Flash-Next Coder (IQ1_M)";
-      # No longer the boot pack as of 2026-12-08 (see `qwen4-35b-a3b-balanced` below); still one
-      # `llm-node ensure` away, and still the long-document row.
+      # The box's boot pack until 2026-12-08; still one `llm-node ensure` away, and still the
+      # long-document row.
       default = false;
       loadMs = 55000;
       log = "/var/lib/llm-node/qwen-coder.log";
     };
 
-    # **Qwen4-35B-A3B Balanced — the quality row, and the boot pack since 2026-12-08.**
+    # **Qwen4-35B-A3B Balanced — the quality row.** It was the boot pack from 2026-12-08 to
+    # 2026-12-12; the Q2_0 pack below carries that flag now, and this row is one `ensure` away.
     #
     # Upstream names this the 24 GB pack, and this is a 12 GB card: it runs anyway, because the
     # engine tiers the experts it cannot hold into *pinned host RAM* instead of refusing. Measured
@@ -103,7 +86,8 @@
     # case — and measured its prefill at 255 tok/s, which is this box's 305-310.
     "qwen4-35b-a3b-balanced" = {
       title = "Qwen4-35B-A3B (Balanced) — quality row, experts tiered into RAM";
-      default = true;
+      # Not the boot pack: see `qwen3.8-flash-next-q2_0` below.
+      default = false;
       # Cold start measured 2026-12-08: engine spawn, 18.20 GiB of experts read and tiered
       # (16.8 s of placement), then the 10.7 GiB PLE table locked. `/health` answered at ~2.5
       # min. The bound is a wait, not a promise: it is what `llm-node ensure` allows before it
@@ -151,7 +135,7 @@
     # safety headroom`), so it keeps the hottest 23.49 GiB page-locked and files the rest.
     # `STRATA_RESIDENT_HEADROOM_GIB=1` was measured the same afternoon on the same arm: 24.14
     # GiB pinned, and 29.3–32.7 tok/s — ~15 % faster than the 2 GiB arm's 21.4–30.7. It is not
-    # deployed, because this is the box that also runs the observability stack and Magnitude, and
+    # deployed, because this is the box that also runs the observability stack, and
     # 1 GiB of slack above a 23.5 GiB page-locked arena on 30.7 GiB of RAM is a margin the OOM
     # killer eats first; the `1` arm is one env line to re-measure if that ever stops being true.
     # `4` and `8` were attempted and never loaded (`h4.log`/`h8.log` are a serve-layer usage
@@ -165,9 +149,12 @@
     # card (4,754 slots, 6.12 GiB) and lost the arena (20.98 GiB pinned, file tier 4.5 GiB, 0.1
     # GiB of page cache left) and the run (20.2–24.8 tok/s); `q4_0` keeps more experts in RAM
     # and reads fewer blobs off the disk. See `STRATA.md` for both arms' lines.
+    # **The box's inference default since 2026-12-12, and the pack `llm-node-warm.service` ensures at
+    # every boot.** Exactly one pack may carry `default = true`; the assertion beside the unit in
+    # `./llm-node.nix` refuses a box that declares two, because the unit's `ExecStart` names one id.
     "qwen3.8-flash-next-q2_0" = {
       title = "Qwen3.8-Flash-Next (Q2_0, 180B) — the full model at 2-bit, experts on the NVMe";
-      default = false;
+      default = true;
       # `ready:` **77 s** after the serve layer spawned the engine, measured on this config
       # through the router's own ssh shape (2026-12-10: `ensure` answers `"loaded"` at +6 s,
       # `/health` 200 at +77 s). The bound is not that number: allocating 23.5–24.5 GiB of

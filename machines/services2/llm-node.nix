@@ -6,6 +6,13 @@
 # in VRAM with **1,814 MiB** of the 11.7 GiB left. There is no configuration in which both
 # are resident, so "offer both" means "move the card", and moving it is this module.
 #
+# **Amended 2026-12-12: the second engine on this card is gone.** Magnitude (`./magnitude.nix`,
+# `./magnitude-monitor.nix`, `crates/magnitude-monitor`) is removed, and until then it was the only
+# unit with `wantedBy = multi-user.target`, so boot loaded a model because of a module that was not
+# this one. `systemd.services.llm-node-warm`, below, is now the unit that loads a pack at boot, and
+# `./llm-node-packs.nix`'s `default = true` row is the pack it names. The head-to-head numbers that
+# made the decision are in `machines/services2/STRATA.md`, "Retired engines".
+#
 # ## What is *not* changed, and that is the point
 #
 # `./strata.nix` and its `strata.service` are untouched: still root, still its own state
@@ -483,27 +490,18 @@
     }
   );
 
+  # **Which pack boot loads.** Read off `./llm-node-packs.nix` rather than written again here:
+  # the unit below and the pack table are one fact, and a unit whose `ExecStart` names an id the
+  # table does not have is the failure the assertion in `config` refuses.
+  defaultPackIds = builtins.attrNames (lib.filterAttrs (id: p: p.default) P);
+  defaultPackId = builtins.head defaultPackIds;
+
   # The four packs, in the one form `crates/llm-node` reads. The Coder pack names a **unit**;
-  # the other two name a command the node owns. `loadMs` is the measured cold cost, shown to
+  # the other three name a command the node owns. `loadMs` is the measured cold cost, shown to
   # whoever is choosing a row and never used to choose one for them.
   packsJson = pkgs.writeText "llm-node-packs.json" (
     builtins.toJSON {
       packs = [
-        {
-          # **Magnitude, and the one pack here that is a unit and not an argv.** The
-          # controller's `unit` field exists for exactly this ("a pack provided by a unit is
-          # handed back, not started: the unit keeps its own user, state dir, restart policy
-          # and conditions"), which is what `./magnitude.nix` is — a service with its own
-          # user and its own driver shim, not a process this controller owns. `argv` is
-          # empty on purpose; the id is the engine's own model id, which is also the join key
-          # `common/llm-plans.nix` carries.
-          id = "qwen4-35b-a3b-nvfp4";
-          unit = "magnitude.service";
-          # No `stopUnits`: this pack *is* the unit, so stopping it before starting it would
-          # be the one row that unloads itself.
-          log = P."qwen4-35b-a3b-nvfp4".log;
-          loadMs = P."qwen4-35b-a3b-nvfp4".loadMs;
-        }
         {
           id = "qwen4-35b-a3b-balanced";
           argv = [
@@ -517,14 +515,12 @@
             "--port"
             "8080"
           ];
+          # One card, one model on it. `strata.service` is the Coder pack's unit and
+          # `Restart = always` is why the *unit* has to be stopped rather than the process
+          # killed: a killed engine is restarted by init mid-switch. (Until 2026-12-12 this
+          # list also named `magnitude.service`, the second engine on the card.)
           stopUnits = [
             "strata.service"
-            # The other engine on this card (`./magnitude.nix`): one GPU cannot hold two
-            # models, and the failure of trying is a CUDA out-of-memory that reads as a bad
-            # pack. The controller stops a declared unit before it starts its own child, and
-            # Magnitude is the pack that is *provided by* a unit, so the two directions use
-            # the same mechanism from opposite sides.
-            "magnitude.service"
           ];
           # The same two switches the Compact row carries, for the same reasons: the request line
           # is this row's permanent record (`cached` vs `read` is whether a turn paid a prefill),
@@ -562,12 +558,9 @@
             "--port"
             "8080"
           ];
-          # One card, one model on it: the two units that occupy it are the Coder pack's and
-          # Magnitude's, and `Restart = always` on the first is why the *unit* has to be stopped
-          # rather than the process killed. The same pair as the Qwen4 row, from the same reason.
+          # The same rule as the Qwen4 row: stop the unit, do not kill the process.
           stopUnits = [
             "strata.service"
-            "magnitude.service"
           ];
           log = q20.log;
           loadMs = q20.loadMs;
@@ -590,12 +583,6 @@
           # move: killing the engine process would have systemd start it again mid-switch.
           stopUnits = [
             "strata.service"
-            # The other engine on this card (`./magnitude.nix`): one GPU cannot hold two
-            # models, and the failure of trying is a CUDA out-of-memory that reads as a bad
-            # pack. The controller stops a declared unit before it starts its own child, and
-            # Magnitude is the pack that is *provided by* a unit, so the two directions use
-            # the same mechanism from opposite sides.
-            "magnitude.service"
           ];
           log = ink.log;
           loadMs = ink.loadMs;
@@ -682,6 +669,13 @@ in {
         message = "common/llm-plans.nix disagrees with this box's ./llm-node-packs.nix, the machine table or the front door; the throw names the row.";
       }
       {
+        # One boot unit, one `ExecStart`, one pack id. Two packs marked `default = true` would
+        # make `defaultPackId` a coin flip at build time and nobody would notice until a reboot
+        # loaded the wrong model.
+        assertion = lib.length defaultPackIds == 1;
+        message = "machines/services2/llm-node-packs.nix must mark exactly one pack default = true; llm-node-warm.service loads the one it finds, and it found ${builtins.toString defaultPackIds}.";
+      }
+      {
         # Both packs answer the same name on the same port, which is what lets the front
         # door's `strata-services2.int` row serve either without knowing anything was swapped. That is
         # only true while `./strata.nix` still binds this address and port.
@@ -689,6 +683,33 @@ in {
         message = "infra.llmNode hardcodes the Coder engine's 10.3.1.21:8080 (the address the front door's strata-services2.int row proxies to); if services2 moved, the Inkling config above must move with it.";
       }
     ];
+
+    # **The boot unit `crates/llm-node`'s own header describes but the flake never declared.**
+    # Until 2026-12-12 the card came up loaded because a *different* module — `./magnitude.nix` —
+    # had `wantedBy = multi-user.target` and its own model download. With that engine removed there
+    # was no unit at all, and a reboot left the box with nothing on the card: `llm-node status`
+    # reporting `"loaded": null`, `strata-services2.int` 502, and pi falling back to a remote
+    # endpoint nobody chose.
+    #
+    # `Type = oneshot` with `RemainAfterExit`: `llm-node ensure` forks the serve parent and exits,
+    # so the unit's own process is short but its cgroup still holds the engine. `RemainAfterExit`
+    # is what stops systemd killing that cgroup the moment `ensure` returns — the whole engine would
+    # die with a unit that "finished". `TimeoutStartSec` has to be above the pack's `loadMs`
+    # (Q2_0: 240 s, page-locking 23.5 GiB of complement on a 30 GiB box); the 120 s default would
+    # kill a load that was simply still working.
+    systemd.services.llm-node-warm = {
+      description = "Load services2's default pack on the RTX 3060 at boot";
+      after = ["network-online.target"];
+      wants = ["network-online.target"];
+      wantedBy = ["multi-user.target"];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        StateDirectory = "llm-node";
+        TimeoutStartSec = 360;
+        ExecStart = "${cfg.package}/bin/llm-node ensure ${defaultPackId} --packs /etc/llm-node/packs.json --state /var/lib/llm-node/state.json";
+      };
+    };
 
     environment.systemPackages = [cfg.package];
 

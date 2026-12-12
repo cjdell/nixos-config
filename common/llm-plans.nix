@@ -36,10 +36,11 @@
 # Parking a row does **not** stop the box serving its pack. Each box's engine still answers
 # `/v1/models` for whatever it is resident on, so a displaced pack lands on the menu's *unplanned*
 # half as `state: "unplanned — offered by no row, not routable"` — §8's outer join refusing to
-# under-report. Measured on the live router after this deploy: `services2-magnitude/hf:…` and
-# `services4/qwen4-35b-a3b-iq1s` are listed that way today, and `aibox/qwen4-35b-a3b-ultra` joins
-# them the day aibox's card is on its boot pack (it was on the 125B when asked, so it was not
-# reported). `docs/llm-hub.md` §8 carries the client-visible consequence. Two guards moved with the
+# under-report. Measured on the live router after that deploy: `services2-magnitude/hf:…` and
+# `services4/qwen4-35b-a3b-iq1s` were listed that way; the Magnitude engine was removed on
+# 2026-12-12, so its card is no longer probed at all, and `aibox/qwen4-35b-a3b-ultra` joins the
+# unplanned half the day aibox's card is back on its boot pack (it was on the 125B when asked, so
+# it was not reported). `docs/llm-hub.md` §8 carries the client-visible consequence. Two guards moved with the
 # rows, because both read this table rather than a copy: `common/night-audit-questions.nix`'s
 # `modelKey` had to name a surviving row (its own check refuses a key `order` does not carry), and
 # `common/night-warden-rules.nix`'s `llm/undeclared` rule is now emitted only for a box with a row,
@@ -97,8 +98,8 @@ let
   combos = {
     # ── services2, the RTX 3060 ─────────────────────────────────────────────────────────
     #
-    # The box's controller still declares five packs (`machines/services2/llm-node-packs.nix`:
-    # the NVFP4 Magnitude row, Inkling's SQ-10, the 1-bit Coder pack, Balanced and this one),
+    # The box's controller still declares four packs (`machines/services2/llm-node-packs.nix`:
+    # Inkling's SQ-10, the 1-bit Coder pack, Balanced and this one),
     # and `llm-node ensure` can still move the card to any of them — only one of them is on the
     # menu as of 2026-12-10. That is not the box's shape changing: two of the fleet's boxes are
     # switchable, and for the same reason — one card, packs that each want all of it. services2's

@@ -305,58 +305,6 @@ in {
     # would 401 every request rather than open anything.  The engine's own
     # `allowed_hosts` (machines/aibox/strata.nix) lists this name, because nginx
     # forwards the client's Host header upstream.
-    # Magnitude, the second engine on services2's one card (`machines/services2/magnitude.nix`),
-    # and the row this box's inference default is served under since 2026-12-08.
-    #
-    # The port is the app's own (`magnitude serve` listens on 10100; `/inference/v1` is the
-    # OpenAI dialect, `/inference/anthropic` the Anthropic one). The upstream is an address
-    # for the same reason as every other row here.
-    #
-    # `strataBearer` and not a key of its own: with `network.enabled` Magnitude requires a
-    # Bearer, and the key this row injects is the fleet's one engine key — the app's
-    # `~/.magnitude/config.json` is set to the same secret at start. A second key here would
-    # 401 every request through the door and read as a dead engine. The app's
-    # `network.allowedHosts` names this Host, because nginx forwards the client's Host header.
-    #
-    # Timeouts are the row: a 150K-token prompt is a 216 s read before the first token
-    # (measured), and SSE must not be buffered or the read never arrives.
-    "magnitude.int.leighhack.org" = {
-      # **The path is part of the upstream, and it is not decoration.** Magnitude serves its
-      # OpenAI dialect at `/inference/v1` — its `/v1/models` is the app's landing page and
-      # answers 403 (`{"error": …}`, measured 2026-12-08). nginx replaces the matched prefix
-      # when `proxy_pass` has a URI, so `location /` + `proxy_pass http://host:10100/inference/`
-      # turns the `/v1/…` every client here speaks into Magnitude's `/inference/v1/…`, once,
-      # for the router, the hub, pi and a human with curl alike. The trailing slash is what
-      # makes it a replacement rather than an append.
-      upstream = "http://${hosts.services2}:10100/inference/";
-      bodySize = "1024M";
-      timeouts = "3600s";
-      proxyBuffering = false;
-      strataBearer = true;
-      note = ''
-        Magnitude 0.3.24 (pinned since 2026-12-10) serving Qwen4-35B-A3B NVFP4; `/props` is a
-        403 on this engine, so the window and the thinking flag come from `/v1/models`
-        (`context_length`, `reasoning.default_enabled`). Read `machines/services2/magnitude.nix`
-        before touching the unit: the driver shim in it is what keeps the engine on the GPU instead of
-        silently on the CPU.'';
-    };
-
-    # The Magnitude residency & speed page (`machines/services2/magnitude-monitor.nix`) — the
-    # second `*.int` name of rule 14, kept off `magnitude.int` above because that one is the
-    # inference proxy the agent dials and this one is a render loopback on 127.0.0.1:8214.
-    #
-    # `strataBearer` is off because the monitor holds no key and serves no engine API: it
-    # reads the instance token from `/proc/<pid>/environ` on the box at ask time and prints
-    # nothing secret, so the door forwards no credential and a default `lan` ACL is the row.
-    "magnitude-status.int.leighhack.org" = {
-      upstream = "http://${hosts.services2}:8214";
-      note = ''
-        Expert-bank residency (host/device slots, `diskBytes`) and per-request decode with the
-        SSD-bytes-per-token column that answers whether a request reached the drive at all; the
-        number that settled the "is RAM actually being used" question. Rendered from a timer's
-        read, so each block carries the minute it was asked.'';
-    };
-
     "strata-aibox.int.leighhack.org" = {
       upstream = "http://${hosts.aibox}:8080";
       bodySize = "1024M";
