@@ -230,12 +230,14 @@
   # the engine does not know is dropped with a log line rather than an exit 2 — which is why
   # `--max-ctx` lives in `args` (a `STRATA_BUILD_FLAGS` name) and the drafter does not.
   #
-  # `--max-ctx 262144` is the measured ceiling on this card, and the reason is `qwen4_mtp_mode =
-  # "off"` below — the earlier 65536 here was **the drafter's wall, not the card's**. With MTP on,
-  # 131072 died at `MTP init: cudaMalloc (MTP scratch + KV): out of memory` and a 28k prompt at
-  # `gdn_run(conv): out of memory`; with it off the 640 MiB floor leaves room for the int8 KV, and
-  # 216,826 prompt tokens answer with a 4,000-token completion (./llm-node-packs.nix, and
-  # `machines/services2/STRATA.md` for the bisect).
+  # `--max-ctx 262144` is the measured ceiling on this card, and it was measured with the drafter off: the
+  # earlier 65536 here was the drafter's wall, not the card's. With MTP on at the engine's own floor, 131072 died
+  # at `MTP init: cudaMalloc (MTP scratch + KV): out of memory` and a 28k prompt at `gdn_run(conv): out of memory`;
+  # with the drafter off the reserve leaves room for the int8 KV, and 216,826 prompt tokens answer with a 4,000-token
+  # completion (./llm-node-packs.nix, and `machines/services2/STRATA.md` for the bisect). The reserve in the args
+  # below is what buys that room, and it is a dial rather than a fact about the card: 384 MiB measured faster than
+  # the 640 MiB default on 2026-12-12, and arming the drafter takes that floor back — 1439 MiB printed on this
+  # box — which is why the drafter and this window cannot both be on the row.
   # One builder, two tiers. `pack`, `maxCtx`, `modelName` and `log` are the only things that
   # differ between Compact and Balanced; everything else below is the measured argument for the
   # *engine and the card*, and a second copy of it would be two engines with the same name and
@@ -266,6 +268,20 @@
           # tokens when the answer asked for is 48 long, because the fault is in the decode path.
           "--kv"
           "int8"
+          # **`--vram-reserve 384` is the one dial on this row that moved decode.** The engine's own floor is
+          # 640 MiB (`q4_main.cpp:102`) and writing a smaller one is the documented override ("An explicit
+          # --vram-reserve is the person's and is left as given", `q4_main.cpp:459`). It is honoured: with it the
+          # start line reads `q4lite tier: 8166 of 18640 MiB of experts on the card (41.0 %), floor 384 MiB`,
+          # without it `7910 of 18640 MiB ... floor 640 MiB`. Measured 2026-12-12, one switch per arm, four reps
+          # each, same pack and engine: a 900-token generation ran **43.2 / 45.4 / 47.3 / 46.2 tok/s** at 384
+          # against **28.9 / 30.9 / 30.6 / 29.9** at 640, while the harness's 200-token decode stayed in the box's
+          # usual spread either way (22.7-25.7 against 23.3-25.7). The gain is in long generations, which is what
+          # an agent turn is. It is not free: that 384 MiB is where the elastic KV and the forward graphs go when
+          # they grow, so a load that dies at long context is this line's failure mode, not the pack's.
+          # Re-verify after a switch with:
+          #   grep -a 'q4lite tier:' /var/lib/llm-node/qwen4-balanced.log | tail -1
+          "--vram-reserve"
+          "384"
         ];
         # **No `sampling` block, and that is the fix: the model card's table now has a key for
         # this row's `arch`, and it is per thinking state — which a static block cannot be.** The
@@ -318,19 +334,30 @@
         ];
         api_key = apiKey;
         lib_dirs = ["/run/opengl-driver/lib"];
-        # **The drafter is off, deliberately, and it is the whole reason the row reaches 262144.**
-        # `MTP: weights 203 MiB, experts 254 MiB, scratch + KV 309 MiB` is ~0.75 GiB the drafter
-        # claims, and the reserve floor is `1000 MiB` with it versus `640 MiB` without -- ~1.4 GiB,
-        # which is the difference between a 65536 cap and a 262144 one. What it bought, measured
-        # through the serve layer's own `timings` on the two arms of the same day:
-        #   MTP on  (65536, int8): draft_n 0, draft_n_accepted 0, decode 68.2 / 67.6 t/s
-        #   MTP off (262144, int8):                                     decode ~63-68 t/s
-        # The drafter accepted **zero drafts**, so it was paying 0.75 GiB of a 11.7 GiB card for no
-        # measurable decode gain -- and `"off"` is written out rather than leaving `qwen4_mtp`
-        # unset, so a serve-layer default change cannot silently re-arm it.
+        # **The drafter is off, and this time that is a measurement, not an inheritance.** Three arms, one box,
+        # one switch each, four reps each (2026-12-12), same pack, same engine pin, same 900-token generation:
+        #   drafter on  -- draft 381/801 accepted, decode **13.1 / 13.8 / 13.7 / 14.8 tok/s**
+        #   drafter off -- draft 0/0,                decode **45.3 / 48.9 / 47.0 / 46.3 tok/s**
+        # The mechanism is in the tier line, not in the drafter's quality. Giving the engine a drafter makes it
+        # take back its reserve floor (`q4_mtp_reserve.hpp`: reserve = scratch + KV + weights 203 + experts 254 +
+        # graphs 350 + margin 143, **never below 1000**, and at `--max-ctx 262144` the arena term alone is 489 MiB,
+        # so the floor printed on this box was **1439 MiB**), and the experts give up a GiB to pay for it:
+        # `7112 of 18640 MiB of experts on the card (36.4 %)` with the drafter, `8166 ... (41.0 %)` without. On a
+        # card whose decode is already the PCIe link (the 2026-12-08 section of ./STRATA.md), trading expert
+        # residency for drafts goes the wrong way: the drafts arrived, 47 % of them were accepted, and the box
+        # still ran three times slower. Upstream's own lane table puts the 3060 at 1.08-1.12x, the smallest of the
+        # three cards it measured, and its #8080 measured MTP-on making a 12 GB CUDA card 15-55 % slower.
         #
-        # The pack's `mtpFile` stays pinned and sha256-verified in ./llm-node-packs.nix because it is part
-        # of the published pack on disk; nothing starts it.
+        # **How the drafter would have to be armed, for whoever tries it again:** through this key, never through
+        # `args`. Measured the same day: writing `--mtp <file> --spec 2` into `args` produced a child argv with
+        # neither, because `serve/qwen4_kind.py`'s `draft_layer_off(cfg)` is authoritative over the arguments and
+        # strips `--mtp --spec --spec-min-p --batch-mtp` whenever the mode word is `off`, whatever the person
+        # wrote. The strata branch appends the flags itself (`qwen4_kind.py:545-550`) when the key is present and
+        # the mode is not `off`: STRATA_BUILD_FLAGS["mtp"] + STRATA_SPEC_ARGS = `--mtp FILE --spec 2`.
+        # Read an arm back from the argv and from a response's `timings` (`draft_n` / `draft_n_accepted`), never
+        # from the start banner:
+        #   sudo tr '\0' '\n' < /proc/$(pgrep -f bin/strata-q4-lite | head -1)/cmdline | grep -E '^--'
+        qwen4_mtp = "${pack.packDir}/${pack.mtpFile}";
         qwen4_mtp_mode = "off";
         env.CUDA_VISIBLE_DEVICES = "0";
         # `--parallel` is NOT passed: `STRATA_BUILD_FLAG_READY["parallel"]` is False at this pin,

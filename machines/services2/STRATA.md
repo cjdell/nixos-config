@@ -827,7 +827,7 @@ So the row costs **~21 GiB of the box's 30.7 GiB of RAM** (6 GiB left free) and 
 
 | | Compact | Balanced |
 | --- | ---: | ---: |
-| decode | 63-68 tok/s | **26.5-28.5 tok/s** |
+| decode | 63-68 tok/s | **26.5-28.5 tok/s** — that is the 200-token probe; a 900-token turn on the same row reads 43-47 once the reserve is 384 MiB, and the drafter section below has the arms |
 | prefill | ~1,100 tok/s | **305-310 tok/s** |
 | 25 K-token prompt, end to end | ~23 s | **82 s** |
 | RAM | ~14 GiB | ~24 GiB |
@@ -840,7 +840,7 @@ That last row is why the row exists. A 12 GB 3060 owner on the tracker measured 
 
 **Wiring, and what is one fact where.** `./llm-node-packs.nix` declares the pack (pack file, PLE, tokenizer, the three `sha256` pins from `SHA256SUMS.txt`, `loadMs`), `./llm-node.nix` renders its argv from the *same* builder as Compact's (`qwen4ConfigFor`, so the engine flags cannot drift between the two tiers) and sets its `env` — the same `STRATA_REQUEST_LINES`/`STRATA_DEBUG`/`STRATA_CARD_WINS_GREEDY` as Compact, because the card-wins switch matters most on the row an agent runs on. `common/llm-plans.nix` gives the hub a row, so `services2/qwen4-35b-a3b-balanced` appears in the menu and can be switched to through the router. **Balanced is `default = true`** — `llm-node-warm` ensures it at boot — and the Coder pack, which held that flag, is now explicitly `false`.
 
-**Re-verify with** (on services2): `sudo /run/current-system/sw/bin/llm-node status` (the loaded row), `sudo grep -E 'tier:|experts:|PLE table|ready:' /var/lib/llm-node/qwen4-balanced.log | tail -5`, and a request through `10.3.1.21:8080` whose `completion_tokens / duration` lands near 27 tok/s.
+**Re-verify with** (on services2): `sudo /run/current-system/sw/bin/llm-node status` (the loaded row), `sudo grep -E 'tier:|experts:|PLE table|ready:' /var/lib/llm-node/qwen4-balanced.log | tail -5`, and a request through `10.3.1.21:8080` whose `completion_tokens / duration` lands near 27 tok/s — that figure is the **200-token** probe; a 900-token turn on the same row reads 43-47 tok/s once the reserve is 384, and the section two down has the arms.
 
 ## Balanced on a 12 GiB card sits on the link's ceiling, and the two knobs that look like they would move it do not (measured 2026-12-08)
 
@@ -855,6 +855,28 @@ A published benchmark put Qwen4-35B-A3B at **77 tok/s on an RTX 3060 with 12 GB 
 **There is no 4-bit tier to download.** The published packs are exactly three — Compact 11.49 GB, Balanced 22.64 GB, Ultra 28.08 GB — so a 4-bit Balanced would be our own quantization of the GGUF, with no upstream quality table behind it, for an estimated +10-15 % on a number the operator has already accepted at 27 tok/s for correctness. Decline it unless the box changes.
 
 **Re-verify with** (on services2): `nvidia-smi --query-gpu=pcie.link.gen.current,pcie.link.gen.max,pcie.link.width.current --format=csv`, then `sudo grep -a 'usage tracking\|q4lite tier:' /var/lib/llm-node/qwen4-balanced.log | tail -3`.
+
+## The MTP drafter was armed, measured, and switched off again; the reserve is the dial (measured 2026-12-12, deployed)
+
+Speculative decoding is the lever the link arithmetic above seems to demand: if decode is the cost of moving expert bytes over PCIe, then several tokens per expert crossing should be a win. On this row it is not, and the reason is that the drafter is not free — it is paid for in the same expert cache the link is already starving.
+
+Three arms on one box, one switch each, four reps each, same pack, same engine pin (`7f7dda38`, 0.1.75.2), same `--max-ctx 262144 --kv int8`, same 900-token generation:
+
+| arm | `--vram-reserve` | experts on the card | drafts offered/accepted | decode |
+| --- | ---: | ---: | ---: | ---: |
+| drafter on | (raised to 1439 MiB by the engine) | 7112 MiB (36.4 %) | 801 / 381 | **13.1 / 13.8 / 13.7 / 14.8 tok/s** |
+| drafter off | 384 | 8166 MiB (41.0 %) | 0 / 0 | **45.3 / 48.9 / 47.0 / 46.3 tok/s** |
+| drafter off | 640 (the engine's default) | 7910 MiB (41.3 %) | 0 / 0 | **28.9 / 30.9 / 30.6 / 29.9 tok/s** |
+
+The drafts were dispatched and nearly half of them were accepted, so this is not the upstream `draft_n: 0` non-dispatch bug ([Niko1221/Strata#7946]) — the drafter worked and the box still ran three times slower. `q4_mtp_reserve.hpp` explains the bill: with a drafter the reserve is `scratch + KV + weights 203 + experts 254 + graphs 350 + margin 143`, **never below 1000 MiB**, and the arena term grows 0.001374 MiB per context token above 8192, so at 262144 the floor the engine printed was **1439 MiB** — a GiB of expert cache handed to a 946 MiB drafter. On a card whose decode is already the link, that is a trade in the wrong direction. Upstream's own lane table agrees on the size of the prize: `STRATA_SPEC_ARGS` records A6000 Compact 1.35x, R9700 1.59x and **RTX 3060 1.08-1.12x**, the smallest of the three, and [#8080] measured MTP-on making a 12 GB CUDA card **15-55 % slower**.
+
+**The reserve, on the other hand, is a real dial and it is now set to 384.** `q4_main.cpp:102` defaults it to 640 MiB, `q4_main.cpp:459` says "An explicit `--vram-reserve` is the person's and is left as given", and the tier line reads the difference directly: `8166 of 18640 MiB of experts on the card (41.0 %), floor 384 MiB` against `7910 ... floor 640 MiB`. Twenty-five extra expert slots bought +50 % on a long generation (43-47 against 29-31) and nothing on a short one — the harness's 200-token decode stayed at 22.7-25.7 either side, which is the spread this file has always quoted. So the decode number in the table above is not one number: it is a 200-token probe at 23-26 and a 900-token turn at 43-47, and the second is the one an agent turn actually spends its time in. Long enough to matter, and long enough to be worth stating which probe produced it.
+
+Two things this did not break, both checked after the switch: the 262144 window still answers a long read (the needle at `prompt_n=119,574` returned **2/2** records at 384 tok/s, and an earlier 183,957-token request in the same generation finished `done: 65 tokens in 538 s` with the KV growing to 180,480 cells, `0 chunks from free card memory, 20 taken from the experts`); and the card still has room at the end of a load (`nvidia-smi` 11651 used / 280 free at the top of a 180k-token read).
+
+**How to arm the drafter if anyone tries again** — one trap, measured the same day: writing `--mtp <file> --spec 2` into the config's `args` does nothing, because `serve/qwen4_kind.py`'s `draft_layer_off(cfg)` is authoritative over the arguments and strips `--mtp --spec --spec-min-p --batch-mtp` whenever `qwen4_mtp_mode` is `off`, whatever the person wrote. The sidecar key is the only route: `qwen4_mtp` = the path, mode anything but `off`, and the strata branch appends `STRATA_BUILD_FLAGS["mtp"]` + `STRATA_SPEC_ARGS` itself. `--draft-conf`, `--expert-cache` and `--lookup-max-t` are not in `STRATA_SERVE_FLAGS` at all, so they cannot reach the child by writing them into `args` either.
+
+**Re-verify with** (on services2): `sudo tr '\0' '\n' < /proc/$(sudo pgrep -f bin/strata-q4-lite | head -1)/cmdline | grep -E '^--'` (must show `--vram-reserve 384` and no `--mtp`), `grep -a 'q4lite tier:' /var/lib/llm-node/qwen4-balanced.log | tail -1` (the floor and the on-card MiB), and the two probes: `python3 machines/services2/strata-tune/strata-bench.py http://10.3.1.21:8080` for the short arm and `python3 machines/services2/strata-tune/strata-needle.py http://10.3.1.21:8080 130000` for the long one.
 
 ## Magnitude on this card: 4.5× the prefill, the same decode, and a CPU fallback that looks like a slow engine (measured 2026-12-08)
 

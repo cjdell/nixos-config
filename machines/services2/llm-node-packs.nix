@@ -112,8 +112,10 @@
       log = "/var/lib/llm-node/qwen4-balanced.log";
       packDir = "/home/leigh-admin/Models/Qwen4-35B-A3B-Strata";
       packFile = "Qwen4-35B-A3B-Balanced.strata";
-      # The same two files Compact uses: the n-gram lookup table is a property of the model, not
-      # of the tier, and the drafter is pinned because it is part of the published pack on disk.
+      # The n-gram lookup table is a property of the model, not of the tier. The drafter is pinned because it
+      # is part of the published pack on disk; `./llm-node.nix` names it in the run config and leaves
+      # `qwen4_mtp_mode = "off"`, because arming it on this card was measured (2026-12-12) and costs a factor
+      # of three. The pin is here so the arm can be re-run, not because it runs.
       pleFile = "Qwen4-35B-A3B-PLE-Q4.gguf";
       mtpFile = "Qwen4-35B-A3B-MTP.strata";
       tokenizerDir = "tokenizer";
