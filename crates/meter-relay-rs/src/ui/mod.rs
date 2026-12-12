@@ -24,6 +24,14 @@ use web_sys::{EventSource, MessageEvent};
 
 use crate::telemetry::StatusSnapshot;
 
+/// The app's one stylesheet — the hand-written dark theme (CSS vars, panels,
+/// badges) inherited byte-for-byte from the Solid app. `with_static_head(true)`
+/// is the load-bearing flag: manganis bundles it as a hashed `/assets/*` and
+/// the dx CLI injects `<link rel="stylesheet">` into the static index.html —
+/// without this line the dashboard renders as a white page of unstyled text
+/// (live 2026-12-12: the port shipped with no CSS asset at all).
+const _: Asset = asset!("/assets/styles.css", AssetOptions::css().with_static_head(true));
+
 mod chart;
 mod diagnostics;
 mod fmt;
