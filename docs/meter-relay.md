@@ -63,6 +63,22 @@ junk silently swallows the NEXT rule — `.flex` lost `display: flex` and
 no grep for the comment marker finds it (release minifiers strip
 comments; assert on selectors, not comments). And a `-1px` join seam
 means `first.right - second.left === 1`, never `=== 0`.
+The third round exposed the *conditional*-class blind spot: the shell
+toggles `class: if page() == Live { "block" } else { "hidden" }`, and a
+class-name inventory built from `class: "…"` string literals cannot see
+the arms of an `if` — so `.hidden` had no rule and Diagnostics rendered
+*underneath* the still-mounted 1415px Live page. Same miss for
+`flex-1`'s auto-min-size: an unbreakable
+`/dev/serial/by-id/usb-FTDI…-if00-port0` token pinned the page to
+404px on a 390px phone (`min-width: 0; overflow-wrap` fix). Probe
+lessons: `Page.navigate` to the same URL differing only by the **hash**
+does not reload the document (stale CSS survives — use `Page.reload
+ignoreCache`); and a `display:none` page that precedes the visible one
+makes `querySelector('.stats')` measure 0×0 rects — pick the first
+element with `width > 0`. And the scratch instance re-grabs the FTDI
+flock on every restart: after ANY scratch launch, kill it before a
+`nixos-rebuild switch`, or strict startup discovery refuses the meter
+line (`LAST=000` until reaped; relays recover in ~10 s).
 **The allow-list needs both tailnet families:** `TAILSCALE_SUBNET` is the v4
 CGNAT prefix only, and an IPv6-preferred tailnet browser presents the
 `fd7a:115c:a1e0::/48` ULA — without `TAILNET_V6_SUBNET` in the list it 403s
