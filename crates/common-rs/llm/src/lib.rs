@@ -59,6 +59,86 @@ pub struct Model {
     pub loaded: Option<bool>,
 }
 
+/// The engine's own throughput report. Strata's serve layer answers `/metrics` with
+/// `engine`, `live` (the request in flight, null when the card is idle) and a `requests`
+/// list of the turns it has actually served, each with its own `time`, `duration_s`,
+/// `prompt_ms`/`prompt_read` and `decode_ms`/`decode_tok_s`.
+///
+/// This is the only place in the fleet where "how fast is this model here" is a fact a
+/// running process can answer rather than a number someone typed into a table, so the hub
+/// asks it on the same timer it asks the model list on (AGENTS.md rule 31) and stamps the
+/// turn's own instant on the answer.
+pub fn metrics_url(root: &str) -> String {
+    format!("{}/metrics", root.trim_end_matches('/'))
+}
+
+/// One served turn, as the engine measured it. Every field is `Option` because a
+/// dialect that answers `/metrics` with a different shape is a real case, and "we could
+/// not read it" must not be rendered as "this card runs at 0 tok/s".
+#[derive(Debug, Clone)]
+pub struct Speed {
+    /// Tokens generated per second of decode, the engine's own `decode_tok_s` when it
+    /// states one, otherwise `output_tokens / decode_ms` recomputed from the same row.
+    pub decode_tok_s: Option<f64>,
+    /// Tokens *read* per second of prefill — `prompt_read / prompt_ms`, not
+    /// `prompt_total / prompt_ms`, because a reused prompt was not read at all.
+    pub prefill_tok_s: Option<f64>,
+    pub prompt_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
+    pub duration_s: Option<f64>,
+    /// Which fields the numbers came out of, verbatim.
+    pub source: String,
+    /// The engine's stamp for the turn measured, not this pass's instant: a card that
+    /// last served a request an hour ago is a different claim from one measured now.
+    pub measured_unix: u64,
+}
+
+/// The most recent turn the engine reported. `requests` is ordered oldest first on every
+/// engine here (measured on services2, services3 and aibox), so the last entry is the
+/// newest; `live` is only populated while a request is in flight, which is why the list
+/// is the half that survives an idle card.
+pub fn speed_from_metrics(body: &str) -> Option<Speed> {
+    let doc = parse(body).ok()?;
+    let requests = doc.get("requests").and_then(|j| j.as_array())?;
+    let r = requests.last()?;
+    let decode = r
+        .get("decode_tok_s")
+        .and_then(|j| j.as_f64())
+        .or_else(|| {
+            let out = r.get("output_tokens").and_then(|j| j.as_u64())? as f64;
+            let ms = r.get("decode_ms").and_then(|j| j.as_f64())?;
+            if ms > 0.0 {
+                Some(out / (ms / 1000.0))
+            } else {
+                None
+            }
+        });
+    let prefill = r
+        .get("prompt_read")
+        .and_then(|j| j.as_u64())
+        .and_then(|read| {
+            let ms = r.get("prompt_ms").and_then(|j| j.as_f64())?;
+            if ms > 0.0 {
+                Some(read as f64 / (ms / 1000.0))
+            } else {
+                None
+            }
+        });
+    let time = r.get("time").and_then(|j| j.as_f64()).unwrap_or(0.0);
+    if decode.is_none() && prefill.is_none() {
+        return None;
+    }
+    Some(Speed {
+        decode_tok_s: decode,
+        prefill_tok_s: prefill,
+        prompt_tokens: r.get("prompt_tokens").and_then(|j| j.as_u64()),
+        output_tokens: r.get("output_tokens").and_then(|j| j.as_u64()),
+        duration_s: r.get("duration_s").and_then(|j| j.as_f64()),
+        source: "GET /metrics requests[-1] decode_tok_s, prompt_read/prompt_ms".to_string(),
+        measured_unix: time.floor() as u64,
+    })
+}
+
 /// What `/props` said about the loaded model. A missing key is `None`, not a default: an
 /// engine with no `modalities` object is not an engine with no vision.
 #[derive(Debug, Clone)]
@@ -751,5 +831,34 @@ mod tests {
         let p = post("curl", "http://127.0.0.1:1/v1/chat/completions", "{}", 2);
         assert_eq!(g.code, p.code, "{g:?} vs {p:?}");
         assert!(p.error.is_some(), "a POST that could not start still says what went wrong");
+    }
+
+    #[test]
+    fn the_metrics_report_reads_the_turn_the_engine_actually_served() {
+        // A real `/metrics` body from services2's 3060 on 2026-12-12, trimmed to the fields
+        // this reader touches. `live` is all null because the card was idle when asked, so the
+        // `requests` list is the only half that answers — which is why the reader does not
+        // depend on `live`.
+        let body = r#"{"engine":{"model":"qwen3.8-flash-next-q2_0"},"live":{"state":"idle","tok_s":null},
+            "requests":[{"id":"7be040c5003a","time":1797101816.37,"duration_s":3.7,"finish":"stop",
+              "prompt_tokens":65,"reused":60,"output_tokens":117,"first_engine_token_s":0.105,
+              "prompt_read":5,"prompt_ms":2429.0,"decode_ms":3595.0,"decode_tok_s":32.5}]}"#;
+        let sp = speed_from_metrics(body).expect("the turn is there");
+        assert_eq!(sp.decode_tok_s, Some(32.5));
+        // 5 tokens read in 2429 ms, not 65: 60 of them were reused from the prompt cache, and
+        // dividing the whole prompt by the prefill time would report a card as fast as its
+        // cache is good.
+        assert!((sp.prefill_tok_s.unwrap() - 2.06).abs() < 0.01, "{:?}", sp.prefill_tok_s);
+        assert_eq!(sp.measured_unix, 1797101816, "the turn's own instant, not the pass's");
+        assert_eq!(metrics_url("https://strata-services2.int.leighhack.org/v1"), "https://strata-services2.int.leighhack.org/v1/metrics");
+    }
+
+    #[test]
+    fn an_engine_with_no_served_turns_reports_nothing_rather_than_zero() {
+        // aibox's engine answers /metrics with an empty list when it has served nothing since
+        // the switch. "0 tok/s" would be a claim about a card nobody has dialled.
+        let body = r#"{"engine":{"model":"Qwen4-35B-A3B-Ultra.strata"},"live":{"state":"idle"},"requests":[]}"#;
+        assert!(speed_from_metrics(body).is_none());
+        assert!(speed_from_metrics("not json at all").is_none());
     }
 }

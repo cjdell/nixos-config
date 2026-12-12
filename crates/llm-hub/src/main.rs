@@ -295,12 +295,12 @@ fn cmd_serve(
                             // that discovers the switch mid-request sees the same named failure.
                             (Some(rt), "/v1/models/load") | (Some(rt), "/models/load") => rt.load(&path, &req),
                             (Some(rt), "/v1/chat/completions") => rt.completion(&path, &req),
-                            _ => handle(&route_name, &path),
+                            _ => handle(&route_name, &path, r.as_deref()),
                         };
                         let _ = reply.send(&mut stream);
                     }
                 } else {
-                    let reply = handle(&route_name, &path);
+                    let reply = handle(&route_name, &path, None);
                     let _ = reply.send(&mut stream);
                 }
             }
@@ -311,9 +311,19 @@ fn cmd_serve(
 
 /// The two routes, both read off the same file: what a person sees and what a check
 /// reads cannot then disagree about what the fleet has.
-fn handle(route: &str, state_path: &str) -> common_web::Reply {
+fn handle(route: &str, state_path: &str, router: Option<&Router>) -> common_web::Reply {
     match route {
-        "/" | "/index.html" => common_web::Reply::html(200, &page::render(&read_hub(state_path))),
+        // The page and the menu are the same join: the rows the router will serve, with the
+        // numbers the engines answered. A hub started without `--route` has no plan file, and
+        // the page says so rather than showing a table of nothing.
+        "/" | "/index.html" => {
+            let hub = read_hub(state_path);
+            let rows: Vec<plan::Row> = match router {
+                Some(rt) => plan::join(&rt.combos, &hub.cards),
+                None => Vec::new(),
+            };
+            common_web::Reply::html(200, &page::render(&hub, &rows))
+        }
         "/state" => match std::fs::read_to_string(state_path) {
             Ok(text) => common_web::Reply::json(200, &text),
             // A 503 rather than `{}`: a check that reads the feed must be able to tell
@@ -482,8 +492,8 @@ mod tests {
         assert_eq!(cards[0].id, "nowhere");
         assert!(cards[0].error.is_some(), "{:?}", cards[0]);
         // And the same file answers both routes.
-        assert_eq!(handle("/state", &state).status, 200);
-        assert_eq!(handle("/", &state).status, 200);
+        assert_eq!(handle("/state", &state, None).status, 200);
+        assert_eq!(handle("/", &state, None).status, 200);
         assert_eq!(cmd_status(&state), 0);
     }
 
@@ -495,16 +505,16 @@ mod tests {
             "{\"generatedUnix\":1000000600,\"cards\":[{\"id\":\"strata\",\"name\":\"services2\",\"note\":\"\",\"baseUrl\":\"https://strata-services2.int/v1\",\"modelsUrl\":\"https://strata-services2.int/v1/models\",\"propsUrl\":\"https://strata-services2.int/props\",\"modelsHttp\":\"200\",\"propsHttp\":\"200\",\"askedUnix\":1000000600,\"keptSinceUnix\":null,\"error\":null,\"models\":[{\"id\":\"m\",\"contextWindow\":262144,\"contextSource\":\"v1/models meta.n_ctx\",\"input\":[\"text\"],\"inputSource\":\"x\",\"reasoning\":true,\"reasoningSource\":\"y\",\"loaded\":null}]}]}",
         )
         .expect("writable");
-        let html = handle("/", &state);
+        let html = handle("/", &state, None);
         assert_eq!(html.status, 200);
         assert!(html.content_type.starts_with("text/html"), "{}", html.content_type);
         assert!(body_of(html).contains("262,144"));
-        let json = handle("/state", &state);
+        let json = handle("/state", &state, None);
         assert_eq!(json.status, 200);
         assert!(body_of(json).contains("\"contextWindow\":262144"));
         // And a route that is neither is a 404, not an empty 200: a page that 200s on a
         // typo is a page a check reads as healthy.
-        assert_eq!(handle("/nope", &state).status, 404);
+        assert_eq!(handle("/nope", &state, None).status, 404);
     }
 
     #[test]
@@ -513,8 +523,8 @@ mod tests {
         // prober has never run looks like a fleet that runs nothing, and a feed that
         // answers 200 `{}` looks the same to a check.
         let missing = "/nonexistent/llm-hub-state.json";
-        assert!(body_of(handle("/", missing)).contains("has not written a state file"));
-        assert_eq!(handle("/state", missing).status, 503);
+        assert!(body_of(handle("/", missing, None)).contains("has not written a state file"));
+        assert_eq!(handle("/state", missing, None).status, 503);
         assert_eq!(cmd_status(missing), 1);
     }
 
@@ -581,6 +591,9 @@ mod tests {
                     via: "strata-services2.int.leighhack.org".to_string(),
                     switchable: true,
                     load_ms: 2000,
+                    params: String::new(),
+                    speed: String::new(),
+                    speed_source: String::new(),
                 },
                 plan::Combo {
                     key: "s2/sole".to_string(),
@@ -594,6 +607,9 @@ mod tests {
                     via: "strata-services2.int.leighhack.org".to_string(),
                     switchable: false,
                     load_ms: 0,
+                    params: String::new(),
+                    speed: String::new(),
+                    speed_source: String::new(),
                 },
                 plan::Combo {
                     key: "s3/sole".to_string(),
@@ -607,6 +623,9 @@ mod tests {
                     via: "strata-services3.int.leighhack.org".to_string(),
                     switchable: false,
                     load_ms: 0,
+                    params: String::new(),
+                    speed: String::new(),
+                    speed_source: String::new(),
                 },
             ],
             queue_depth: 10,
@@ -727,16 +746,16 @@ mod tests {
         // rather than fall back to a documented default context window.
         let state = tmp("health.json");
         std::fs::write(&state, "{\"generatedUnix\":1000000600,\"cards\":[]}").expect("written");
-        let healthy = handle("/health", &state);
+        let healthy = handle("/health", &state, None);
         assert_eq!(healthy.status, 200);
         assert!(body_of(healthy).contains("\"api_key\":false"), "no key here");
-        let props = handle("/props", &state);
+        let props = handle("/props", &state, None);
         assert_eq!(props.status, 404);
         let why = body_of(props);
         assert!(why.contains("meta.n_ctx"), "{why}");
         assert!(why.contains("one loaded model"), "{why}");
         // A typo is still a 404, not a page.
-        assert_eq!(handle("/nope", &state).status, 404);
+        assert_eq!(handle("/nope", &state, None).status, 404);
     }
 
     #[test]

@@ -34,13 +34,18 @@
 use common_json::array;
 use common_json::emit;
 use common_json::null;
+use common_json::number_from_f64;
 use common_json::number_from_int;
 use common_json::object;
 use common_json::parse;
 use common_json::string;
 use common_json::string_array;
 use common_json::Json;
+use common_llm::Speed;
+use common_llm::fetch;
+use common_llm::metrics_url;
 use common_llm::probe;
+use common_llm::speed_from_metrics;
 use common_llm::Model;
 use crate::endpoints::Endpoint;
 
@@ -58,8 +63,14 @@ pub struct Card {
     /// engine says 131072" apart from "we asked the wrong place".
     pub models_url: String,
     pub props_url: String,
+    pub metrics_url: String,
     pub models_http: String,
     pub props_http: String,
+    pub metrics_http: String,
+    /// The last turn this engine actually served, as the engine measured it. `None` means
+    /// it said nothing this pass — an engine with no requests since the switch, a `/metrics`
+    /// that 404s, or an endpoint that never answered at all — which is not "0 tok/s".
+    pub speed: Option<Speed>,
     /// This card's last ask — the whole endpoint's failure when it had one: not the HTTP
     /// status (that is just above) but what the door or the engine actually said.
     pub error: Option<String>,
@@ -149,6 +160,11 @@ pub fn probe_all(
             timeout_s,
         );
         let usable = r.usable();
+        // Through the same door, on the same timer, with the same injected key: the engine's
+        // own throughput report. Asked unconditionally because a card that is down answers
+        // `/metrics` with a door 502, and that status line is worth keeping next to the other
+        // two rather than assuming the route exists.
+        let m = fetch(curl, &metrics_url(&ep.probe_root), timeout_s);
         let old = previous.iter().find(|c| c.id == ep.id);
         let mut card = Card {
             id: r.endpoint_id.clone(),
@@ -157,8 +173,21 @@ pub fn probe_all(
             base_url: ep.base_url.clone(),
             models_url: r.models_url.clone(),
             props_url: r.props_url.clone(),
+            metrics_url: metrics_url(&ep.probe_root),
             models_http: r.models_http.clone(),
             props_http: r.props_http.clone(),
+            metrics_http: m.code.clone(),
+            speed: match speed_from_metrics(&m.body) {
+                Some(sp) => Some(sp),
+                // The ask itself failed, so there is no measurement to keep: carry the
+                // previous pass's, dated by the turn it came from — the same decision
+                // `kept_since_unix` makes for the model list, and for the same reason. An
+                // engine that answered and has served no turns since the switch has *answered*,
+                // and "no turns" is that answer: carrying an old number there would hide a
+                // restart.
+                None if m.error.is_some() => old.and_then(|c| c.speed.clone()),
+                None => None,
+            },
             error: r.error.clone(),
             asked_unix: now,
             kept_since_unix: None,
@@ -320,6 +349,53 @@ fn card_json(c: &Card) -> Json {
         ("propsUrl".to_string(), string(c.props_url.clone())),
         ("modelsHttp".to_string(), string(c.models_http.clone())),
         ("propsHttp".to_string(), string(c.props_http.clone())),
+        ("metricsUrl".to_string(), string(c.metrics_url.clone())),
+        ("metricsHttp".to_string(), string(c.metrics_http.clone())),
+        (
+            "speed".to_string(),
+            match c.speed {
+                Some(ref sp) => object(vec![
+                    (
+                        "decodeTokS".to_string(),
+                        match sp.decode_tok_s {
+                            Some(v) => number_from_f64(v),
+                            None => null(),
+                        },
+                    ),
+                    (
+                        "prefillTokS".to_string(),
+                        match sp.prefill_tok_s {
+                            Some(v) => number_from_f64(v),
+                            None => null(),
+                        },
+                    ),
+                    (
+                        "promptTokens".to_string(),
+                        match sp.prompt_tokens {
+                            Some(v) => number_from_int(v),
+                            None => null(),
+                        },
+                    ),
+                    (
+                        "outputTokens".to_string(),
+                        match sp.output_tokens {
+                            Some(v) => number_from_int(v),
+                            None => null(),
+                        },
+                    ),
+                    (
+                        "durationS".to_string(),
+                        match sp.duration_s {
+                            Some(v) => number_from_f64(v),
+                            None => null(),
+                        },
+                    ),
+                    ("source".to_string(), string(sp.source.clone())),
+                    ("measuredUnix".to_string(), number_from_int(sp.measured_unix)),
+                ]),
+                None => null(),
+            },
+        ),
         ("askedUnix".to_string(), number_from_int(c.asked_unix)),
         ("keptSinceUnix".to_string(), kept),
         ("error".to_string(), err),
@@ -413,8 +489,11 @@ fn card_of(row: &Json) -> Card {
         base_url: text_of(row, "baseUrl"),
         models_url: text_of(row, "modelsUrl"),
         props_url: text_of(row, "propsUrl"),
+        metrics_url: text_of(row, "metricsUrl"),
         models_http: text_of(row, "modelsHttp"),
         props_http: text_of(row, "propsHttp"),
+        metrics_http: text_of(row, "metricsHttp"),
+        speed: speed_of(row),
         error: opt_text_of(row, "error"),
         asked_unix: num_of(row, "askedUnix"),
         kept_since_unix: if kept > 0 { Some(kept) } else { None },
@@ -422,6 +501,24 @@ fn card_of(row: &Json) -> Card {
         context_memory: memory_of(row),
         reasoning_memory: reasoning_memory_of(row),
     }
+}
+
+/// A carried speed, read back from the state file. Every field is an `Option` in the
+/// struct too, so a file written by an older build (no `speed` key) parses as "nothing
+/// measured", not as a crash and not as zero.
+fn speed_of(row: &Json) -> Option<Speed> {
+    let sp = row.get("speed")?;
+    let opt_f = |k: &str| sp.get(k).and_then(|j| j.as_f64());
+    let opt_u = |k: &str| sp.get(k).and_then(|j| j.as_u64());
+    Some(Speed {
+        decode_tok_s: opt_f("decodeTokS"),
+        prefill_tok_s: opt_f("prefillTokS"),
+        prompt_tokens: opt_u("promptTokens"),
+        output_tokens: opt_u("outputTokens"),
+        duration_s: opt_f("durationS"),
+        source: text_of(sp, "source"),
+        measured_unix: opt_u("measuredUnix").unwrap_or(0),
+    })
 }
 
 fn reasoning_memory_of(row: &Json) -> Vec<ReasoningMemory> {
@@ -530,6 +627,9 @@ mod tests {
             props_url: "https://strata-services2.int.leighhack.org/props".to_string(),
             models_http: "200".to_string(),
             props_http: "200".to_string(),
+            metrics_url: "https://x.int/metrics".to_string(),
+            metrics_http: "200".to_string(),
+            speed: None,
             error: None,
             asked_unix: 1000000600,
             kept_since_unix: Some(1000000000),

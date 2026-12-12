@@ -721,6 +721,9 @@ mod tests {
                 via: "x.int.leighhack.org".into(),
                 switchable: true,
                 load_ms: 0,
+                params: String::new(),
+                speed: String::new(),
+                speed_source: String::new(),
             },
             state: "loaded".into(),
             context_window: Some(262144),
@@ -732,6 +735,8 @@ mod tests {
             reasoning_source: String::new(),
             asked_unix: Some(1),
             node_state: None,
+            live_speed: None,
+            live_speed_asked_unix: None,
         }
     }
 

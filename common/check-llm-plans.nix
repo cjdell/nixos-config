@@ -102,6 +102,18 @@ let
     # The id halves must not contain the separator, or the router's single split is
     # ambiguous — the build-time half of the collision rule in plan.rs's header.
     sep = builtins.match ".*/.*" row.box != null || builtins.match ".*/.*" row.pack != null;
+    # Size and expected throughput are declared, not measured: no engine here reports a
+    # parameter count, and a pack's cold-load cost is known before anyone runs it. That is
+    # why llm-plans.nix's header calls these declared fields, and why a row that leaves one
+    # out is a row the menu cannot answer for — the page is the only place a person compares
+    # two cards, and a blank cell there is indistinguishable from a card that is small or fast.
+    missingSize = (row.params or "") == "";
+    missingSpeed = (row.speed or "") == "";
+    missingSpeedSource = (row.speedSource or "") == "";
+    # `loadMs` is what the switch cell prints. A switchable row with no number is not wrong
+    # — it is the one state where the page has to say "switchable, no measured cold load",
+    # which is a promise the reader cannot price.
+    unpricedSwitch = row.switchable && row.loadMs == 0;
   in [
     (
       if !badBox
@@ -151,6 +163,26 @@ let
       if !noKey
       then null
       else ''row `${row.key}` dials `${row.via}` without `strataBearer = true`: the door would inject no engine key, and the router holds none (rule 31). A 401 here reads as a dead engine.''
+    )
+    (
+      if !missingSize
+      then null
+      else ''row `${row.key}` declares no `params`. No engine reports a parameter count, so this table is the only place the size of a model exists; without it the menu cannot compare two cards.''
+    )
+    (
+      if !missingSpeed
+      then null
+      else ''row `${row.key}` declares no `speed`. Throughput is measured once a card has served a turn, but the estimate is what a chooser reads first, and an empty cell reads as "unknown" for a row whose numbers are in a README.''
+    )
+    (
+      if !missingSpeedSource
+      then null
+      else ''row `${row.key}` gives a `speed` without the document that measured it. A number on the hub page is only as good as the sentence naming where it came from.''
+    )
+    (
+      if !unpricedSwitch
+      then null
+      else ''row `${row.key}` is switchable but has no `loadMs`, so the page can promise a switch it cannot price.''
     )
   ];
 

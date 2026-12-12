@@ -46,11 +46,13 @@
 //! writing a context window into the menu, and this file holds none.
 
 use crate::snapshot::Card;
+use common_llm::Speed;
 use crate::snapshot::ContextMemory;
 use crate::snapshot::ReasoningMemory;
 use common_json::Json;
 use common_json::boolean;
 use common_json::null;
+use common_json::number_from_f64;
 use common_json::number_from_int;
 use common_json::object;
 use common_json::string;
@@ -97,6 +99,16 @@ pub struct Combo {
     /// Advisory, for the human choosing: milliseconds to cold-load. **Never** used to
     /// choose.
     pub load_ms: u64,
+    /// Declared, and declared on purpose: no engine here reports a parameter count, so the
+    /// size of a model is one of the facts `common/llm-plans.nix`'s header allows this file
+    /// to carry — a thing a running process cannot answer. Free text, e.g. "180B params,
+    /// 61.9 GiB of pack at 2-bit".
+    pub params: String,
+    /// Declared estimate of this row's throughput, with the doc that measured it. The page
+    /// prints it beside the engine's own measurement of the last turn it served, and the
+    /// two are distinguishable because one names a document and the other names a field.
+    pub speed: String,
+    pub speed_source: String,
 }
 
 /// One menu row, after the join. The declared half is always present; the measured half is
@@ -128,6 +140,14 @@ pub struct Row {
     /// What the box itself said, verbatim from its controller: `loaded`, `idle`, `dead`.
     /// `None` = we have never asked it, which is not the same as `idle`.
     pub node_state: Option<String>,
+    /// The engine's own measurement of the last turn this card served, asked on the same
+    /// pass as the model list (`GET /metrics`). `None` is not zero: it means the engine has
+    /// served nothing since the switch, or does not answer that route at all — and the
+    /// row still carries the declared estimate above, which is why the page prints both.
+    pub live_speed: Option<Speed>,
+    /// The pass that asked for `live_speed` — the card's own `asked_unix`, not the turn's
+    /// `measured_unix`, so a page can say "asked 5 min ago, measured at the turn itself".
+    pub live_speed_asked_unix: Option<u64>,
 }
 
 pub fn load(path: &str) -> Result<Vec<Combo>, String> {
@@ -177,6 +197,9 @@ fn combo_of(r: &Json) -> Combo {
         via: s(r, "via"),
         switchable: r.get("switchable").and_then(|j| j.as_bool()).unwrap_or(false),
         load_ms: r.get("loadMs").and_then(|j| j.as_u64()).unwrap_or(0),
+        params: s(r, "params"),
+        speed: s(r, "speed"),
+        speed_source: s(r, "speedSource"),
     }
 }
 
@@ -268,6 +291,8 @@ pub fn join(plans: &[Combo], cards: &[Card]) -> Vec<Row> {
                 reasoning_source,
                 asked_unix: card.map(|k| k.asked_unix),
                 node_state: None,
+                live_speed: card.and_then(|k| k.speed.clone()),
+                live_speed_asked_unix: card.map(|k| k.asked_unix),
             }
         })
         .collect()
@@ -353,7 +378,7 @@ pub fn stream_requested(body: &str) -> bool {
 }
 
 pub fn items(rows: &[Row], unplanned: &[(String, String)]) -> Vec<Json> {
-    let listed: Vec<Json> = rows.iter().map(|r| item(r)).collect();
+    let listed: Vec<Json> = rows.iter().map(item).collect();
     // The unplanned half of the outer join (a model an engine answers that no row names):
     // listed under the same qualified-id convention, with no window and no route, so the
     // menu cannot under-report the fleet and cannot be dialled for it.
@@ -371,6 +396,64 @@ fn item(r: &Row) -> Json {
     pairs.push(("owned_by".to_string(), string(&r.combo.box_id)));
     pairs.push(("title".to_string(), string(&r.combo.title)));
     pairs.push(("note".to_string(), string(&r.combo.note)));
+    // Size and expected throughput, so a client choosing a row does not have to read the
+    // page to compare two cards. The estimate is declared in `common/llm-plans.nix` (no
+    // engine reports a parameter count, and the file's header says which fields are
+    // declared for exactly that reason); the measured half is the engine's own `/metrics`
+    // report of the last turn it served, on the same pass as the model list.
+    if !r.combo.params.is_empty() {
+        pairs.push(("params".to_string(), string(&r.combo.params)));
+    }
+    if !r.combo.speed.is_empty() {
+        pairs.push(("speed_estimate".to_string(), string(&r.combo.speed)));
+        pairs.push(
+            (
+                "speed_estimate_source".to_string(),
+                string(if r.combo.speed_source.is_empty() { "declared in common/llm-plans.nix" } else { r.combo.speed_source.as_str() }),
+            ),
+        );
+    }
+    if let Some(sp) = &r.live_speed {
+        pairs.push(
+            (
+                "speed_measured".to_string(),
+                object(vec![
+                    (
+                        "decode_tok_s".to_string(),
+                        match sp.decode_tok_s {
+                            Some(v) => number_from_f64(v),
+                            None => null(),
+                        },
+                    ),
+                    (
+                        "prefill_tok_s".to_string(),
+                        match sp.prefill_tok_s {
+                            Some(v) => number_from_f64(v),
+                            None => null(),
+                        },
+                    ),
+                    ("prompt_tokens".to_string(), number_from_int(sp.prompt_tokens.unwrap_or(0))),
+                    ("output_tokens".to_string(), number_from_int(sp.output_tokens.unwrap_or(0))),
+                    (
+                        "duration_s".to_string(),
+                        match sp.duration_s {
+                            Some(v) => number_from_f64(v),
+                            None => null(),
+                        },
+                    ),
+                    ("source".to_string(), string(&sp.source)),
+                    ("measured_unix".to_string(), number_from_int(sp.measured_unix)),
+                    (
+                        "asked_unix".to_string(),
+                        match r.live_speed_asked_unix {
+                            Some(v) => number_from_int(v),
+                            None => null(),
+                        },
+                    ),
+                ]),
+            ),
+        );
+    }
     // The dialect's window: absent when nothing reported one, never zero and never the
     // previous ask presented as this one's number (`asked_unix` below is what separates the
     // two).
@@ -503,6 +586,9 @@ mod tests {
             via: "x.int.leighhack.org".into(),
             switchable: true,
             load_ms: 1000,
+            params: String::new(),
+            speed: String::new(),
+            speed_source: String::new(),
         }
     }
 
@@ -529,6 +615,9 @@ mod tests {
             props_url: "https://x/props".into(),
             models_http: "200".into(),
             props_http: "200".into(),
+            metrics_url: "https://x.int/metrics".to_string(),
+            metrics_http: "200".to_string(),
+            speed: None,
             error: None,
             asked_unix: 1000,
             kept_since_unix: None,

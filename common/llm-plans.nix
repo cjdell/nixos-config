@@ -60,9 +60,14 @@
 #
 # **Declared, because no running process can answer it:** which packs a box *can* load (the
 # box's own `/etc/llm-node/packs.json` is checked to agree — the guard, not hope), which
-# engine runs each, where to dial the box, and the cold-load cost. The cost is **advisory
-# display**: the number a human needs in order to choose a row ("this one costs 55 s to
-# switch to"), and the router never routes on it.
+# engine runs each, where to dial the box, the cold-load cost, the model's parameter count and
+# the throughput it is expected to deliver. The last two exist because no engine here reports
+# them: `/v1/models` and `/props` say nothing about how many parameters a model has, and
+# `/metrics` reports a rate only after some turn has actually been served. All three are
+# **advisory display** — the numbers a human needs to choose a row ("this one costs 55 s to
+# switch to, runs 24 tok/s, is 180B at 2-bit") — and the router never routes on any of them.
+# `speedSource` names the document that measured the estimate, because a number on the hub
+# page is only as good as the sentence saying where it came from.
 #
 # **Never a model id, a context window or a modality.** Those are what the engine says at
 # run time, through the reader in `crates/common-rs/llm`, on a timer, with the instant
@@ -137,6 +142,12 @@ let
       # of page-locked complement is what the engine itself bills as "1–3 minutes" on a box this
       # full, and the bound is the wait `llm-node ensure` allows before calling the row failed.
       loadMs = 240000;
+      # Declared, not measured: no engine here reports a parameter count, and this arm's
+      # prefill has never been benchmarked, so the speed says what was measured and what was
+      # not.
+      params = "180B params, Q2_0 quant: 31.6 GiB of expert weights, 4.93 GiB of them resident on the card";
+      speed = "21.4-30.7 tok/s decode, warm";
+      speedSource = "machines/services2/STRATA.md, measured 2026-12-10 on engine 0.1.75.2";
     };
 
     # ── the boxes that hold one pack: nothing to switch, so nothing to wait for ────────
@@ -165,6 +176,9 @@ let
       switchable = false;
       via = "strata-services3.int.leighhack.org";
       loadMs = 0;
+      params = "180B params, Q2_0 quant: 31.6 GiB of expert weights, 4.28 GiB of them on the card in 3,327 slots";
+      speed = "24.0 tok/s decode, 486.7 tok/s prefill at 73,062 tokens";
+      speedSource = "machines/services3/README.md, measured 2026-12-10 on engine 0.1.75.2";
     };
 
     # aibox keeps its controller (`machines/aibox/llm-node-packs.nix` declares two packs), so
@@ -183,6 +197,9 @@ let
       # 23 s measured to a healthy endpoint on 2026-12-05 (the compat receipt, STRATA.md);
       # the bound carries the first-start-after-a-bump GEMM warm on top.
       loadMs = 45000;
+      params = "125B params, IQ2_XS quant: 24,576 experts, 33-36 GiB of arena, ~50 GiB of RAM with the dense layers";
+      speed = "9.7 tok/s decode, 46.1 tok/s prefill, 82.5 tok/s prefill with FP16 prompt GEMMs";
+      speedSource = "machines/aibox/STRATA.md, measured 2026-10-05 and 2026-12-05";
     };
   };
 in {
@@ -211,6 +228,12 @@ in {
         via = combos.${key}.via;
         switchable = combos.${key}.switchable;
         loadMs = combos.${key}.loadMs;
+        # The menu's size and speed columns. `common/check-llm-plans.nix` refuses a row that
+        # declares none of these, so `or ""` here is a belt, not a licence: it exists so a
+        # future row fails at eval rather than printing an empty cell.
+        params = combos.${key}.params or "";
+        speed = combos.${key}.speed or "";
+        speedSource = combos.${key}.speedSource or "";
       })
       order;
   };

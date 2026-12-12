@@ -14,6 +14,7 @@
 //! describing the same fleet.
 
 use common_llm::Model;
+use crate::plan::Row;
 use crate::snapshot::Card;
 use crate::snapshot::Hub;
 
@@ -147,8 +148,119 @@ fn card_head(c: &Card, now: u64) -> String {
     out
 }
 
+/// One cell: the value, and underneath it the field or the document it came from. Same
+/// discipline as `row()` — a number on this page is only as good as the sentence saying
+/// where it was read, and in a table that sentence has to travel with the number.
+fn cell(value: &str, source: &str) -> String {
+    if source.is_empty() {
+        format!("<td>{}</td>", esc(value))
+    } else {
+        format!("<td>{}<small>{}</small></td>", esc(value), esc(source))
+    }
+}
+
+/// One decimal. A throughput measured to 32.55 is no more useful than 32.6, and a column
+/// whose widths vary with the number of digits is a column nobody can compare.
+fn rate(v: f64) -> String {
+    format!("{v:.1}")
+}
+
+/// The throughput cell. The engine's own measurement of the last turn it served is the
+/// first line, because it is the only one that is a fact about *this* card today; the row's
+/// declared estimate is the second, because it is what a cold pack on a switchable box is
+/// expected to do. Both appear when both exist: they answer different questions.
+fn speed_cell(r: &Row, now: u64) -> String {
+    let declared = r.combo.speed.clone();
+    let declared_src = if r.combo.speed_source.is_empty() {
+        "declared in common/llm-plans.nix".to_string()
+    } else {
+        format!("declared estimate: {}", r.combo.speed_source)
+    };
+    match &r.live_speed {
+        Some(sp) => {
+            let mut bits: Vec<String> = Vec::new();
+            if let Some(v) = sp.decode_tok_s {
+                bits.push(format!("{} tok/s decode", rate(v)));
+            }
+            if let Some(v) = sp.prefill_tok_s {
+                bits.push(format!("{} tok/s prefill", rate(v)));
+            }
+            let value = if bits.is_empty() {
+                "the engine answered /metrics with no turns".to_string()
+            } else {
+                bits.join(" · ")
+            };
+            let mut src = format!("engine's own {}, turn {} ago", sp.source, ago(sp.measured_unix, now));
+            if !declared.is_empty() {
+                src.push_str(&format!("; {declared}"));
+            }
+            cell(&value, &src)
+        }
+        None if !declared.is_empty() => cell(&declared, &declared_src),
+        None => cell("no turn measured yet", ""),
+    }
+}
+
+/// What it costs to put this pack on the card. Declared, and declared in the plan table
+/// for the reason `common/llm-plans.nix`'s header gives: the cost of a switch is known
+/// before anyone runs it, and no engine reports it afterwards.
+fn switch_cell(r: &Row) -> String {
+    if !r.combo.switchable {
+        return cell("not switchable", "this box has one pack");
+    }
+    if r.combo.load_ms == 0 {
+        return cell("switchable", "no measured cold load");
+    }
+    cell(
+        &format!("{} s to cold-load", r.combo.load_ms / 1000),
+        "measured cold load, common/llm-plans.nix",
+    )
+}
+
+/// The menu as a table: one row per id this router will serve, with the window, the size
+/// and the throughput side by side, so choosing between two cards is a comparison rather
+/// than a visit to three boxes.
+fn menu_table(rows: &[Row], now: u64) -> String {
+    let mut out = String::new();
+    out.push_str("<section class=menu>\n<h2>The menu</h2>\n");
+    if rows.is_empty() {
+        out.push_str("<p class=err>No menu rows: this hub is serving the page without a plan ");
+        out.push_str("file, so there is nothing routable to list. The cards below are what the ");
+        out.push_str("endpoints answered, and none of them is a model this router will serve.</p>\n");
+        out.push_str("</section>\n");
+        return out;
+    }
+    out.push_str("<p class=src>Ask one of these ids at <code>/v1/chat/completions</code>. The window and the ");
+    out.push_str("measured rate are asked of the engine on the same pass as the cards below; the parameter ");
+    out.push_str("count and the switch cost are declared in <code>common/llm-plans.nix</code>, and every cell ");
+    out.push_str("names which of the two it is.</p>\n");
+    out.push_str("<table><thead><tr><th>dial this</th><th>on</th><th>state</th><th>context</th><th>size</th><th>speed</th><th>switch</th></tr></thead><tbody>\n");
+    for r in rows {
+        let (ctx, ctx_src) = match r.context_window {
+            Some(v) => (group(v), r.context_source.clone()),
+            None => ("not reported".to_string(), String::new()),
+        };
+        let size = if r.combo.params.is_empty() {
+            "not declared".to_string()
+        } else {
+            r.combo.params.clone()
+        };
+        out.push_str("<tr>");
+        out.push_str(&format!("<td class=id>{}</td>", esc(&r.combo.key)));
+        out.push_str(&format!("<td>{}</td>", esc(&r.combo.title)));
+        out.push_str(&cell(&r.state, ""));
+        out.push_str(&cell(&ctx, &ctx_src));
+        out.push_str(&cell(&size, "declared: common/llm-plans.nix"));
+        out.push_str(&speed_cell(r, now));
+        out.push_str(&switch_cell(r));
+        out.push_str("</tr>\n");
+    }
+    out.push_str("</tbody></table>\n</section>\n");
+    out
+}
+
 /// The whole page, from one snapshot.
-pub fn render(hub: &Hub) -> String {
+pub fn render(hub: &Hub, rows: &[Row]) -> String {
     let now = hub.generated_unix;
     let mut out = String::new();
     out.push_str("<!doctype html>\n<html lang=en><head><meta charset=utf-8>");
@@ -159,11 +271,15 @@ pub fn render(hub: &Hub) -> String {
     out.push_str("p.row{margin:.15rem 0}span.k{display:inline-block;width:8.5rem;opacity:.65}");
     out.push_str("span.v{font-weight:600;font-variant-numeric:tabular-nums}");
     out.push_str("p.src{opacity:.6;font-size:13px}p.err{color:#b33;font-size:14px}");
+    out.push_str("table{border-collapse:collapse;width:100%;font-size:14px}th,td{border:1px solid #ccc;padding:.3rem .5rem;vertical-align:top}th{background:#f4f4f4;text-align:left}td.id{font-family:monospace}td small{display:block;opacity:.6;font-size:12px}");
     out.push_str("a{color:#0645ad}</style></head><body>\n");
     out.push_str("<h1>Space LLMs</h1>\n");
-    out.push_str("<p class=src>Every number here is read from the engine that serves it, at ");
-    out.push_str("the time that card was asked; nothing on this page is written down in the ");
-    out.push_str("flake, and the line under each number names the field it came out of.</p>\n");
+    out.push_str("<p class=src>Every measured number here is read from the engine that serves it, at ");
+    out.push_str("the time that card was asked, and the line under each one names the field it came out of. ");
+    out.push_str("Two columns on this page are not measured: a model's parameter count and the cost of ");
+    out.push_str("switching a card to it are facts no engine reports, so they are declared in ");
+    out.push_str("<code>common/llm-plans.nix</code> and the cell names the document that measured them.</p>\n");
+    out.push_str(&menu_table(rows, now));
     if hub.cards.is_empty() {
         // The one state that is not about any engine: this hub has never written a
         // state file, so every sentence below would be an invention. Say the fact and
@@ -208,6 +324,9 @@ mod tests {
             props_url: "https://strata-services2.int.leighhack.org/props".to_string(),
             models_http: "502".to_string(),
             props_http: "200".to_string(),
+            metrics_url: "https://x.int/metrics".to_string(),
+            metrics_http: "200".to_string(),
+            speed: None,
             error: Some("upstream refused".to_string()),
             asked_unix: 1000000600,
             kept_since_unix: Some(1000000000),
@@ -235,7 +354,7 @@ mod tests {
         // The two strings a reader needs together. A page that keeps the number and
         // drops the source is the hand-written config with extra steps; one that keeps
         // the source and drops the number answers nothing.
-        let body = render(&hub(card()));
+        let body = render(&hub(card()), &[]);
         assert!(body.contains("262,144"), "{body}");
         assert!(body.contains("v1/models meta.n_ctx"), "{body}");
         assert!(body.contains("architecture.input_modalities"), "{body}");
@@ -246,7 +365,7 @@ mod tests {
     fn a_carried_answer_says_so_and_a_dead_endpoint_stays_visible() {
         // The case someone actually looks at, during an engine restart: both ages, and
         // the endpoint's evidence above the numbers rather than under them.
-        let body = render(&hub(card()));
+        let body = render(&hub(card()), &[]);
         assert!(body.contains("HTTP 502"), "{body}");
         assert!(body.contains("upstream refused"), "{body}");
         assert!(body.contains("models below are from 10 min"), "{body}");
@@ -259,7 +378,7 @@ mod tests {
         c.models[0].context_window = None;
         c.models[0].ctx_source = "not reported".to_string();
         c.models[0].loaded = None;
-        let body = render(&hub(c));
+        let body = render(&hub(c), &[]);
         assert!(body.contains("not reported"), "{body}");
         assert!(body.contains("unknown"), "{body}");
     }
@@ -268,7 +387,7 @@ mod tests {
     fn an_empty_hub_says_the_probe_has_never_run() {
         // Distinguishable from "the fleet runs no models", which is what a bare page
         // would otherwise claim.
-        let body = render(&Hub { generated_unix: 1000000600, cards: Vec::new() });
+        let body = render(&Hub { generated_unix: 1000000600, cards: Vec::new() }, &[]);
         assert!(body.contains("has not written a state file"), "{body}");
     }
 
@@ -276,7 +395,7 @@ mod tests {
     fn html_from_an_engine_is_escaped() {
         let mut c = card();
         c.name = "services2 <script>alert(1)</script>".to_string();
-        let body = render(&hub(c));
+        let body = render(&hub(c), &[]);
         assert!(!body.contains("<script>alert(1)"), "{body}");
         assert!(body.contains("&lt;script&gt;alert(1)"), "{body}");
     }
@@ -299,8 +418,84 @@ mod tests {
         b.models_http = "200".to_string();
         b.error = None;
         b.kept_since_unix = None;
-        let body = render(&Hub { generated_unix: 1000000600, cards: vec![a, b] });
+        let body = render(&Hub { generated_unix: 1000000600, cards: vec![a, b] }, &[]);
         assert!(body.contains("262,144"), "{body}");
         assert!(body.contains("131,072"), "{body}");
     }
+
+    fn menu_row(live: Option<common_llm::Speed>) -> Row {
+        Row {
+            combo: crate::plan::Combo {
+                key: "services2/qwen3.8-flash-next-q2_0".to_string(),
+                box_id: "services2".to_string(),
+                card: String::new(),
+                addr: "10.3.1.21".to_string(),
+                pack: "qwen3.8-flash-next-q2_0".to_string(),
+                model_id: String::new(),
+                title: "Qwen3.8-Flash-Next (Q2_0, 180B) on the RTX 3060".to_string(),
+                note: String::new(),
+                via: "strata-services2.int.leighhack.org".to_string(),
+                switchable: true,
+                load_ms: 240000,
+                params: "180B params, 61.9 GiB of pack at 2-bit".to_string(),
+                speed: "21-30 tok/s decode, warm".to_string(),
+                speed_source: "machines/services2/STRATA.md, measured 2026-12-10".to_string(),
+            },
+            state: "loaded".to_string(),
+            context_window: Some(262144),
+            context_source: "v1/models meta.n_ctx".to_string(),
+            context_asked_unix: None,
+            input: Vec::new(),
+            reasoning: None,
+            reasoning_source: String::new(),
+            asked_unix: Some(1000000600),
+            node_state: None,
+            live_speed: live,
+            live_speed_asked_unix: Some(1000000600),
+        }
+    }
+
+    #[test]
+    fn the_menu_carries_the_id_the_window_the_size_and_both_speeds() {
+        let live = common_llm::Speed {
+            decode_tok_s: Some(32.5),
+            prefill_tok_s: Some(305.0),
+            prompt_tokens: Some(169182),
+            output_tokens: Some(134),
+            duration_s: Some(11.2),
+            source: "GET /metrics requests[-1] decode_tok_s, prompt_read/prompt_ms".to_string(),
+            measured_unix: 1000000300,
+        };
+        let body = render(&Hub { generated_unix: 1000000600, cards: Vec::new() }, &[menu_row(Some(live))]);
+        // The id a client has to type, the window, the size, and *both* throughput claims:
+        // the engine's own measurement of the turn it served, and the row's declared
+        // expectation. A table without the source line is a second list nobody can distrust.
+        assert!(body.contains("services2/qwen3.8-flash-next-q2_0"), "{body}");
+        assert!(body.contains("262,144"), "{body}");
+        assert!(body.contains("180B params, 61.9 GiB of pack at 2-bit"), "{body}");
+        assert!(body.contains("32.5 tok/s decode"), "{body}");
+        assert!(body.contains("305.0 tok/s prefill"), "{body}");
+        assert!(body.contains("engine's own GET /metrics"), "{body}");
+        assert!(body.contains("21-30 tok/s decode, warm"), "{body}");
+        assert!(body.contains("240 s to cold-load"), "{body}");
+    }
+
+    #[test]
+    fn a_menu_with_no_rows_says_nothing_is_routable_rather_than_printing_an_empty_table() {
+        // A hub serving the page without --plans has no menu at all. An empty table reads
+        // as "this fleet has no models", which is the false statement this whole crate is
+        // built to avoid.
+        let body = render(&Hub { generated_unix: 1000000600, cards: Vec::new() }, &[]);
+        assert!(body.contains("The menu"), "{body}");
+        assert!(body.contains("without a plan file"), "{body}");
+    }
+
+    #[test]
+    fn a_card_that_has_served_nothing_shows_the_estimate_and_not_a_zero() {
+        let body = render(&Hub { generated_unix: 1000000600, cards: Vec::new() }, &[menu_row(None)]);
+        assert!(body.contains("21-30 tok/s decode, warm"), "{body}");
+        assert!(body.contains("declared estimate: machines/services2/STRATA.md"), "{body}");
+        assert!(!body.contains("0.0 tok/s"), "never invent a rate the engine did not report");
+    }
+
 }
