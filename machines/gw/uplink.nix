@@ -230,18 +230,26 @@ in {
       printf '* * %s\n' "$(head -c 32 /dev/urandom | base64 | tr -d '\n')" > /run/xl2tpd-aaisp/l2tp-secrets
       chmod 0600 /run/xl2tpd-aaisp/l2tp-secrets
 
+      # **Nothing inside this heredoc is a comment, and nothing in it has a
+      # backtick.** xl2tpd's parser accepts no comments: the first non-`key = value`
+      # line is a fatal `parse_config: line 3: line too long or no '=' in data`, the
+      # unit exits 1, and `Restart = always` turns that into a crash loop forever (measured
+      # on the router 2026-12-12, where the reasoning below written as a heredoc comment did
+      # exactly that). And an unquoted heredoc *command-substitutes*: backticks in prose there
+      # are executed by bash before the file is ever written (`line 30: max: command not
+      # found`). The reasoning lives here, in the shell comment, where neither applies.
+      #
+      # `max retries` (default 5, xl2tpd.conf(5), the directive is present in 1.3.20) closes
+      # the tunnel when one control message has retransmitted that many times, and the
+      # backoff is exponential (1<<n seconds), so a control channel that merely stalls on a
+      # lossy path hit "Maximum retries exceeded … Closing" twice on 2026-12-12 — each close
+      # is a redial hole even while pppd's data channel was still carrying 170 MB. 100 makes
+      # a retransmit-exhaustion close unreachable in practice; the checks that actually
+      # measure liveness remain: pppd's LCP echo (10 s x 6), the LNS's StopCCN, and
+      # wan-manager's probes plus its LNS-path redial.
       cat > /run/xl2tpd-aaisp/xl2tpd.conf <<EOF
       [global]
       access control = no
-      # `max retries` (default 5, xl2tpd.conf(5)) closes the tunnel when one
-      # control message has retransmitted this many times, and the retransmit
-      # backoff is exponential (1<<n seconds), so a control channel that merely
-      # stalls on a lossy path hit `Maximum retries exceeded … Closing` twice
-      # on 2026-12-12 — each close is a redial hole even though pppd's data
-      # channel was still carrying 170 MB. 100 makes a retransmit-exhaustion
-      # close unreachable in practice; the checks that actually measure
-      # liveness remain: pppd's LCP echo (10 s x 6), the LNS's StopCCN, and
-      # wan-manager's probes plus its LNS-path redial.
       max retries = 100
 
       [lac aaisp]
