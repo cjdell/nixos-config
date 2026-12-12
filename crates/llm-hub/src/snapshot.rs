@@ -506,11 +506,19 @@ fn card_of(row: &Json) -> Card {
 /// A carried speed, read back from the state file. Every field is an `Option` in the
 /// struct too, so a file written by an older build (no `speed` key) parses as "nothing
 /// measured", not as a crash and not as zero.
+///
+/// `null` is read back as `None`, not as an empty struct: the probe writes `null` for
+/// "this engine answered `/metrics` and had served no turns", and an empty `Speed` would
+/// put the page in the branch that says exactly that — with a measurement date of 0, which
+/// is a different claim, and a wrong one.
 fn speed_of(row: &Json) -> Option<Speed> {
     let sp = row.get("speed")?;
+    if matches!(sp, Json::Null) {
+        return None;
+    }
     let opt_f = |k: &str| sp.get(k).and_then(|j| j.as_f64());
     let opt_u = |k: &str| sp.get(k).and_then(|j| j.as_u64());
-    Some(Speed {
+    let speed = Speed {
         decode_tok_s: opt_f("decodeTokS"),
         prefill_tok_s: opt_f("prefillTokS"),
         prompt_tokens: opt_u("promptTokens"),
@@ -518,7 +526,12 @@ fn speed_of(row: &Json) -> Option<Speed> {
         duration_s: opt_f("durationS"),
         source: text_of(sp, "source"),
         measured_unix: opt_u("measuredUnix").unwrap_or(0),
-    })
+    };
+    if speed.decode_tok_s.is_none() && speed.prefill_tok_s.is_none() && speed.measured_unix == 0 {
+        None
+    } else {
+        Some(speed)
+    }
 }
 
 fn reasoning_memory_of(row: &Json) -> Vec<ReasoningMemory> {
@@ -856,5 +869,14 @@ mod tests {
         assert_eq!(m.len(), 1, "the carried list's number is still remembered");
         assert_eq!(m[0].n_ctx, 262144);
         assert_eq!(m[0].asked_unix, 1000000000, "...with the instant that measured it");
+    }
+    #[test]
+    fn a_null_speed_reads_back_as_nothing_measured_not_as_an_empty_one() {
+        // The probe writes `null` for "answered /metrics, served no turns". Reading that
+        // back as a struct with no fields would render as a measurement dated 0.
+        let doc = common_json::parse("{\"speed\":null}").unwrap();
+        assert!(speed_of(&doc).is_none());
+        let doc2 = common_json::parse("{}").unwrap();
+        assert!(speed_of(&doc2).is_none());
     }
 }

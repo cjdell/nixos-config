@@ -185,12 +185,30 @@ fn speed_cell(r: &Row, now: u64) -> String {
             if let Some(v) = sp.prefill_tok_s {
                 bits.push(format!("{} tok/s prefill", rate(v)));
             }
+            // The shape of the turn travels with the rate. A "16.8 tok/s prefill" that came
+            // from a 65-token prompt is mostly the engine's fixed per-request cost, and a
+            // reader who cannot see the prompt size cannot tell that from a long read.
             let value = if bits.is_empty() {
                 "the engine answered /metrics with no turns".to_string()
             } else {
-                bits.join(" · ")
+                let mut shape: Vec<String> = Vec::new();
+                if let Some(n) = sp.prompt_tokens {
+                    shape.push(format!("{} in", group(n)));
+                }
+                if let Some(n) = sp.output_tokens {
+                    shape.push(format!("{} out", group(n)));
+                }
+                if shape.is_empty() {
+                    bits.join(" · ")
+                } else {
+                    format!("{} ({})", bits.join(" · "), shape.join(", "))
+                }
             };
-            let mut src = format!("engine's own {}, turn {} ago", sp.source, ago(sp.measured_unix, now));
+            let mut src = if sp.measured_unix == 0 {
+                format!("engine's own {}", sp.source)
+            } else {
+                format!("engine's own {}, turn {} ago", sp.source, ago(sp.measured_unix, now))
+            };
             if !declared.is_empty() {
                 src.push_str(&format!("; {declared}"));
             }
@@ -498,4 +516,20 @@ mod tests {
         assert!(!body.contains("0.0 tok/s"), "never invent a rate the engine did not report");
     }
 
+    #[test]
+    fn a_measured_rate_carries_the_shape_of_the_turn_it_came_from() {
+        let live = common_llm::Speed {
+            decode_tok_s: Some(19.3),
+            prefill_tok_s: Some(16.8),
+            prompt_tokens: Some(65),
+            output_tokens: Some(40),
+            duration_s: Some(5.9),
+            source: "GET /metrics requests[-1] decode_tok_s, prompt_read/prompt_ms".to_string(),
+            measured_unix: 1000000300,
+        };
+        let body = render(&Hub { generated_unix: 1000000600, cards: Vec::new() }, &[menu_row(Some(live))]);
+        // Without "65 in, 40 out" a 16.8 tok/s prefill reads like a long-document number.
+        assert!(body.contains("19.3 tok/s decode"), "{body}");
+        assert!(body.contains("(65 in, 40 out)"), "{body}");
+    }
 }
