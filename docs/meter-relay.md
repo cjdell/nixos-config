@@ -52,7 +52,17 @@ stat stacks at 1280px — until `assets/styles.css` grew the variant rules
 with the standard 640/768/1024 gates. Headless verification must set a
 desktop viewport (`Emulation.setDeviceMetricsOverride`) and assert
 computed `flexDirection`/`gridTemplateColumns`; a text-only check cannot
-see a layout collapse.
+see a layout collapse. The same orphaning then reached decoration: `card`,
+`border`, `rounded`, `shadow-sm`, `gap-*`, `p-*`, `badge-*`, `btn`,
+`alert` — the hand-written sheet defines its own vocabulary and none of
+those, so cards rendered borderless and flush. Fix (`a1c909b`): a ~6 KB
+daisyUI-compatibility layer over the existing theme vars. Two CSS-trap
+lessons: **a block comment containing `*/` (e.g. the path-style text
+`badge-*/`) terminates the comment early**, and the resulting top-level
+junk silently swallows the NEXT rule — `.flex` lost `display: flex` and
+no grep for the comment marker finds it (release minifiers strip
+comments; assert on selectors, not comments). And a `-1px` join seam
+means `first.right - second.left === 1`, never `=== 0`.
 **The allow-list needs both tailnet families:** `TAILSCALE_SUBNET` is the v4
 CGNAT prefix only, and an IPv6-preferred tailnet browser presents the
 `fd7a:115c:a1e0::/48` ULA — without `TAILNET_V6_SUBNET` in the list it 403s
