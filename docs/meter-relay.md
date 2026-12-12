@@ -93,6 +93,19 @@ scope the clamp to `.stats > .stat >`. A `322/320`
 `getBoundingClientRect` flag can still be optical-zero:
 `scrollWidth == 320` + the screenshot prove the 0.5px rect edge never
 expands the scroll canvas and clips nothing.
+The `stat bg-transparent p-3` **21px** report was a *mode-blind* layout
+bug: the per-inverter strip renders up to **eleven** `Stat` tiles —
+`Solar`/`Battery V`/`AC V`/`Load`/`SOC`/`Status` are conditional on the
+telemetry carrying them — and `flex: 1 1 0` divided a ~542px card into
+11 razor tiles (padding + border only: `container-type` contains the
+content away). Row mode is now `flex: 1 1 120px` + `flex-wrap: wrap` —
+a *specified-length* basis is containment-safe (min/max-content would
+be zeroed by `container-type`), so many-tile strips wrap into 2-3 rows
+before shrinking, while 4-7-tile strips keep their single row. Proof
+pattern for telemetry-conditional modes: **clone the tiles in the live
+DOM** to the worst-case count and assert `min(minWidth) >= ~120px`
+(`hb-eleven.mjs`) — a scratch instance with dummy telemetry can never
+produce that mode naturally.
 **The allow-list needs both tailnet families:** `TAILSCALE_SUBNET` is the v4
 CGNAT prefix only, and an IPv6-preferred tailnet browser presents the
 `fd7a:115c:a1e0::/48` ULA — without `TAILNET_V6_SUBNET` in the list it 403s
