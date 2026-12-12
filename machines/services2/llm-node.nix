@@ -696,7 +696,13 @@ in {
     # is what stops systemd killing that cgroup the moment `ensure` returns — the whole engine would
     # die with a unit that "finished". `TimeoutStartSec` has to be above the pack's `loadMs`
     # (Q2_0: 240 s, page-locking 23.5 GiB of complement on a 30 GiB box); the 120 s default would
-    # kill a load that was simply still working.
+    # kill a load that was simply still working. `StateDirectory` is what makes `/var/lib/llm-node`
+    # exist on a box that has never run the controller.
+    #
+    # **The unit owns the engine's cgroup from then on.** Every pack the router ensures later starts
+    # its child inside this unit, so `systemctl stop llm-node-warm` takes the model off the card
+    # whoever is resident, and `active (exited)` with tasks still in the cgroup is the normal shape
+    # rather than a leftover process.
     systemd.services.llm-node-warm = {
       description = "Load services2's default pack on the RTX 3060 at boot";
       after = ["network-online.target"];
