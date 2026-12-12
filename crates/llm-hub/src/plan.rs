@@ -446,6 +446,20 @@ fn item(r: &Row) -> Json {
                         },
                     ),
                     ("prompt_tokens".to_string(), number_from_int(sp.prompt_tokens.unwrap_or(0))),
+                    (
+                        "prompt_read".to_string(),
+                        match sp.prompt_read {
+                            Some(v) => number_from_int(v),
+                            None => null(),
+                        },
+                    ),
+                    (
+                        "reused".to_string(),
+                        match sp.reused {
+                            Some(v) => number_from_int(v),
+                            None => null(),
+                        },
+                    ),
                     ("output_tokens".to_string(), number_from_int(sp.output_tokens.unwrap_or(0))),
                     (
                         "duration_s".to_string(),
@@ -914,11 +928,15 @@ mod tests {
         let mut c = card("services2", vec![model("qwen3.8-flash-next-q2_0", Some(262144), Some(true))]);
         c.speed = Some(Speed {
             decode_tok_s: Some(19.3),
-            prefill_tok_s: Some(16.8),
+            prefill_tok_s: None,
             prompt_tokens: Some(65),
+            prompt_read: Some(65),
+            reused: Some(0),
+            prompt_ms: Some(3888.0),
+            decode_ms: Some(2073.0),
             output_tokens: Some(40),
             duration_s: Some(5.9),
-            source: "GET /metrics requests[-1] decode_tok_s".to_string(),
+            source: "GET /metrics requests[-1]: decode_tok_s, and prompt_read/prompt_ms for prefill".to_string(),
             measured_unix: 1000000300,
         });
         let rows = join(&plans, &vec![c.clone()]);

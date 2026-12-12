@@ -75,15 +75,26 @@ pub fn metrics_url(root: &str) -> String {
 /// One served turn, as the engine measured it. Every field is `Option` because a
 /// dialect that answers `/metrics` with a different shape is a real case, and "we could
 /// not read it" must not be rendered as "this card runs at 0 tok/s".
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Speed {
     /// Tokens generated per second of decode, the engine's own `decode_tok_s` when it
     /// states one, otherwise `output_tokens / decode_ms` recomputed from the same row.
     pub decode_tok_s: Option<f64>,
-    /// Tokens *read* per second of prefill — `prompt_read / prompt_ms`, not
-    /// `prompt_total / prompt_ms`, because a reused prompt was not read at all.
+    /// Tokens *read* per second of the prefill phase — `prompt_read / prompt_ms` — and
+    /// `None` when the turn did not read enough tokens for that quotient to mean
+    /// anything (see `MIN_PREFILL_TOKENS`). A rate over 85 tokens is the engine's fixed
+    /// per-request cost wearing a throughput costume.
     pub prefill_tok_s: Option<f64>,
     pub prompt_tokens: Option<u64>,
+    /// The tokens the engine actually read this turn. On a Home Assistant turn this is
+    /// a few hundred of a 45,000-token prompt, because the rest is KV reuse; printing
+    /// `prompt_tokens` beside a prefill rate without this number is how the page ended
+    /// up printing a rate that contradicts the shape next to it (measured 2026-12-12).
+    pub prompt_read: Option<u64>,
+    /// `reused` from the same row: the part of the prompt that was never read.
+    pub reused: Option<u64>,
+    pub prompt_ms: Option<f64>,
+    pub decode_ms: Option<f64>,
     pub output_tokens: Option<u64>,
     pub duration_s: Option<f64>,
     /// Which fields the numbers came out of, verbatim.
@@ -92,6 +103,15 @@ pub struct Speed {
     /// last served a request an hour ago is a different claim from one measured now.
     pub measured_unix: u64,
 }
+
+/// Below this many tokens read, `prompt_read / prompt_ms` is not a throughput. Measured
+/// on the fleet 2026-12-12: aibox derived 20.3 tok/s from a 66-token read and 85.8 tok/s
+/// from a 1,700-token read of the same pack (its declared figure is 46-82.5), and
+/// services2's 65-token probe derived 16.8 against a declared 21.4-30.7. The denominator
+/// is the whole time to the first token, so with a handful of tokens to read it is
+/// measuring the request's fixed cost, not the card's speed. 200 is the point where the
+/// fixed cost is a small part of the quotient rather than all of it.
+pub const MIN_PREFILL_TOKENS: u64 = 200;
 
 /// The most recent turn the engine reported. `requests` is ordered oldest first on every
 /// engine here (measured on services2, services3 and aibox), so the last entry is the
@@ -113,17 +133,14 @@ pub fn speed_from_metrics(body: &str) -> Option<Speed> {
                 None
             }
         });
-    let prefill = r
-        .get("prompt_read")
-        .and_then(|j| j.as_u64())
-        .and_then(|read| {
-            let ms = r.get("prompt_ms").and_then(|j| j.as_f64())?;
-            if ms > 0.0 {
-                Some(read as f64 / (ms / 1000.0))
-            } else {
-                None
-            }
-        });
+    let prompt_read = r.get("prompt_read").and_then(|j| j.as_u64());
+    let prompt_ms = r.get("prompt_ms").and_then(|j| j.as_f64());
+    let prefill = match (prompt_read, prompt_ms) {
+        (Some(read), Some(ms)) if ms > 0.0 && read >= MIN_PREFILL_TOKENS => {
+            Some(read as f64 / (ms / 1000.0))
+        }
+        _ => None,
+    };
     let time = r.get("time").and_then(|j| j.as_f64()).unwrap_or(0.0);
     if decode.is_none() && prefill.is_none() {
         return None;
@@ -132,9 +149,13 @@ pub fn speed_from_metrics(body: &str) -> Option<Speed> {
         decode_tok_s: decode,
         prefill_tok_s: prefill,
         prompt_tokens: r.get("prompt_tokens").and_then(|j| j.as_u64()),
+        prompt_read,
+        reused: r.get("reused").and_then(|j| j.as_u64()),
+        prompt_ms,
+        decode_ms: r.get("decode_ms").and_then(|j| j.as_f64()),
         output_tokens: r.get("output_tokens").and_then(|j| j.as_u64()),
         duration_s: r.get("duration_s").and_then(|j| j.as_f64()),
-        source: "GET /metrics requests[-1] decode_tok_s, prompt_read/prompt_ms".to_string(),
+        source: "GET /metrics requests[-1]: decode_tok_s, and prompt_read/prompt_ms for prefill".to_string(),
         measured_unix: time.floor() as u64,
     })
 }
@@ -845,10 +866,13 @@ mod tests {
               "prompt_read":5,"prompt_ms":2429.0,"decode_ms":3595.0,"decode_tok_s":32.5}]}"#;
         let sp = speed_from_metrics(body).expect("the turn is there");
         assert_eq!(sp.decode_tok_s, Some(32.5));
-        // 5 tokens read in 2429 ms, not 65: 60 of them were reused from the prompt cache, and
-        // dividing the whole prompt by the prefill time would report a card as fast as its
-        // cache is good.
-        assert!((sp.prefill_tok_s.unwrap() - 2.06).abs() < 0.01, "{:?}", sp.prefill_tok_s);
+        // 5 tokens read in 2429 ms, not 65: 60 of them were reused from the prompt cache.
+        // That is not a prefill rate, so it is reported as no measurement rather than as
+        // 2.06 tok/s — a number that would read as a card three orders of magnitude slower
+        // than it is.
+        assert!(sp.prefill_tok_s.is_none(), "a 5-token read is fixed cost, not throughput");
+        assert_eq!(sp.prompt_read, Some(5));
+        assert_eq!(sp.reused, Some(60));
         assert_eq!(sp.measured_unix, 1797101816, "the turn's own instant, not the pass's");
         assert_eq!(metrics_url("https://strata-services2.int.leighhack.org/v1"), "https://strata-services2.int.leighhack.org/v1/metrics");
     }
@@ -860,5 +884,40 @@ mod tests {
         let body = r#"{"engine":{"model":"Qwen4-35B-A3B-Ultra.strata"},"live":{"state":"idle"},"requests":[]}"#;
         assert!(speed_from_metrics(body).is_none());
         assert!(speed_from_metrics("not json at all").is_none());
+    }
+
+    #[test]
+    fn a_reused_prompt_is_printed_as_reuse_and_not_as_a_prefill_rate() {
+        // The shape every engine in the fleet is actually being driven with on 2026-12-12:
+        // Home Assistant resending a 45,247-token conversation of which 844 tokens were new.
+        // `prompt_read / prompt_ms` here is 86.1 tok/s, which is a real quotient and a wrong
+        // answer to "how fast does this model prefill" — so the reader keeps the numbers a
+        // reader needs (read, reused, prompt_ms) alongside the rate.
+        let body = r#"{"requests":[{"time":1797112367.61,"duration_s":66.3,"prompt_tokens":45247,
+            "prompt_read":844,"reused":44403,"prompt_ms":9805.0,"decode_ms":64503.7,"decode_tok_s":24.4,
+            "output_tokens":1576}]}"#;
+        let sp = speed_from_metrics(body).expect("the turn is there");
+        assert_eq!(sp.prompt_tokens, Some(45247));
+        assert_eq!(sp.prompt_read, Some(844));
+        assert_eq!(sp.reused, Some(44403));
+        assert!((sp.prefill_tok_s.unwrap() - 86.08).abs() < 0.01, "{:?}", sp.prefill_tok_s);
+    }
+
+    #[test]
+    fn the_same_pack_measures_ten_times_faster_when_the_prompt_is_fresh() {
+        // aibox, 2026-12-12, same pack, same card: 66 tokens read gave 20.3 tok/s derived,
+        // 1,700 tokens read gave 85.8. The tiny turn is the engine's fixed cost; that is the
+        // whole reason MIN_PREFILL_TOKENS exists.
+        let small = r#"{"requests":[{"time":1797112586.3,"duration_s":5.6,"prompt_tokens":59,
+            "prompt_read":59,"reused":0,"prompt_ms":2929.7,"decode_ms":2627.5,"decode_tok_s":11.4,
+            "output_tokens":30}]}"#;
+        let big = r#"{"requests":[{"time":1797112613.8,"duration_s":22.3,"prompt_tokens":1700,
+            "prompt_read":1700,"reused":0,"prompt_ms":19819.0,"decode_ms":2501.6,"decode_tok_s":12.0,
+            "output_tokens":30}]}"#;
+        let s = speed_from_metrics(small).expect("the small turn");
+        let b = speed_from_metrics(big).expect("the big turn");
+        assert!(s.prefill_tok_s.is_none(), "59 tokens is below the measurement floor");
+        assert!((b.prefill_tok_s.unwrap() - 85.78).abs() < 0.01, "{:?}", b.prefill_tok_s);
+        assert_eq!(b.decode_ms, Some(2501.6));
     }
 }

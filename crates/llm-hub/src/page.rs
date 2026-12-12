@@ -165,6 +165,12 @@ fn rate(v: f64) -> String {
     format!("{v:.1}")
 }
 
+/// One decimal for a duration in seconds too, so "1,576 out in 64.5 s" reads the same way
+/// the rate does and the cell's arithmetic is checkable at a glance.
+fn round1(v: f64) -> String {
+    format!("{v:.1}")
+}
+
 /// The throughput cell. The engine's own measurement of the last turn it served is the
 /// first line, because it is the only one that is a fact about *this* card today; the row's
 /// declared estimate is the second, because it is what a cold pack on a switchable box is
@@ -179,29 +185,60 @@ fn speed_cell(r: &Row, now: u64) -> String {
     match &r.live_speed {
         Some(sp) => {
             let mut bits: Vec<String> = Vec::new();
+            // The rate and the turn it came from are one cell: "24.4 tok/s decode (1,576 out
+            // in 64.5 s)" is arithmetic a reader can check, and a bare number is not.
             if let Some(v) = sp.decode_tok_s {
                 bits.push(format!("{} tok/s decode", rate(v)));
             }
             if let Some(v) = sp.prefill_tok_s {
-                bits.push(format!("{} tok/s prefill", rate(v)));
+                bits.push(format!(
+                    "{} tok/s prefill of the {} tokens read",
+                    rate(v),
+                    group(sp.prompt_read.unwrap_or(0))
+                ));
             }
-            // The shape of the turn travels with the rate. A "16.8 tok/s prefill" that came
-            // from a 65-token prompt is mostly the engine's fixed per-request cost, and a
-            // reader who cannot see the prompt size cannot tell that from a long read.
+            // The shape of the turn travels with the rate, and it is the *read* tokens, not the
+            // prompt length: a Home Assistant turn whose 45,247-token prompt had 844 tokens
+            // new is KV reuse, and printing the prompt length beside a rate over the read
+            // tokens is a cell that contradicts itself (measured 2026-12-12).
             let value = if bits.is_empty() {
                 "the engine answered /metrics with no turns".to_string()
             } else {
                 let mut shape: Vec<String> = Vec::new();
-                if let Some(n) = sp.prompt_tokens {
-                    shape.push(format!("{} in", group(n)));
+                if let Some(out) = sp.output_tokens {
+                    match sp.decode_ms {
+                        Some(ms) if ms > 0.0 => {
+                            shape.push(format!("{} out in {} s", group(out), round1(ms / 1000.0)))
+                        }
+                        _ => shape.push(format!("{} out", group(out))),
+                    }
                 }
-                if let Some(n) = sp.output_tokens {
-                    shape.push(format!("{} out", group(n)));
+                if let Some(total) = sp.prompt_tokens {
+                    match (sp.prompt_read, sp.reused) {
+                        (Some(read), Some(reused)) => shape.push(format!(
+                            "{} prompt tokens in, {} read, {} reused",
+                            group(total), group(read), group(reused)
+                        )),
+                        (Some(read), None) => shape.push(format!(
+                            "{} prompt tokens in, {} read", group(total), group(read)
+                        )),
+                        _ => shape.push(format!("{} in", group(total))),
+                    }
+                }
+                if sp.prefill_tok_s.is_none() {
+                    if let Some(read) = sp.prompt_read {
+                        if read < common_llm::MIN_PREFILL_TOKENS {
+                            shape.push(format!(
+                                "prefill needs at least {} tokens read, this turn read {}",
+                                common_llm::MIN_PREFILL_TOKENS, group(read)
+                            ));
+                        }
+                    }
                 }
                 if shape.is_empty() {
                     bits.join(" · ")
                 } else {
-                    format!("{} ({})", bits.join(" · "), shape.join(", "))
+                    format!("{} ({})", bits.join(" · "), shape.join("; "))
                 }
             };
             let mut src = if sp.measured_unix == 0 {
@@ -479,9 +516,13 @@ mod tests {
             decode_tok_s: Some(32.5),
             prefill_tok_s: Some(305.0),
             prompt_tokens: Some(169182),
+            prompt_read: Some(169182),
+            reused: Some(0),
+            prompt_ms: Some(554.9),
+            decode_ms: Some(4123.0),
             output_tokens: Some(134),
             duration_s: Some(11.2),
-            source: "GET /metrics requests[-1] decode_tok_s, prompt_read/prompt_ms".to_string(),
+            source: "GET /metrics requests[-1]: decode_tok_s, and prompt_read/prompt_ms for prefill".to_string(),
             measured_unix: 1000000300,
         };
         let body = render(&Hub { generated_unix: 1000000600, cards: Vec::new() }, &[menu_row(Some(live))]);
@@ -520,16 +561,46 @@ mod tests {
     fn a_measured_rate_carries_the_shape_of_the_turn_it_came_from() {
         let live = common_llm::Speed {
             decode_tok_s: Some(19.3),
-            prefill_tok_s: Some(16.8),
+            prefill_tok_s: None,
             prompt_tokens: Some(65),
+            prompt_read: Some(65),
+            reused: Some(0),
+            prompt_ms: Some(3888.0),
+            decode_ms: Some(2073.0),
             output_tokens: Some(40),
             duration_s: Some(5.9),
-            source: "GET /metrics requests[-1] decode_tok_s, prompt_read/prompt_ms".to_string(),
+            source: "GET /metrics requests[-1]: decode_tok_s, and prompt_read/prompt_ms for prefill".to_string(),
             measured_unix: 1000000300,
         };
         let body = render(&Hub { generated_unix: 1000000600, cards: Vec::new() }, &[menu_row(Some(live))]);
-        // Without "65 in, 40 out" a 16.8 tok/s prefill reads like a long-document number.
+        // The turn's shape is printed with the rate, and the missing prefill is *said* to be
+        // missing rather than silently dropped: 65 tokens read is the engine's fixed cost,
+        // not a rate, and a cell that quietly omits it looks like a card nobody measured.
         assert!(body.contains("19.3 tok/s decode"), "{body}");
-        assert!(body.contains("(65 in, 40 out)"), "{body}");
+        assert!(body.contains("40 out in 2.1 s"), "{body}");
+        assert!(body.contains("65 prompt tokens in, 65 read"), "{body}");
+        assert!(body.contains("prefill needs at least 200 tokens read"), "{body}");
+    }
+
+    #[test]
+    fn a_reused_prompt_is_printed_as_reuse_beside_the_rate_it_came_from() {
+        let live = common_llm::Speed {
+            decode_tok_s: Some(24.4),
+            prefill_tok_s: Some(86.1),
+            prompt_tokens: Some(45247),
+            prompt_read: Some(844),
+            reused: Some(44403),
+            prompt_ms: Some(9805.0),
+            decode_ms: Some(64503.7),
+            output_tokens: Some(1576),
+            duration_s: Some(66.3),
+            source: "GET /metrics requests[-1]: decode_tok_s, and prompt_read/prompt_ms for prefill".to_string(),
+            measured_unix: 1000000300,
+        };
+        let body = render(&Hub { generated_unix: 1000000600, cards: Vec::new() }, &[menu_row(Some(live))]);
+        assert!(body.contains("24.4 tok/s decode"), "{body}");
+        assert!(body.contains("86.1 tok/s prefill of the 844 tokens read"), "{body}");
+        assert!(body.contains("45,247 prompt tokens in, 844 read, 44,403 reused"), "{body}");
+        assert!(body.contains("1,576 out in 64.5 s"), "{body}");
     }
 }

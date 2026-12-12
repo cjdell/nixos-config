@@ -376,6 +376,38 @@ fn card_json(c: &Card) -> Json {
                             None => null(),
                         },
                     ),
+                    // The half of the prompt that was actually read, and the half that was
+                    // reused from the KV cache. Without these the page cannot say what the
+                    // prefill rate is a rate *over*, which is how it ended up printing a
+                    // 49.9 tok/s "prefill" beside "(238,905 in)".
+                    (
+                        "promptRead".to_string(),
+                        match sp.prompt_read {
+                            Some(v) => number_from_int(v),
+                            None => null(),
+                        },
+                    ),
+                    (
+                        "reused".to_string(),
+                        match sp.reused {
+                            Some(v) => number_from_int(v),
+                            None => null(),
+                        },
+                    ),
+                    (
+                        "promptMs".to_string(),
+                        match sp.prompt_ms {
+                            Some(v) => number_from_f64(v),
+                            None => null(),
+                        },
+                    ),
+                    (
+                        "decodeMs".to_string(),
+                        match sp.decode_ms {
+                            Some(v) => number_from_f64(v),
+                            None => null(),
+                        },
+                    ),
                     (
                         "outputTokens".to_string(),
                         match sp.output_tokens {
@@ -522,6 +554,10 @@ fn speed_of(row: &Json) -> Option<Speed> {
         decode_tok_s: opt_f("decodeTokS"),
         prefill_tok_s: opt_f("prefillTokS"),
         prompt_tokens: opt_u("promptTokens"),
+        prompt_read: opt_u("promptRead"),
+        reused: opt_u("reused"),
+        prompt_ms: opt_f("promptMs"),
+        decode_ms: opt_f("decodeMs"),
         output_tokens: opt_u("outputTokens"),
         duration_s: opt_f("durationS"),
         source: text_of(sp, "source"),
