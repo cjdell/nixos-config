@@ -367,9 +367,13 @@ in {
     # **The unit that makes the menu's pack the boot pack.** The same shape as
     # `machines/services2/llm-node-warm.service`: `Type = oneshot` with `RemainAfterExit`,
     # because `llm-node ensure` forks the serve parent and exits — without `RemainAfterExit`
-    # systemd would take the engine's cgroup down the moment `ensure` returned. Every pack the
-    # router ensures later starts its child inside this unit, so `systemctl stop llm-node-warm`
-    # is the one command that takes the model off the card whoever is resident.
+    # systemd would take the engine's cgroup down the moment `ensure` returned. It does not own
+    # the loads that come afterwards: measured 2026-12-12, `systemctl stop llm-node-warm` left
+    # one `strata-host` process running and `/health` answering `ok`, because every load after
+    # the boot one is started by an ssh-invoked `ensure` and its child lives in the ssh session's
+    # scope. The verb that actually parks the model is `sudo llm-node stop --packs /etc/llm-node/packs.json
+    # --state /var/lib/llm-node/state.json` — and the router's forced command (`/etc/llm-node/ctl`)
+    # deliberately offers only `status`, `packs` and `ensure`, so `stop` is a human's verb.
     #
     # `TimeoutStartSec` sits above the pack's `loadMs` (45 s declared, 23 s measured to a
     # healthy endpoint on 2026-12-05, 5.8 s of switch on 2026-12-12). `after` names

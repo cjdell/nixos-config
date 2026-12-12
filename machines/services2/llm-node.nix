@@ -699,10 +699,15 @@ in {
     # kill a load that was simply still working. `StateDirectory` is what makes `/var/lib/llm-node`
     # exist on a box that has never run the controller.
     #
-    # **The unit owns the engine's cgroup from then on.** Every pack the router ensures later starts
-    # its child inside this unit, so `systemctl stop llm-node-warm` takes the model off the card
-    # whoever is resident, and `active (exited)` with tasks still in the cgroup is the normal shape
-    # rather than a leftover process.
+    # **What this unit owns, and what it does not.** `RemainAfterExit` is the load-bearing part:
+    # `ensure` forks the serve parent and exits, and without it systemd would take the engine's
+    # cgroup down the moment the unit "finished". It does **not** keep later loads under it.
+    # Measured 2026-12-12 on this box: `systemctl status llm-node-warm` reports `Tasks: 0` while
+    # the Q2_0 engine is loaded, because every load after the boot one arrives over ssh and its
+    # child inherits the ssh session's scope (`/user.slice/user-1234.slice/session-21.scope`),
+    # not the unit's. So the verb that takes a model off the card is `llm-node stop`, not
+    # `systemctl stop llm-node-warm`; the same thing was verified on aibox the same day, where
+    # stopping the warm unit left the engine answering `/health`.
     systemd.services.llm-node-warm = {
       description = "Load services2's default pack on the RTX 3060 at boot";
       after = ["network-online.target"];

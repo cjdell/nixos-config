@@ -85,8 +85,10 @@
     # `default = true`: this is what a cold box comes up on, and it is the only pack this box
     # has a menu row for, so the endpoint pi and the Slack bot dial answers with the model the
     # menu names. `./llm-node.nix`'s `llm-node-warm.service` runs the same `ensure` at boot that
-    # the router runs on request, and `systemctl stop llm-node-warm` takes the model off the
-    # card whoever is resident, because that unit owns the child's cgroup.
+    # the router runs on request. What parks the model is `sudo llm-node stop --packs
+    # /etc/llm-node/packs.json --state /var/lib/llm-node/state.json`, not `systemctl stop
+    # llm-node-warm`: only the boot load runs inside that unit's cgroup (measured 2026-12-12,
+    # stopping it left the engine answering `/health`).
     "qwen3.8-flash-next-iq2xs" = {
       title = "Qwen3.8-Flash-Next (IQ2_XS, 125B)";
       default = true;
