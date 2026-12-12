@@ -44,6 +44,15 @@ frame naming `solis2` — `invalid type: null, expected f64`, silent inside
 `if let Ok(...)`. The wire type is `Option<f64>` now, pinned by
 `nan_battery_power_round_trips_as_null`; the fixtures never carried an AC
 unit, which is why 184 green tests missed it.
+And the responsive classes are another orphan: the markup speaks
+`stats-vertical sm:stats-horizontal` / `md:grid-cols-4`, but the
+hand-written sheet (kept byte-identical to the Solid original) has zero
+`:`-escaped selectors, so desktop rendered the mobile base — one-column
+stat stacks at 1280px — until `assets/styles.css` grew the variant rules
+with the standard 640/768/1024 gates. Headless verification must set a
+desktop viewport (`Emulation.setDeviceMetricsOverride`) and assert
+computed `flexDirection`/`gridTemplateColumns`; a text-only check cannot
+see a layout collapse.
 **The allow-list needs both tailnet families:** `TAILSCALE_SUBNET` is the v4
 CGNAT prefix only, and an IPv6-preferred tailnet browser presents the
 `fd7a:115c:a1e0::/48` ULA — without `TAILNET_V6_SUBNET` in the list it 403s
