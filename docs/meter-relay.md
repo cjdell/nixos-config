@@ -14,13 +14,24 @@ in sops now and there is no `.env` on the host. It reads the grid meter
 over serial Modbus RTU, re-serves those registers to the inverters, nudges them
 with per-inverter PIDs so grid export tracks `MR_METER_TARGET_POWER`, charges the
 batteries in the Octopus Go window, publishes to Home Assistant + InfluxDB, and
-serves a Solid.js dashboard on `:8484` (`/api/status`, `/api/history`,
-`/api/events` SSE, `/api/connections`, legacy `/stats`) with a second
-`/#/diagnostics` page. From inside our networks the bookmark is
+serves a Dioxus fullstack dashboard on `:8484` — since 2026-12-12 the same
+Rust crate renders the pages (SSR + a `wasm32` client, daisyUI + Tailwind;
+`dx build --fullstack` emits the exe and `public/` in one derivation, no npm,
+no crane any more; the old Solid sources survive only in git history) —
+`/api/status`, `/api/history`, `/api/events` SSE, `/api/connections`, legacy
+`/stats`, with a second `/#/diagnostics` page. From inside our networks the bookmark is
 `https://meter.home.chrisdell.info` — an nginx vhost (`services/meter-relay.nix`)
 with no login of its own, so its LAN/VLAN10/WireGuard/tailnet allow-list *is* the
 access control, and it turns SSE buffering off because the dashboard holds an
-`EventSource` open. `/api/modbus` and `/api/inverter/<id>/target` are POST write
+`EventSource` open.
+**The allow-list needs both tailnet families:** `TAILSCALE_SUBNET` is the v4
+CGNAT prefix only, and an IPv6-preferred tailnet browser presents the
+`fd7a:115c:a1e0::/48` ULA — without `TAILNET_V6_SUBNET` in the list it 403s
+on `/`, `/assets/*` and `/api/*`, which looks exactly like a client bug: a
+frozen `connecting / Waiting for telemetry` screenshot while every
+server-side probe (`application/wasm`, live SSE, 0.2 s `/api/status`) reads
+clean (live 2026-12-12; the nginx error log naming the `fd7a:` client is the
+tell). `/api/modbus` and `/api/inverter/<id>/target` are POST write
 endpoints behind that same allow-list.
 
 - **The endpoint→role mapping is discovered at startup, because the ports are
