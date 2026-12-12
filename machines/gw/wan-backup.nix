@@ -68,6 +68,18 @@
       "/run/wan-manager"
       "--tunnel-interface"
       NICS.UPLINK_TUNNEL
+      # The tunnel's declared gate: the LNS `/32` — and so the L2TP socket at
+      # dial time — follows this NIC whenever it is eligible, and the selected
+      # egress otherwise. 2026-12-12: on a reboot the USB backup's DHCP lease
+      # beat the hub's by 5 s, the ranking pinned that egress for the 600 s
+      # failback dwell, and the session dialled twice over the lossy cellular
+      # path — `xl2tpd`'s control channel desynchronised and killed each after
+      # 2.5-5.6 min, so recovery took 9.5 min (`docs/wan-manager-2026-11-09.md`).
+      # This is the same NIC `./uplink.nix`'s preStart gates on; its address,
+      # gateway and eligibility stay discovered every tick — the pin names the
+      # tunnel's declaration, never a route.
+      "--tunnel-egress"
+      NICS.UPLINK_NIC
       "--tunnel-table"
       "100"
       "--hub-table"

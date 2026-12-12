@@ -58,10 +58,15 @@ struct Manager {
     /// that turns them into a decision.
     history: History,
     policy: Policy,
-    /// When the selected egress last moved. A move strands the AAISP session's
-    /// socket on the old path, so the session is redialled once the new route
-    /// has settled — not on the tick the move happened.
-    egress_changed_at: Option<Instant>,
+    /// The device the LNS `/32` was written on last tick, and when that path
+    /// last moved. The L2TP socket binds at dial time by the route to the
+    /// endpoint, so a change to the **LNS path** — not to the main egress — is
+    /// what strands the session, and the session is redialled once the new
+    /// route has settled. With `--tunnel-egress` the main egress may move
+    /// between backups without touching the tunnel at all (2026-12-12: it
+    /// pinned a session to a lossy path for 9.5 min at boot).
+    prev_l2tp: Option<String>,
+    l2tp_changed_at: Option<Instant>,
     last_redial: Option<Instant>,
     ticks: u64,
     started: Instant,
@@ -90,7 +95,8 @@ impl Manager {
             prev_tunnel: None,
             history: History::default(),
             policy: Policy::default(),
-            egress_changed_at: None,
+            prev_l2tp: None,
+            l2tp_changed_at: None,
             last_redial: None,
             ticks: 0,
             started: Instant::now(),
@@ -341,49 +347,59 @@ impl Manager {
         self.usb_checked = Some(Instant::now());
     }
 
-    /// Redial the AAISP session when the egress it was established over moves.
+    /// Redial the AAISP session when the path to the LNS moves.
     ///
     /// This is the repair the daemon deliberately did *not* do in its first
     /// version, on the grounds that restarting a unit on every ranked change
     /// trades the 60 s echo timeout for a redial loop. That reasoning was right
     /// about the loop and wrong about the cause: the loop was the ranking moving
     /// the network on a single lost probe. With both directions of the ranking
-    /// held for a duration, an egress move means the path really changed, and a
-    /// stranded session is the *only* outcome — the L2TP socket is bound to the
-    /// old path's source address, verified 2026-11-09 (an egress move at
-    /// 19:54:25 and a fresh session at 19:54:54). So: wait for the new route to
-    /// be installed, restart the session, and never do it more often than the
-    /// cooldown — a redial storm is the failure mode this guard exists for.
+    /// held for a duration, an LNS-path move means the route the socket bound to
+    /// really changed, and a stranded session is the *only* outcome — the L2TP
+    /// socket is bound to the old path's source address, verified 2026-11-09 (an
+    /// egress move at 19:54:25 and a fresh session at 19:54:54). So: wait for
+    /// the new route to be installed, restart the session, and never do it more
+    /// often than the cooldown — a redial storm is the failure mode this guard
+    /// exists for. Since 2026-12-12 the trigger is `rank::l2tp_egress`, not the
+    /// main egress: with the pin, a backup-to-backup egress move leaves the
+    /// `/32` (and the live socket) on the hub and needs no redial at all.
     fn maybe_redial_tunnel(&mut self, actions: &mut Vec<String>) {
         if self.cfg.tunnel_redial.is_zero() {
             return;
         }
-        let Some(egress) = self.sel.best.map(|i| self.candidates[i].info.name.clone()) else {
-            self.egress_changed_at = None;
+        let l2tp_dev = rank::l2tp_egress(
+            &self.candidates,
+            self.cfg.tunnel_egress.as_deref(),
+            self.sel.best,
+        )
+        .map(|i| self.candidates[i].info.name.clone());
+        let Some(dev) = l2tp_dev else {
+            self.l2tp_changed_at = None;
             return;
         };
-        // The tick the move happens on: arm the timer and let the new default
-        // route settle before anything is restarted.
-        if Some(egress.as_str()) != self.prev_best.as_deref() {
-            if self.prev_best.is_some() {
-                self.egress_changed_at = Some(Instant::now());
+        // The tick the move happens on: arm the timer and let the new route
+        // settle before anything is restarted.
+        if Some(dev.as_str()) != self.prev_l2tp.as_deref() {
+            if self.prev_l2tp.is_some() {
+                self.l2tp_changed_at = Some(Instant::now());
             }
+            self.prev_l2tp = Some(dev);
             return;
         }
-        let Some(changed) = self.egress_changed_at else {
+        let Some(changed) = self.l2tp_changed_at else {
             return;
         };
         if changed.elapsed() < self.cfg.tunnel_redial {
             return;
         }
-        self.egress_changed_at = None;
+        self.l2tp_changed_at = None;
         if self
             .last_redial
             .map(|t| t.elapsed() < self.cfg.tunnel_redial_cooldown)
             .unwrap_or(false)
         {
             actions.push(
-                "egress moved but the AAISP session was redialled recently; leaving it to pppd's echo timeout"
+                "LNS path moved but the AAISP session was redialled recently; leaving it to pppd's echo timeout"
                     .to_string(),
             );
             return;
@@ -395,7 +411,7 @@ impl Manager {
             30,
         ) {
             Some((0, _, _)) => actions.push(format!(
-                "redialled {unit}: the egress moved to {egress}, and the session's socket was bound to the old path"
+                "redialled {unit}: the path to the LNS moved to {dev}, and the session's socket was bound to the old path"
             )),
             Some((code, _, err)) => actions.push(format!(
                 "redialling {unit} failed (exit {code}): {}",

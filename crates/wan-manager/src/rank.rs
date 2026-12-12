@@ -84,6 +84,34 @@ fn best_egress(candidates: &[Candidate], skip: Option<usize>) -> Option<usize> {
         .map(|(i, _)| i)
 }
 
+/// Which candidate the L2TP `/32` — and so the L2TP socket at dial time —
+/// should follow. The tunnel's declared gate wins whenever it is itself
+/// eligible: an interface the session's unit already gates on is the path the
+/// tunnel was built to ride, and a healthy *alternative* egress must not
+/// steal it. With no pin, or a gate that is not eligible (the hub really is
+/// down or has no upstream), it is the selected egress — the documented
+/// off-net behaviour is untouched.
+///
+/// Measured 2026-12-12 without this: a reboot's 5 s DHCP race let the USB
+/// backup become the egress, the 600 s failback dwell held it, and the
+/// session dialled twice over a lossy cellular path — a UDP control channel
+/// that desynchronises, `Maximum retries exceeded`, and a 9.5-minute
+/// recovery. The pin is what makes the *tunnel's* path independent of the
+/// *network's* egress.
+pub fn l2tp_egress(
+    candidates: &[Candidate],
+    pinned: Option<&str>,
+    best: Option<usize>,
+) -> Option<usize> {
+    pinned
+        .and_then(|name| {
+            candidates.iter().position(|c| {
+                c.info.name == name && c.info.kind != Kind::Tunnel && c.eligible()
+            })
+        })
+        .or(best)
+}
+
 impl Candidate {
     pub fn new(info: IfaceInfo) -> Self {
         Candidate {
@@ -313,6 +341,13 @@ mod tests {
         c
     }
 
+    fn wired(name: &str, answering: bool, bps: f64) -> Candidate {
+        let mut c = path(name, true, answering, bps);
+        c.info.kind = Kind::Wired;
+        c.info.usb = false;
+        c
+    }
+
     fn select(
         candidates: &mut [Candidate],
         history: &mut History,
@@ -396,5 +431,51 @@ mod tests {
         let mut c = vec![path("a", true, true, 500_000.0), path("b", true, true, 600_000.0)];
         assert_eq!(select(&mut c, &mut history, "a", policy).as_deref(), Some("a"));
         assert!(history.challenger.is_none());
+    }
+
+    fn scored(mut c: Vec<Candidate>) -> Vec<Candidate> {
+        for x in c.iter_mut() {
+            x.score = x.score();
+        }
+        c
+    }
+
+    /// The declared gate owns the LNS route whenever it is eligible, even
+    /// while a backup holds the main egress (the 2026-12-12 boot race).
+    #[test]
+    fn an_eligible_gate_owns_the_lns_route() {
+        // The hub is eligible but measures slower than the backup today, so
+        // the backup is the egress — and the tunnel still rides the hub.
+        let c = scored(vec![
+            path("enp0s29u1u2u1", true, true, 500_000.0),
+            wired("router-uplink", true, 100_000.0),
+        ]);
+        let best = best_egress(&c, None);
+        assert_eq!(best.map(|i| c[i].info.name.as_str()), Some("enp0s29u1u2u1"));
+        let l2tp = l2tp_egress(&c, Some("router-uplink"), best);
+        assert_eq!(l2tp.map(|i| c[i].info.name.as_str()), Some("router-uplink"));
+    }
+
+    /// A gate with no lease, no carrier or no internet through it releases the
+    /// pin: the tunnel then dials off-net, over the selected egress, as the
+    /// emergency contract says.
+    #[test]
+    fn an_ineligible_gate_releases_to_the_egress() {
+        // Gateway and internet probes fail, so the pin releases whatever the
+        // egress is, even though the hub would out-score it when healthy.
+        let c = scored(vec![
+            path("enp0s29u1u2u1", true, true, 500_000.0),
+            wired("router-uplink", false, 20_000_000.0),
+        ]);
+        let best = best_egress(&c, None);
+        let l2tp = l2tp_egress(&c, Some("router-uplink"), best);
+        assert_eq!(l2tp.map(|i| c[i].info.name.as_str()), Some("enp0s29u1u2u1"));
+
+        // A pin naming an interface that does not exist behaves the same.
+        let l2tp = l2tp_egress(&c, Some("router-uplink"), best_egress(&c, None));
+        assert_eq!(l2tp.map(|i| c[i].info.name.as_str()), Some("enp0s29u1u2u1"));
+        // With no pin at all, it is always the egress.
+        let l2tp = l2tp_egress(&c, None, best);
+        assert_eq!(l2tp.map(|i| c[i].info.name.as_str()), Some("enp0s29u1u2u1"));
     }
 }

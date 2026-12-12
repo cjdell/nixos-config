@@ -24,14 +24,17 @@
 # to heal without a human:
 #
 #   * xl2tpd redials forever (`redial = yes`, no `max redials` — xl2tpd only
-#     gives up when that value is non-zero);
+#     gives up when that value is non-zero), and its control-message close
+#     (`max retries`, default 5) is set unreachable — see `xl2tpd.conf` below;
 #   * pppd notices a dead session with LCP echoes (10 s, 6 misses) and exits,
 #     which makes xl2tpd tear the call down and redial;
 #   * if xl2tpd itself exits, systemd restarts it with the network's never-give-up
 #     policy (Restart=always, startLimitIntervalSec=0);
-#   * the unit refuses to start until `router-uplink` has an IPv4 address, so a
-#     dial while the cable is out fails visibly and is retried, rather than
-#     binding an L2TP socket to a NIC with no route to the endpoint.
+#   * the unit refuses to start until there is *some* route to the endpoint:
+#     either `router-uplink` has an IPv4 address (the normal case) or another
+#     interface has a default route (the off-net case the wan-manager docs
+#     promise). A dial while both are absent fails visibly and is retried,
+#     rather than binding an L2TP socket to a NIC with no route to the endpoint.
 {
   config,
   lib,
@@ -204,11 +207,18 @@ in {
       set -eu
       install -d -m 0700 /run/xl2tpd-aaisp
 
-      # Do not dial until the hub has given the uplink NIC an address: the L2TP
-      # socket needs a route to the endpoint, and a dial before DHCP fails in a
-      # way that looks like AAISP's fault.  The unit's Restart=always turns a
-      # failure here into a retry every RestartSec, which is the cable-out case.
-      ${pkgs.iproute2}/bin/ip -4 addr show dev ${NICS.UPLINK_NIC} | ${pkgs.gnugrep}/bin/grep -q 'inet '
+      # Do not dial until there is a route to the endpoint. The normal path is
+      # the hub having given the uplink NIC an address; the documented
+      # emergency path ("What it cannot do", `docs/wan-manager-2026-11-09.md`)
+      # is the session dialling over a backup *when the hub is genuinely down*,
+      # which needs any default route rather than the hub's. Requiring the hub
+      # alone made the gate close every off-net redial too — a `systemctl
+      # restart` while the cable was out could not even start, which read as
+      # the tunnel refusing to recover. The unit's Restart=always turns a
+      # failure here into a retry every RestartSec, which is the
+      # no-egress-at-all case.
+      ${pkgs.iproute2}/bin/ip -4 addr show dev ${NICS.UPLINK_NIC} | ${pkgs.gnugrep}/bin/grep -q 'inet ' \
+        || ${pkgs.iproute2}/bin/ip -4 route show default | ${pkgs.gnugrep}/bin/grep -q .
 
       password="$(cat /run/secrets/aaisp_ppp_password)"
       printf '%s * %s *\n' '${NICS.L2TP_USERNAME}' "$password" > /run/xl2tpd-aaisp/pap-secrets
@@ -223,6 +233,16 @@ in {
       cat > /run/xl2tpd-aaisp/xl2tpd.conf <<EOF
       [global]
       access control = no
+      # `max retries` (default 5, xl2tpd.conf(5)) closes the tunnel when one
+      # control message has retransmitted this many times, and the retransmit
+      # backoff is exponential (1<<n seconds), so a control channel that merely
+      # stalls on a lossy path hit `Maximum retries exceeded … Closing` twice
+      # on 2026-12-12 — each close is a redial hole even though pppd's data
+      # channel was still carrying 170 MB. 100 makes a retransmit-exhaustion
+      # close unreachable in practice; the checks that actually measure
+      # liveness remain: pppd's LCP echo (10 s x 6), the LNS's StopCCN, and
+      # wan-manager's probes plus its LNS-path redial.
+      max retries = 100
 
       [lac aaisp]
       lns = ${NICS.L2TP_ENDPOINT}

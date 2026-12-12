@@ -235,6 +235,43 @@ The counter to watch is the journal line count of `wan-manager: backup` over an 
 
 **Forcing everything through the tunnel is not that fix.** `ppp0` is currently carried *over* a backup (`ip route get 194.4.172.12` → `via 192.168.1.1`), so it has nothing better to offer; moving every VLAN's mark to 1 would concentrate the whole network on one 0.5 Mbit path and make each of these outages total instead of confined to VLAN 225. The split in `docs/router-and-dns.md` ("Which uplink each VLAN leaves by") exists because only VLAN 225 needs the tunnel's public addresses, and it is worth revisiting only once the hub carries traffic again.
 
+## The tunnel rode the path that won the boot race (measured 2026-12-12)
+
+**The report was "the AAISP WAN took ~10 minutes to restore after a reboot", and the largest chunk of the delay was the anti-flap rule this doc added on 2026-11-09.** A reboot let the USB backup's DHCP lease (`14:42:03`) beat the AAISP hub port's (`14:42:08`) by 5 s; wan-manager's first-ever egress decision (`14:42:09`) therefore named the USB path, the `--failback-dwell` 600 s rule forbade the healthy wired challenger from taking the seat voluntarily, and the L2TP `/32` — which is what decides the source address of the L2TP socket at dial time — followed the USB path with the egress. Measured on `gw`:
+
+```text
+14:41:55  boot
+14:42:02  xl2tpd-aaisp pre-start fails (router-uplink has no lease yet) → RestartSec=10s
+14:42:03  enp0s29u1u2u1 (USB backup) gains its lease  — 5 s before the hub
+14:42:08  router-uplink gains its lease (192.168.30.82 via 192.168.30.1)
+14:42:09  wan-manager: backup (egress enp0s29u1u2u1)   # the race decides the LNS path
+14:42:13  session 1: CHAP OK, ppp0 81.187.223.123 — over the USB egress
+14:45:50  check_control: Received out of order control packet (got 8, expected 9) …
+14:47:44  Maximum retries exceeded for tunnel 54129. Closing.        # session 1, 5.6 min
+14:48:37  session 2 (xl2tpd redial): same desync
+14:51:03  control_finish: Connection closed … (LCP timeout)          # session 2, 2.5 min
+14:51:12  wan-manager: primary (egress router-uplink)                # the dwell / failover window
+14:51:34  wan-manager: primary (egress router-uplink, tunnel ppp0)   # stable since
+```
+
+**Two mechanisms turned a 5-second race into a 9.5-minute outage, and neither is visible from `just check`.** First, L2TP's control channel is UDP with sequence numbers, and `xl2tpd` discards the LNS's retransmits as "bad control packet" instead of re-ACKing them: on a lossy cellular path the control connection stalls, retransmits exhaust, and `control_xmit` closes a tunnel whose *data* channel was still carrying 171 MB. Both doomed sessions looked perfectly healthy in the meantime — `tunnel ppp0` in the decision line, table 100 defaulted, VLAN 225 on the public `/29` — for 5.6 and 2.5 minutes. Second, the only thing that eventually moved the egress to the hub was the ranking's own duration rules; the tunnel could not move itself because the `/32` followed the egress, and the egress was pinned by the `--failback-dwell` that stops *voluntary* moves. The 2026-11-09 lesson (every move rewrites the NAT source of every connection) is still correct for the network; it was simply never true for the *tunnel*, whose socket only cares about the route to the LNS.
+
+**The fix decouples the tunnel's path from the network's egress.** `--tunnel-egress` (`machines/gw/wan-backup.nix`, naming the same `router-uplink` the session's own unit already gates on) makes the LNS `/32` — and so the L2TP socket at dial time — follow the hub whenever the hub is *eligible* (own gateway answering, internet through it: the ordinary probe, still discovered every tick), falling back to the selected egress otherwise, so the documented off-net emergency is untouched. The main egress can now flap USB-to-Wi-Fi all day and the tunnel stays on the hub, and `maybe_redial_tunnel` moved from "the egress changed" to "the **LNS path** changed" — the only event that actually strands a socket — so a backup-to-backup egress move no longer restarts a healthy session at all. The `clear_ours` hold follows the `/32` device, so the pinned endpoint route is `replace`d, never deleted-and-re-installed (the 2026-11-11 atomicity rule applies to the `/32` too).
+
+**Two more halves of "stays up" are in `machines/gw/uplink.nix`.** `max retries = 100` in `[global]` (the close this section is about; `xl2tpd.conf(5)` default 5, and the retransmit backoff is `1<<n` seconds, so 100 is unreachable in practice): a stalled control message no longer kills a live session, and the things that *measure* liveness remain — pppd's LCP echo (10 s x 6), the LNS's StopCCN, and this daemon's probes. And the `preStart` gate now opens for *any* default route, not only the hub's address: requiring the hub alone meant that even a `systemctl restart` while the cable was out could not start the unit, so the "dial over the working backup path" recovery in "What it cannot do" could not actually happen. A dial while both are absent still fails visibly and retries every `RestartSec`.
+
+Re-verify, on the box, after a reboot with both WANs connected:
+
+```bash
+journalctl -b 0 -u xl2tpd-aaisp | grep -cE 'out of order|Maximum retries'   # expect 0
+ip route get 194.4.172.12                                                   # via 192.168.30.1 dev router-uplink
+journalctl -b 0 -u wan-manager | head -6                                    # primary by ~14:42:1x, not :51
+journalctl -b 0 -u wan-manager | grep -c redialled                          # expect 0 at boot
+sudo systemctl restart xl2tpd-aaisp && ip -4 -o addr show ppp0               # preStart passes
+```
+
+The counter to watch on a healthy day is `out of order` in the `xl2tpd-aaisp` journal: zero means the session is on a path that carries control traffic.
+
 ## Status
 
 `https://network-info.int.leighhack.org/` has an **Uplink** tab (`/api/wan`) showing the selected egress, the tunnel, every candidate with its gateway/internet/latency/throughput/ score/verdict, every wireless adapter's association and BSS list, the USB diagnosis, and the repairs applied on the last tick. `/metrics` gains `wan_manager_*` series.
@@ -243,6 +280,6 @@ The counter to watch is the journal line count of `wan-manager: backup` over an 
 
 - A phone that cannot enumerate on the router's own USB controller is not made to work by this daemon on that controller; the *path* through another box's controller is what `--relay-candidate` (above) adds, and a phone whose tether refuses forwarded traffic is still refused traffic.
 
-- The hotspot alone still gives no IPv6 and no inbound public services. What restores them is the AAISP L2TP session dialling over the working path. Moving the selected egress rewrites the `/32` to the LNS, but the L2TP socket is already bound to the old path's source address, so the session is stranded until something redials it — measured 2026-11-09 19:54: an egress move at 19:54:25 (this daemon's own journal: `tunnel down`) and a new session at 19:54:54, thirty seconds with no IPv6 and VLAN 225's IPv4 on the fallback. **The daemon now redials the session itself on an egress move** ("Sessions were dying…" below); the break-glass script still does it too (`--no-tunnel` opts out). If AAISP's LNS refuses the off-net session, the network is IPv4-only until the hub returns.
+- The hotspot alone still gives no IPv6 and no inbound public services. What restores them is the AAISP L2TP session dialling over the working path. Since 2026-12-12 that path is the hub's NIC whenever the hub is eligible (`--tunnel-egress`, above); with the hub genuinely down the `/32` falls back to the selected egress, and when the *LNS path* changes the L2TP socket is still bound to the old path's source address, so the session is stranded until something redials it — measured 2026-11-09 19:54: an egress move at 19:54:25 (this daemon's own journal: `tunnel down`) and a new session at 19:54:54, thirty seconds with no IPv6 and VLAN 225's IPv4 on the fallback. **The daemon now redials the session itself on an LNS-path move** ("The tunnel rode the path that won the boot race" above); the break-glass script still does it too (`--no-tunnel` opts out). If AAISP's LNS refuses the off-net session, the network is IPv4-only until the hub returns.
 - The hotspot is metered and the 2.4 GHz path is slow; the daemon ranks by measured performance, not by cost.
 - A Wi-Fi adapter whose driver is out-of-tree or whose firmware is missing is not made to work by discovery. Enumerating it and saying so is what the status does.

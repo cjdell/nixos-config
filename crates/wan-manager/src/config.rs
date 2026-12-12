@@ -8,6 +8,13 @@
 //! framed packet is not mistaken for an uplink), and the two policy-routing
 //! tables the firewall's marks already read. Which NIC is the hub, which SSID is
 //! the hotspot, which USB port the phone is on: all discovered at runtime.
+//!
+//! The one exception is `tunnel_egress`, and it is the same fact the session's
+//! own unit already encodes (`machines/gw/uplink.nix` refuses to dial until
+//! *that* NIC has a lease): the L2TP socket belongs on the hub's NIC whenever
+//! the hub is up, and no amount of discovery can declare which NIC a session
+//! was built to ride. Its address, gateway and eligibility are still discovered
+//! every tick — the pin names the interface, never a route.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -39,6 +46,17 @@ pub struct Config {
     /// The interface pppd creates for the AAISP session. It is discovered, not
     /// assumed to exist: if it is not there, there is no tunnel candidate.
     pub tunnel_interface: String,
+
+    /// The tunnel's **declared gate**: the interface whose path to the LNS the
+    /// `/32` follows whenever that interface is itself eligible, falling back
+    /// to the selected egress otherwise. Measured 2026-12-12: a reboot let the
+    /// USB backup's DHCP lease beat the hub's by 5 s, the ranking pinned that
+    /// egress for the 600 s failback dwell, and the L2TP socket dialled twice
+    /// over the lossy cellular path — `xl2tpd`'s control channel desynchronised
+    /// and killed each session in minutes, so "recovery" took 9.5 min. The pin
+    /// makes the session ride the hub the moment the hub is viable, whatever
+    /// the main egress is doing.
+    pub tunnel_egress: Option<String>,
 
     /// Policy tables the marks select (`machines/gw/networking.nix`).
     pub tunnel_table: u32,
@@ -139,6 +157,7 @@ impl Default for Config {
             psk_file: PathBuf::from("/run/secrets/wan_backup_wifi_psk"),
             state_dir: PathBuf::from("/run/wan-manager"),
             tunnel_interface: "ppp0".into(),
+            tunnel_egress: None,
             tunnel_table: 100,
             hub_table: 200,
             fallback_metric: 100,
@@ -227,6 +246,11 @@ impl Config {
                 "--tunnel-interface" => {
                     if let Some(v) = value(&mut i) {
                         c.tunnel_interface = v;
+                    }
+                }
+                "--tunnel-egress" => {
+                    if let Some(v) = value(&mut i) {
+                        c.tunnel_egress = Some(v);
                     }
                 }
                 "--tunnel-table" => {
@@ -374,6 +398,8 @@ Options:
   --psk-file PATH            file containing that SSID's passphrase
   --state-dir PATH           /run/wan-manager
   --tunnel-interface NAME    ppp0
+  --tunnel-egress NAME       the hub NIC whose path the LNS /32 follows while
+                             that NIC is eligible (unset = follow the egress)
   --tunnel-table N           100
   --hub-table N              200
   --fallback-metric N        100

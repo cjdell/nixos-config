@@ -12,7 +12,7 @@
 
 use crate::config::Config;
 use crate::net::Kind;
-use crate::rank::{Candidate, Selection};
+use crate::rank::{self, Candidate, Selection};
 use crate::util::{run, route_dev};
 
 const SET: &str = "wan_ifaces";
@@ -110,21 +110,29 @@ pub fn ensure_policy_rules(cfg: &Config) -> Vec<String> {
 /// Remove only the routes this daemon installs — and never the ones it is about
 /// to put straight back for the current selection.
 ///
-/// `keep` is the selected device. `apply_routes` re-installs that device's main
-/// default, table-200 default and L2TP `/32` with `ip route replace`, which is
-/// atomic in the kernel: the route is never absent, so no packet is dropped.
-/// Deleting them first is *not* atomic, and that is exactly what this used to
-/// do. Measured on `gw` 2026-11-11: the unconditional delete left the main and
-/// table-200 defaults gone for ~50 ms on every 5 s tick — a ~1 % packet-loss
-/// injector on every forwarded IPv4 packet in the building. That is what "lost
-/// TCP connections" looked like, on a box that was otherwise healthy (0.02 %
-/// retransmits in a spot sample, a silent 36 Mbit/s download, both USB paths
-/// with zero errors). So the selected path is skipped here and left to
-/// `replace`; only routes belonging to a path we are *not* using get deleted.
+/// `keep` is the selected device and `keep_l2tp` the device currently owning
+/// the LNS `/32` (the tunnel's gate when pinned — see `rank::l2tp_egress`);
+/// both are skipped. `apply_routes` re-installs the selected device's main
+/// default and table-200 default and the gate's L2TP `/32` with `ip route
+/// replace`, which is atomic in the kernel: the route is never absent, so no
+/// packet is dropped. Deleting them first is *not* atomic, and that is exactly
+/// what this used to do. Measured on `gw` 2026-11-11: the unconditional delete
+/// left the main and table-200 defaults gone for ~50 ms on every 5 s tick — a
+/// ~1 % packet-loss injector on every forwarded IPv4 packet in the building.
+/// That is what "lost TCP connections" looked like, on a box that was
+/// otherwise healthy (0.02 % retransmits in a spot sample, a silent 36 Mbit/s
+/// download, both USB paths with zero errors). So the selected path is skipped
+/// here and left to `replace`; only routes belonging to a path we are *not*
+/// using get deleted.
 ///
 /// The devices' own DHCP defaults (higher metrics, `proto dhcp`) and pppd's
 /// table-100 route are somebody else's inputs and must survive a clear.
-fn clear_ours(cfg: &Config, candidates: &[Candidate], keep: Option<&str>) -> Vec<String> {
+fn clear_ours(
+    cfg: &Config,
+    candidates: &[Candidate],
+    keep: Option<&str>,
+    keep_l2tp: Option<&str>,
+) -> Vec<String> {
     let mut out = Vec::new();
     let metric = cfg.fallback_metric.to_string();
     let l2tp_metric = cfg.l2tp_metric.to_string();
@@ -142,22 +150,24 @@ fn clear_ours(cfg: &Config, candidates: &[Candidate], keep: Option<&str>) -> Vec
         ]) {
             out.push(format!("cleared stale default dev {dev} (table {table})"));
         }
-        if ip(&[
-            "-4",
-            "route",
-            "del",
-            &format!("{}/32", cfg.l2tp_endpoint),
-            "dev",
-            &dev,
-            "metric",
-            &l2tp_metric,
-        ]) {
+        if keep_l2tp != Some(dev.as_str())
+            && ip(&[
+                "-4",
+                "route",
+                "del",
+                &format!("{}/32", cfg.l2tp_endpoint),
+                "dev",
+                &dev,
+                "metric",
+                &l2tp_metric,
+            ])
+        {
             out.push(format!("cleared stale L2TP route dev {dev}"));
         }
     }
-    // An endpoint route the candidate list no longer names — but not the one the
-    // selection already holds, for the same atomicity reason as above.
-    let held = match keep {
+    // An endpoint route the candidate list no longer names — but not the one
+    // the selection already holds, for the same atomicity reason as above.
+    let held = match keep_l2tp {
         Some(dev) => run(
             "ip",
             &[
@@ -228,7 +238,9 @@ pub fn apply_routes(cfg: &Config, candidates: &[Candidate], sel: &Selection) -> 
         // `keep` is the path chosen this tick: `clear_ours` must not delete the
         // routes that are about to be `replace`d in place (see its comment).
         let keep = sel.best.map(|i| candidates[i].info.name.clone());
-        actions.extend(clear_ours(cfg, candidates, keep.as_deref()));
+        let l2tp_keep = rank::l2tp_egress(candidates, cfg.tunnel_egress.as_deref(), sel.best)
+            .map(|i| candidates[i].info.name.clone());
+        actions.extend(clear_ours(cfg, candidates, keep.as_deref(), l2tp_keep.as_deref()));
     } else {
         actions.push("no non-tunnel egress yet; leaving existing default routes untouched".into());
     }
@@ -302,20 +314,6 @@ pub fn apply_routes(cfg: &Config, candidates: &[Candidate], sel: &Selection) -> 
                     c.info.name, cfg.hub_table, cfg.fallback_metric
                 ));
             }
-            // The tunnel dials *through* this path; without the /32 a dead hub
-            // takes public services and IPv6 with it even while a backup works.
-            let _ = ip(&[
-                "-4",
-                "route",
-                "replace",
-                &format!("{}/32", cfg.l2tp_endpoint),
-                "via",
-                gw,
-                "dev",
-                &c.info.name,
-                "metric",
-                &cfg.l2tp_metric.to_string(),
-            ]);
         } else if c.info.kind.is_gatewayless() {
             // A relay is a point-to-point link to a box that owns the uplink, so
             // there is no next hop to name: `dev <relay>` is the whole route. It
@@ -335,19 +333,6 @@ pub fn apply_routes(cfg: &Config, candidates: &[Candidate], sel: &Selection) -> 
                     cfg.hub_table, cfg.fallback_metric
                 ));
             }
-            // The tunnel still has to dial *through* the relay: name it as the
-            // path to AAISP's LNS so public addresses and IPv6 do not fall away
-            // while the relay is the egress.
-            let _ = ip(&[
-                "-4",
-                "route",
-                "replace",
-                &format!("{}/32", cfg.l2tp_endpoint),
-                "dev",
-                dev,
-                "metric",
-                &cfg.l2tp_metric.to_string(),
-            ]);
         }
     } else if let Some(i) = sel.tunnel {
         // Nothing but the tunnel: it can carry the router's own traffic, and
@@ -357,6 +342,51 @@ pub fn apply_routes(cfg: &Config, candidates: &[Candidate], sel: &Selection) -> 
         let dev = candidates[i].info.name.as_str();
         if route_default(dev, cfg.fallback_metric, None) {
             actions.push(format!("tunnel-only: main default dev {dev}"));
+        }
+    }
+
+    // The tunnel dials *through* a path: the `/32` to the LNS decides which
+    // interface the L2TP socket binds to when xl2tpd dials. That path is the
+    // tunnel's declared gate whenever the gate is eligible — the same NIC the
+    // session's unit gates on — and the selected egress otherwise, which keeps
+    // the documented off-net recovery. Without the pin a 5 s boot race between
+    // two DHCP leases pinned the session to the losing path for the whole
+    // failback dwell (measured 2026-12-12: two sessions, `Maximum retries
+    // exceeded` each, 9.5 min to recover), and the main egress moving over
+    // unrelated backups would strand a socket that was never on it.
+    if let Some(j) = rank::l2tp_egress(candidates, cfg.tunnel_egress.as_deref(), sel.best) {
+        let c = &candidates[j];
+        let wrote = if let Some(gw) = c.info.gateway.as_deref() {
+            ip(&[
+                "-4",
+                "route",
+                "replace",
+                &format!("{}/32", cfg.l2tp_endpoint),
+                "via",
+                gw,
+                "dev",
+                &c.info.name,
+                "metric",
+                &cfg.l2tp_metric.to_string(),
+            ])
+        } else if c.info.kind.is_gatewayless() {
+            // A relay has no next hop to name: `dev <relay>` is the whole
+            // route, for the same reason the table-200 default is `dev`-based.
+            ip(&[
+                "-4",
+                "route",
+                "replace",
+                &format!("{}/32", cfg.l2tp_endpoint),
+                "dev",
+                &c.info.name,
+                "metric",
+                &cfg.l2tp_metric.to_string(),
+            ])
+        } else {
+            false
+        };
+        if wrote {
+            actions.push(format!("L2TP endpoint via {}", c.info.name));
         }
     }
     let _ = run("ip", &["route".to_string(), "flush".to_string(), "cache".to_string()], 5);
