@@ -44,11 +44,20 @@ header {
    viewport edge ("kissing the top"). Float it with the sheet's normal
    rhythm instead — element+class out-specifies the .top-0 utility.
    The negative-Y spread shadow paints a solid --panel band over the
-   12px strip, so scrolled content never peeks above the floating bar
-   (and the drop shadow below is kept from .shadow). */
+   12px strip, so scrolled content never peeks above the floating bar;
+   the matching +14px band gives the same breathing room below the bar
+   while content scrolls under it, and the drop shadow hangs off the
+   extended bottom edge (layout is untouched — pure paint). */
 header.sticky {
   top: 12px;
-  box-shadow: 0 -14px 0 0 var(--panel), 0 3px 12px rgba(0, 0, 0, 0.45);
+  /* +14px to the base 24px margin: the solid bottom band paints over
+     14px of it, so the static (unscrolled) gap to the first section
+     still reads as 24px. */
+  margin-bottom: 38px;
+  box-shadow:
+    0 -14px 0 0 var(--panel),
+    0 14px 0 0 var(--panel),
+    0 16px 12px rgba(0, 0, 0, 0.45);
 }
 
 .brand {
