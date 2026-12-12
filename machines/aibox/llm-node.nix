@@ -4,6 +4,11 @@
 # of a second engine; this file is the aibox half of that fact (./llm-node-packs.nix is
 # the data, `common/llm-plans.nix` the menu, `common/check-llm-plans.nix` the guard).
 #
+# `systemd.services.llm-node-warm`, below, is the unit that loads a pack at boot, and
+# `./llm-node-packs.nix`'s `default = true` row names it. Before 2026-12-12 the boot pack was
+# whatever `./strata.nix`'s `strata.service` happened to serve — a model the menu stopped
+# offering on 2026-12-10, so a cold box answered with something no row could name.
+#
 # ## What is *not* changed, and that is the point
 #
 # `./strata.nix` and its `strata.service` are untouched: still root, still its own state
@@ -80,6 +85,9 @@
 
   P = PACKS.packs;
   flash = P."qwen3.8-flash-next-iq2xs";
+  # The one row ./llm-node-packs.nix marks as the boot pack. The assertion in `config` below
+  # makes "exactly one" a build-time fact, so `lib.head` here is never guessing.
+  defaultPackId = lib.head (lib.attrNames (lib.filterAttrs (_: p: p.default or false) PACKS.packs));
 
   # The main engine + serve layer, built from the flake's `strata` input exactly as
   # `./strata.nix` builds it — the same callPackage with the same argument, so this is the
@@ -229,7 +237,10 @@
         {
           id = "qwen4-35b-a3b-ultra";
           argv = [];
-          unit = "strata.service";
+          # The packs file states which pack's engine is a unit, and ./offload.nix's resume
+          # watchdog reads that same field. One fact, one home: a watchdog that guessed from
+          # `default` would restart `strata.service` under a flash arena the controller owns.
+          unit = P."qwen4-35b-a3b-ultra".unit;
           log = P."qwen4-35b-a3b-ultra".log;
           loadMs = P."qwen4-35b-a3b-ultra".loadMs;
         }
@@ -330,6 +341,21 @@ in {
         message = "common/llm-plans.nix disagrees with this box's ./llm-node-packs.nix, the machine table or the front door; the throw names the row.";
       }
       {
+        # Exactly one pack may be the boot pack: `llm-node-warm.service` runs `ensure` on
+        # whichever row says `default = true`, so two of them is two engines at boot and none of
+        # them is a box that comes up with nothing on the card. Both read as an endpoint nobody
+        # chose, and `machines/services2/llm-node.nix` asserts the same thing for the same reason.
+        assertion = builtins.length (builtins.filter (p: p.default or false) (builtins.attrValues PACKS.packs)) == 1;
+        message = "machines/aibox/llm-node-packs.nix must mark exactly one pack default = true; llm-node-warm.service loads the one it finds, and it found ${builtins.toString (builtins.length (builtins.filter (p: p.default or false) (builtins.attrValues PACKS.packs)))}.";
+      }
+      {
+        # The pack whose engine is a unit has to name that unit, because two readers need it:
+        # the controller, to yield the card, and ./offload.nix, to know which unit it must not
+        # start while the controller owns the card.
+        assertion = (P."qwen4-35b-a3b-ultra".unit or "") == "strata.service";
+        message = "machines/aibox/llm-node-packs.nix must name strata.service as the unit-provided pack; ./llm-node.nix's packs JSON and ./offload.nix's watchdog both read this field.";
+      }
+      {
         # Both packs answer the same name on the same port, which is what lets the front
         # door's `strata-aibox.int` row serve either without knowing anything was swapped. That
         # is only true while `./strata.nix` still binds this address and port.
@@ -337,6 +363,35 @@ in {
         message = "infra.llmNode hardcodes the engines' 10.3.1.32:8080 (the address the front door's strata-aibox.int row proxies to); if aibox moved, the flash config above must move with it.";
       }
     ];
+
+    # **The unit that makes the menu's pack the boot pack.** The same shape as
+    # `machines/services2/llm-node-warm.service`: `Type = oneshot` with `RemainAfterExit`,
+    # because `llm-node ensure` forks the serve parent and exits — without `RemainAfterExit`
+    # systemd would take the engine's cgroup down the moment `ensure` returned. Every pack the
+    # router ensures later starts its child inside this unit, so `systemctl stop llm-node-warm`
+    # is the one command that takes the model off the card whoever is resident.
+    #
+    # `TimeoutStartSec` sits above the pack's `loadMs` (45 s declared, 23 s measured to a
+    # healthy endpoint on 2026-12-05, 5.8 s of switch on 2026-12-12). `after` names
+    # `strata.service` because `ensure` stops that unit to free the card before the child binds
+    # :8080; ordering it the other way is the mid-switch double-engine the `stopUnits` comment
+    # in this file is about.
+    systemd.services.llm-node-warm = {
+      description = "Load aibox's default pack on the Radeon iGPU at boot";
+      after = [
+        "network-online.target"
+        "strata.service"
+      ];
+      wants = ["network-online.target"];
+      wantedBy = ["multi-user.target"];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        StateDirectory = "llm-node";
+        TimeoutStartSec = 180;
+        ExecStart = "${cfg.package}/bin/llm-node ensure ${defaultPackId} --packs /etc/llm-node/packs.json --state /var/lib/llm-node/state.json";
+      };
+    };
 
     environment.systemPackages = [cfg.package];
 

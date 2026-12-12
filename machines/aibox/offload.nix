@@ -40,12 +40,18 @@
   flagFile = "/run/infra-offload/active";
   unitList = lib.concatStringsSep " " cfg.aiUnits;
   # `llm-node`'s record of which pack owns the card (./llm-node.nix). The resume watchdog
-  # must not restart the unit-provided pack under a pack the controller owns — mid-switch
-  # the unit is down *on purpose*, and a watchdog that starts it puts two engines on one
-  # card, which is the co-residency this box's OOM history is about (./STRATA.md). The
-  # unit-provided pack is the one ./llm-node-packs.nix marks `default`.
+  # must not restart a unit under a pack the controller owns — mid-switch the unit is down
+  # *on purpose*, and a watchdog that starts it puts two engines on one card, which is the
+  # co-residency this box's OOM history is about (./STRATA.md).
+  #
+  # **This reads `unit`, not `default`.** They were the same pack until 2026-12-12, when the
+  # boot pack moved to the flash arena and `default` came to mean "what llm-node-warm.service
+  # loads at boot". Comparing the controller's state against the boot pack would now say the
+  # card is the unit's whenever the flash pack is resident, and the watchdog would start
+  # `strata.service` on top of a 33 GiB arena. The pack whose engine is a unit is the row that
+  # names one.
   PACKS = import ./llm-node-packs.nix;
-  defaultPackId = lib.head (lib.attrNames (lib.filterAttrs (_: p: p.default or false) PACKS.packs));
+  unitPackId = lib.head (lib.attrNames (lib.filterAttrs (_: p: (p.unit or "") != "") PACKS.packs));
   nodeStateFile = "/var/lib/llm-node/state.json";
   # Every tool these scripts use, stated. A systemd unit's PATH is not a login shell's: the
   # first `infra-offload-run` died with `dirname`, `mkdir`, `runuser`, `rm` and `tail` all
@@ -192,7 +198,7 @@ in {
           # Whose card is it? The controller's state names the pack that owns the card;
           # empty (no state file, never switched) means the unit-provided pack by default.
           loaded=$(grep -oE '"loaded": *"[^"]*"' ${nodeStateFile} 2>/dev/null | cut -d'"' -f4)
-          owned_by_node() { [ -n "$loaded" ] && [ "$loaded" != "${defaultPackId}" ]; }
+          owned_by_node() { [ -n "$loaded" ] && [ "$loaded" != "${unitPackId}" ]; }
           resume() {
             printf 'infra-ai: restarting ${unitList} — %s\n' "$1"
             for u in ${unitList}; do systemctl start "$u" 2>&1 | tail -2 || true; done

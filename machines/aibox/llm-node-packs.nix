@@ -24,25 +24,51 @@
 # pack loads on the current engine in 23 s to a healthy endpoint and answers
 # (`FLASH-COMPAT-OK`), at ~50 GiB of RAM — the pack survived every bump since 2026-10-05
 # and this one too.
+#
+# ## Two facts that used to share one field: `default` and `unit`
+#
+# Until 2026-12-12 one field did two jobs. `default = true` meant both "the pack the box
+# boots with" and "the pack whose engine is a systemd unit", because the boot pack *was* the
+# unit's pack (`./strata.nix`'s `strata.service`). The menu changed on 2026-12-10: the Qwen4
+# rows came off, so the only row this box has is the flash pack, and a cold box answering
+# `strata-aibox.int` with a model no row can name is a box whose endpoint and its menu
+# disagree. The boot pack is now the flash pack, and the two facts are separate fields, each
+# with exactly one reader:
+#
+#   * **`default = true`** — the pack `./llm-node.nix`'s `llm-node-warm.service` ensures at
+#     boot. Exactly one row may carry it, and the assertion in `./llm-node.nix` refuses a file
+#     where more or fewer do.
+#   * **`unit = "<name>.service"`** — the pack whose engine is a unit rather than a child the
+#     controller forks. `./offload.nix`'s resume watchdog reads this and not `default`: its rule
+#     is "do not start *that unit* while the controller owns the card", and once the two packs
+#     differ, comparing the state against the boot pack would have the watchdog restart
+#     `strata.service` under a loaded flash arena — two engines, one card, the exact
+#     co-residency this box's OOM history is about.
+#
+# The load numbers behind that decision are in `./STRATA.md`, "The boot pack changed on
+# 2026-12-12", which is where the receipts for this box's engines live.
 {
   # Menu order is the order a person reads the page in; the join is by id, never by order.
   # The boot pack first: it is what pi, the Slack bot and a cold box find loaded.
   order = [
-    "qwen4-35b-a3b-ultra"
     "qwen3.8-flash-next-iq2xs"
+    "qwen4-35b-a3b-ultra"
   ];
 
   packs = {
-    # The engine the box boots with, so that pi and the Slack bot — which dial
-    # `strata-aibox.int.leighhack.org` directly and have no idea any of this exists — find a
-    # model loaded. `./strata.nix` owns its flags; the pack is provided by the unit, not
-    # by a child process, so a broken controller cannot take the box's default model down.
-    # `default = true` is what `./offload.nix`'s watchdog compares the controller's state
-    # against: when the state names any other pack, the card is the controller's and the
-    # watchdog must not restart this unit under it.
+    # Not the boot pack any more (2026-12-12). It stays declared because `llm-node ensure`
+    # can still put it on the card on request, and because this is the only supervised engine
+    # on the box: `./strata.nix` owns its flags and its `Restart = always`, and the controller
+    # *yields* the card to the unit rather than forking it.
+    #
+    # `unit = "strata.service"` is the fact `./offload.nix`'s watchdog needs, stated here
+    # rather than derived, so the watchdog and the controller read the same file: while the
+    # state names any pack other than this one, the card is the controller's and the watchdog
+    # leaves `strata.service` down.
     "qwen4-35b-a3b-ultra" = {
       title = "Qwen4-35B-A3B Ultra";
-      default = true;
+      default = false;
+      unit = "strata.service";
       # ~10 s measured to loaded (./STRATA.md, 2026-12-05); the menu's polling bound is
       # generous because a load that fails slow reads worse than a poll that waits.
       loadMs = 15000;
@@ -55,8 +81,15 @@
     # "Prefill 2.2x" section), and that number is the reason to keep the row at all. The
     # controller owns it as a child process: no unit, no `Restart = always`, and the card
     # is freed first from both directions (`stopUnits` names the unit pack above).
+    #
+    # `default = true`: this is what a cold box comes up on, and it is the only pack this box
+    # has a menu row for, so the endpoint pi and the Slack bot dial answers with the model the
+    # menu names. `./llm-node.nix`'s `llm-node-warm.service` runs the same `ensure` at boot that
+    # the router runs on request, and `systemctl stop llm-node-warm` takes the model off the
+    # card whoever is resident, because that unit owns the child's cgroup.
     "qwen3.8-flash-next-iq2xs" = {
       title = "Qwen3.8-Flash-Next (IQ2_XS, 125B)";
+      default = true;
       # 23 s measured to a healthy endpoint on 2026-12-05 (the pack survived the bump);
       # the first start after an engine bump pays the GEMM-library warm on top
       # (./STRATA.md: ~13 s at 0.1.59.1), so the menu's bound carries a margin.

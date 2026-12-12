@@ -363,7 +363,16 @@ in {
       ];
       requires = ["sys-subsystem-net-devices-vlan225.device"];
       wants = ["network-online.target"];
-      wantedBy = ["multi-user.target"];
+      # **Not wanted by anything, since 2026-12-12.** `./llm-node.nix`'s `llm-node-warm.service`
+      # is the unit that loads a model at boot, and the pack it names is the flash-next IQ2_XS
+      # one — the only pack `common/llm-plans.nix` offers for this box. Starting this unit at
+      # every boot would put Qwen4 Ultra on the card and then have the controller stop it
+      # seconds later to free the card for the flash arena, which is the two-engines-one-card
+      # shape `./STRATA.md`'s OOM record is about. `llm-node ensure qwen4-35b-a3b-ultra` still
+      # starts this same unit on request (that is what "the pack names a unit" means in
+      # ./llm-node-packs.nix), and `systemctl start strata` is the manual fallback if the
+      # controller is the thing that is broken.
+      wantedBy = [];
 
       # Don't crash-loop before the hand-run model prep has produced a pack.
       unitConfig.ConditionPathExists = ultraPack;
