@@ -727,6 +727,13 @@ in
         allow ${net.WIREGUARD_SUBNET};
         allow ${net.TAILSCALE_SUBNET};
         allow ${net.LAN_IPV6_SUBNET};
+        # TAILSCALE_SUBNET is the v4 CGNAT prefix only; a tailnet member
+        # reaching us over IPv6 presents the fd7a:115c:a1e0::/48 ULA (the
+        # same range firewall.nix and headscale treat as tailnet) — without
+        # this row an IPv6-preferred browser 403s on /, /assets and /api,
+        # which looks exactly like a dashboard stuck "connecting" (live
+        # 2026-12-12: fd7a:115c:a1e0::6 "access forbidden by rule").
+        allow ${net.TAILNET_V6_SUBNET};
         deny all;
 
         proxy_http_version 1.1;
