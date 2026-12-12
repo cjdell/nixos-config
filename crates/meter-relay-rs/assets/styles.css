@@ -827,3 +827,62 @@ footer a:hover {
 .diag-note a:hover {
   text-decoration: underline;
 }
+
+/* --- Responsive utilities for the Dioxus markup ---
+   The port's class strings are the old app's daisyUI-style markup, and the
+   hand-written sheet (byte-identical to `web/src/styles.css`) predates any
+   `:`-escaped variant selectors — so every `stats-vertical`/`grid-cols-2`
+   base held at ALL widths: the desktop page rendered as one-column "mobile
+   mode". The original design was breakpoint-free (`auto-fit`/`minmax`
+   reflow); these rules restore the markup's `sm:`/`md:`/`lg:` intent with
+   daisyUI/Tailwind's standard breakpoints, and the two-class compound
+   selectors (`.stats.stats-vertical`, `.grid.grid-cols-2`) out-specify the
+   single-class bases. */
+.stats.stats-vertical {
+  display: flex;
+  flex-direction: column;
+}
+
+.stats.stats-vertical.sm\:stats-horizontal {
+  flex-direction: row;
+}
+
+.grid.grid-cols-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.grid.grid-cols-2.md\:grid-cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.grid.grid-cols-2.md\:grid-cols-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.grid.gap-4.lg\:grid-cols-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* The :variant classes must not leak below their breakpoint: gate the
+   overrides on min-width like Tailwind, and neutralize them at smaller
+   sizes (source order beats the equal-specificity compound above). */
+@media (max-width: 639.98px) {
+  .stats.stats-vertical.sm\:stats-horizontal {
+    flex-direction: column;
+  }
+}
+
+@media (max-width: 767.98px) {
+  .grid.grid-cols-2.md\:grid-cols-3,
+  .grid.grid-cols-2.md\:grid-cols-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1023.98px) {
+  .grid.gap-4.lg\:grid-cols-2 {
+    grid-template-columns: repeat(1, minmax(0, 1fr));
+  }
+}
