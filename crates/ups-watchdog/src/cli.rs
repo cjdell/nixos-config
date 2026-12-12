@@ -30,7 +30,16 @@ pub const EXIT_USAGE: i32 = 2;
 /// message on a terminal three boxes away says what to stop.
 pub const UNIT: &str = "ups-fleet-shutdown";
 
-pub const DEFAULT_REMOTE_COMMAND: &str = "sudo -n systemctl poweroff --no-block";
+/// What each hop asks the far side to do.  **Amended 2026-12-12: `sync`, not
+/// `systemctl poweroff`.** Every real outage on record (2026-11-28, 2026-12-12)
+/// ended with NUT dropping the UPS load, which hard-cuts whatever the ssh half
+/// could not reach — and a box on no battery is unreachable the moment the mains
+/// drop, so the poweroff verb was both un-deliverable and, when it *was*
+/// delivered, a transition its autostart premise cannot see (`docs/ups-and-fleet-shutdown.md` §7c).
+/// `sync` needs no sudo, cannot close its own ssh session (so an exit 0 is a
+/// *confirmed* flush and a 255 is a real miss, not "probably"), and turns the
+/// killpower cut from a filesystem accident into a journal-safe one.
+pub const DEFAULT_REMOTE_COMMAND: &str = "sync";
 pub const DEFAULT_WALL_COMMAND: &str = "sudo -n wall -n";
 pub const DEFAULT_SSH_TIMEOUT: u64 = 30;
 pub const DEFAULT_CONNECT_TIMEOUT: u64 = 5;
@@ -43,8 +52,8 @@ pub const DEFAULT_NOTICE_DELAY: u64 = 30;
 /// remaining battery is worth more than an intervention nobody asked for.
 pub const DEFAULT_LATE_NOTICE_DELAY: u64 = 5;
 /// How long to wait after the last hop before powering this box off — long
-/// enough for an ssh'd `systemctl poweroff` to be through systemd's own teardown
-/// on the far side, short enough not to matter at 4 % battery.
+/// enough for the ssh'd verbs (a `sync`, a `wall`) to be answered and settled on
+/// the far side, short enough not to matter at 4 % battery.
 pub const DEFAULT_SETTLE: u64 = 10;
 pub const DEFAULT_STATUS_TIMEOUT: u64 = 10;
 
@@ -138,12 +147,12 @@ pub fn usage() -> String {
     format!(
         "ups-watchdog <run|plan|status|broadcast> [options]\n\
          \n\
-         Powers the fleet off before the UPS runs out, then this box.\n\
+         Flushes the fleet's write caches before the UPS runs out, then powers off this box.\n\
          \n\
          Every flag below is passed by machines/gw/ups.nix. The defaults are the safe\n\
          ones, not a working configuration: there is no default identity file and no\n\
          default host list, on purpose.\n\
-         \x20 --host NAME=ADDRESS        machine to power off, in order (repeatable)\n\
+         \x20 --host NAME=ADDRESS        machine to act on, in order (repeatable)\n\
          \x20 --self-address ADDRESS     an address this box owns; refuse to ssh to it\n\
          \x20 --identity-file PATH       ssh private key, by path (never opened by us)\n\
          \x20 --ssh-user USER            default: leigh-admin\n\

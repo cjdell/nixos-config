@@ -58,9 +58,10 @@ pub(crate) fn notice_text(opts: &Opts) -> Result<(String, Vec<String>), String> 
 /// remote shell will parse is the kind of quoting bug that only appears during an
 /// outage.  `--wall-command` is fixed text from the unit.
 ///
-/// Returns how many recipients did not take it.  For a *notice*, ssh's 255 is a
-/// miss — unlike the poweroff, where it is what a box going down under the hop
-/// looks like, here nothing was supposed to close the connection.
+/// Returns how many recipients did not take it.  ssh's 255 is a miss: neither
+/// the `wall` this sends nor the sequence's `sync` verb closes its own session,
+/// so a 255 here means the box was never reached (it used to mean "probably
+/// going down under us" while the hop was a `systemctl poweroff`).
 pub(crate) fn send_notice(opts: &Opts, text: &str) -> usize {
     let mut missed = 0usize;
     let limit = Duration::from_secs(opts.broadcast_timeout);
@@ -85,7 +86,7 @@ pub(crate) fn send_notice(opts: &Opts, text: &str) -> usize {
     }
 
     let (targets, _findings) = targets(opts);
-    // Same hop as the poweroff, different remote verb.
+    // Same hop as the sync, different remote verb.
     let wall = SshOpts {
         remote_command: opts.wall_command.clone(),
         ..opts.ssh.clone()

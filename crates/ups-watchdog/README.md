@@ -10,7 +10,7 @@ ups-watchdog <run|plan|status|broadcast> [flags]     # flags: --help
 
 | Mode | Used by | Does |
 | --- | --- | --- |
-| `run` | `ups-fleet-shutdown.service`, started by `upssched`'s CMDSCRIPT, by `upsmon`'s `SHUTDOWNCMD`, or by a person | re-check the UPS, broadcast the shutdown notice, wait, ssh-poweroff each target, settle, arm NUT's killpower, power off this box |
+| `run` | `ups-fleet-shutdown.service`, started by `upssched`'s CMDSCRIPT, by `upsmon`'s `SHUTDOWNCMD`, or by a person | re-check the UPS, broadcast the shutdown notice, wait, ssh `sync` each target (flush its write cache — the 2026-12-12 verb, `cli.rs` explains), settle, arm NUT's killpower, power off this box |
 | `broadcast` | `ups-notice.service`, started for the three notices that are not a shutdown (`on battery`, `mains restored`, `UPS unreachable`) | compose one message and `wall` it to every target and to this box's terminals |
 | `plan` | a human, before a deploy | print the order and the exact argv; run nothing, touch nothing. `just ups-drill` is the same review through the deployed unit |
 | `status` | `just ups-status` | one `upsc` read, plus the parsed form |

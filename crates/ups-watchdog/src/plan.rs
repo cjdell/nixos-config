@@ -297,7 +297,8 @@ pub fn proceed(decision: Decision, dry_run: bool) -> Proceed {
     }
 }
 
-/// One machine to power off over ssh.
+/// One machine to act on over ssh — by default `sync`, flushing its write cache
+/// ahead of the load drop (`cli.rs` names the verb and the why).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
     pub name: String,
@@ -430,7 +431,7 @@ pub fn plan(specs: &[String], self_addresses: &[String]) -> Result<Vec<Target>, 
 
     if specs.is_empty() {
         findings.push(
-            "no --host was given: nothing will be told to power off, and this box will power \
+            "no --host was given: nothing will be told to sync, and this box will power \
              off alone while the rest of the network runs on to a dead switch"
                 .to_string(),
         );
@@ -630,7 +631,7 @@ mod tests {
             bin: "ssh".to_string(),
             user: "leigh-admin".to_string(),
             identity_file: "/home/leigh-admin/.ssh/agent-hop-key".to_string(),
-            remote_command: "sudo -n systemctl poweroff --no-block".to_string(),
+            remote_command: "sync".to_string(),
         };
         let argv = ssh_command(&target, &opts, 5);
         let joined = argv.join(" ");
@@ -656,7 +657,7 @@ mod tests {
     #[test]
     fn a_broadcast_names_the_countdown_and_the_way_out() {
         let body = lines(&[
-            "On battery: servers power off in 300 s unless mains return.",
+            "On battery: servers sync and the UPS drops its load in 300 s unless mains return.",
             "Nothing is off yet. `systemctl status ups-fleet-shutdown` on gw.",
         ]);
         let text = compose_broadcast("POWER OUTAGE", &body, Some(&status("OB DISCHRG")));

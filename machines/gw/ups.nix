@@ -75,6 +75,9 @@
 #   purpose: one is TrueNAS (not a flake machine, its own shutdown verb) and the
 #   other hosts VMs this flake does not own.  If either is on the same UPS as
 #   `gw`, it needs its own answer and `docs/follow-ups.md` has the item.
+#   **Amended 2026-12-12, the operator's reading of the strips: the NAS *is* on
+#   this UPS's battery outlets (`docs/ups-and-fleet-shutdown.md` §7c) — the
+#   exclusion stands (TrueNAS' own verb), and `monster1` is still unconfirmed.**
 #
 # ## Deploying and proving it
 #
@@ -144,6 +147,20 @@
   # is the network staying up until the battery is empty and `gw` dying mid-write
   # — which is why `LOWBATT` below ignores the grace period entirely.
   # docs/ups-and-fleet-shutdown.md has the runtime arithmetic.
+  #
+  # **Amended 2026-12-12 — the sequence now *syncs* the fleet, it does not
+  # power it off** (`--remote-command` below, and `cli.rs`'s
+  # `DEFAULT_REMOTE_COMMAND` carries the why).  Two real outages (2026-11-28,
+  # 2026-12-12) ended the same way: the ssh half reached nobody because the
+  # switch dies with the mains, `killpower` dropped the load anyway, and the
+  # one box that *had* ridden the outage on battery — `services1`, postgres, on
+  # a battery outlet by the operator's own reading — was hard-cut mid-write by
+  # the design's last step.  `sync` costs nothing, returns an honest exit 0
+  # (a `systemctl poweroff` hop closes its own session, so 255 could only ever
+  # mean "probably"), and converts the unavoidable killpower cut from a
+  # filesystem accident into a journal-safe one.  What it does *not* fix is the
+  # physical trio §7c names: the unpowered switch, `gw`'s attested-but-failed
+  # autostart, and the 2018 pack.
   graceSeconds = 300;
 
   # Whom to tell, in the order they are told.  **This order is the file's
@@ -271,11 +288,11 @@
       # three ways to deploy a message that disagrees with another.
       ${evObserving})
         matched=1
-        notice="POWER OUTAGE DETECTED|On battery at $(${pkgs.coreutils}/bin/date -u '+%Y-%m-%dT%H:%M:%SZ').|The servers power off in ${toString graceSeconds}s unless mains return.|Nothing has been switched off yet.|On gw: 'systemctl stop ups-fleet-shutdown' stops it; 'journalctl -fu ups-watchdog' watches it."
+        notice="POWER OUTAGE DETECTED|On battery at $(${pkgs.coreutils}/bin/date -u '+%Y-%m-%dT%H:%M:%SZ').|The servers will sync (flush their write caches) in ${toString graceSeconds}s, then gw powers off and the UPS drops its load — unless mains return.|Nothing has been switched off yet.|On gw: 'systemctl stop ups-fleet-shutdown' stops it; 'journalctl -fu ups-watchdog' watches it."
         ;;
       ${evRestored})
         matched=1
-        notice="MAINS RESTORED|Utility power is back at $(${pkgs.coreutils}/bin/date -u '+%Y-%m-%dT%H:%M:%SZ').|If nothing had been powered off, that is all: the outage timer was cancelled and there is nothing to do.|If the fleet was powered off, it should boot itself now that AC is back. A box still off after five minutes means the UPS took its load down and has not let it back up: press the button on the front of the UPS, then power on gw, nas, services1, services2, aibox in that order — everything but gw needs its DNS.|'journalctl -u ups-fleet-shutdown' on gw says which case you are in."
+        notice="MAINS RESTORED|Utility power is back at $(${pkgs.coreutils}/bin/date -u '+%Y-%m-%dT%H:%M:%SZ').|If nothing had been switched off, that is all: the outage timer was cancelled and there is nothing to do.|If the sequence did run, no server was powered off — they were synced, and then the UPS dropped its load. Boxes on battery outlets (gw, services1, nas) restart when AC returns; anything on unbacked power died with the mains and answers to its own autostart. A box still off after five minutes means the UPS has not let its load back up: press the button on the front of the UPS, then power on gw, nas, services1, services2, aibox in that order — everything but gw needs its DNS.|'journalctl -u ups-fleet-shutdown' on gw says which case you are in."
         ;;
       ${evCommLost})
         matched=1
@@ -375,7 +392,7 @@
   lateNoticeDelay = 5;
 
   # How long to sit after the last hop before powering this box off, so the
-  # machines that accepted the command are through their own teardown before the
+  # `sync` and `wall` hops are through their own round-trips before the
   # router, the NAS's gateway and everyone's DNS server disappear.
   settleSeconds = 10;
 
@@ -457,11 +474,16 @@
       "--broadcast-message"
       "gw is on battery and the grace period has run out."
       "--broadcast-message"
-      "This router will ssh poweroff every server below, then itself."
+      "This router will ssh `sync` every server below — flushing their write caches — then power off itself, and the UPS will drop its load."
       "--broadcast-message"
       "Grace: ${toString noticeDelay}s from the moment this message appeared."
       "--broadcast-message"
       "On gw: 'systemctl stop ups-fleet-shutdown' stops it here."
+      # Explicit, not inherited from the crate default, so rule 10's read-back of
+      # the rendered unit *shows* the verb: `systemctl show ups-fleet-shutdown
+      # -p ExecStart` prints `sync`, and the drill prints it too.
+      "--remote-command"
+      "sync"
       "--notice-delay-seconds"
       (toString noticeDelay)
       "--late-notice-delay-seconds"
@@ -690,7 +712,7 @@ in {
   # powers the machine off must not be restarted, and it must never be
   # `Restart=always` with the poweroff as its idea of "exited cleanly".
   systemd.services.${fleetUnit} = {
-    description = "UPS outage: power the fleet off over ssh, then this box";
+    description = "UPS outage: sync the fleet's write caches over ssh, then power off this box";
     documentation = ["https://github.com/leigh-hackspace/infrastructure-nix-flake/blob/main/docs/ups-and-fleet-shutdown.md"];
 
     # The hops are the work; the unit must outlive a slow box, and `TimeoutStop`

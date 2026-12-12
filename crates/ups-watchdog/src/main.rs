@@ -296,18 +296,21 @@ fn mode_run(opts: &Opts) -> i32 {
             println!("ups-watchdog: [dry-run] {} — {}", t.name, argv.join(" "));
             continue;
         }
-        println!("ups-watchdog: {} ({}): powering off", t.name, t.address);
+        println!("ups-watchdog: {} ({}): syncing", t.name, t.address);
         match run_bounded(&argv, Duration::from_secs(opts.ssh_timeout)) {
-            Ok(0) => println!("ups-watchdog:   {}: shutdown accepted", t.name),
-            // ssh's own error exit.  A box that is going down closes the
-            // connection under us and that also arrives as 255, so 255 means
-            // *"probably"*.  It is counted as uncertain rather than as a clean
-            // stop, because the outage journal is the only record there will be.
+            Ok(0) => println!("ups-watchdog:   {}: sync confirmed", t.name),
+            // ssh's own error exit.  The verb is `sync`, which cannot close its
+            // own session the way a `systemctl poweroff` used to, so 255 is now
+            // a real miss — connect refused, host down, auth failed — rather
+            // than the old ambiguous *"probably going down"*.  It is still
+            // counted as uncertain rather than as failed: the outage journal is
+            // the only record there will be, and the summary says which hops are
+            // unconfirmed rather than guessing how each 255 was earned.
             Ok(255) => {
                 uncertain += 1;
                 eprintln!(
-                    "ups-watchdog:   {}: ssh exited 255 — already going down, or never \
-                     answered; continuing either way",
+                    "ups-watchdog:   {}: ssh exited 255 — not reached; continuing \
+                     either way",
                     t.name
                 );
             }
