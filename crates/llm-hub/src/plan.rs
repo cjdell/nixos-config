@@ -291,8 +291,21 @@ pub fn join(plans: &[Combo], cards: &[Card]) -> Vec<Row> {
                 reasoning_source,
                 asked_unix: card.map(|k| k.asked_unix),
                 node_state: None,
-                live_speed: card.and_then(|k| k.speed.clone()),
-                live_speed_asked_unix: card.map(|k| k.asked_unix),
+                // The card's measurement belongs to the pack that is *on the card*. Two rows can
+                // share one card (services2's Q2_0 and Balanced are the same 3060, one port, one
+                // engine at a time), so handing a cold row the card's rate would credit it with
+                // a turn it never served — the same class of error as a window carried from a
+                // different pack, which is why `context_window` is looked up per engine id.
+                live_speed: if model.is_some() {
+                    card.and_then(|k| k.speed.clone())
+                } else {
+                    None
+                },
+                live_speed_asked_unix: if model.is_some() {
+                    card.map(|k| k.asked_unix)
+                } else {
+                    None
+                },
             }
         })
         .collect()
@@ -887,5 +900,38 @@ mod tests {
         assert!(!stream_requested("{\"model\":\"services2/inkling-2-mini\"}"), "absent is not true");
         assert!(!stream_requested("{\"stream\":\"yes\"}"), "a string is not a bool");
         assert!(!stream_requested("not json at all"), "an unreadable body is not a stream");
+    }
+
+    #[test]
+    fn a_cold_row_does_not_borrow_the_speed_of_the_pack_on_its_card() {
+        // services2 has one card and two packs, answering one front-door name on one port.
+        // When the card is loaded with Q2_0, the Balanced row must not be shown the turn the
+        // Q2_0 engine served — the page prints it as a declared estimate instead.
+        let plans = vec![
+            combo("services2/qwen3.8-flash-next-q2_0", "services2", "qwen3.8-flash-next-q2_0"),
+            combo("services2/qwen4-35b-a3b-balanced", "services2", "qwen4-35b-a3b-balanced"),
+        ];
+        let mut c = card("services2", vec![model("qwen3.8-flash-next-q2_0", Some(262144), Some(true))]);
+        c.speed = Some(Speed {
+            decode_tok_s: Some(19.3),
+            prefill_tok_s: Some(16.8),
+            prompt_tokens: Some(65),
+            output_tokens: Some(40),
+            duration_s: Some(5.9),
+            source: "GET /metrics requests[-1] decode_tok_s".to_string(),
+            measured_unix: 1000000300,
+        });
+        let rows = join(&plans, &vec![c.clone()]);
+        let hot = rows.iter().find(|r| r.combo.key == "services2/qwen3.8-flash-next-q2_0").unwrap();
+        let cold = rows.iter().find(|r| r.combo.key == "services2/qwen4-35b-a3b-balanced").unwrap();
+        assert!(hot.live_speed.is_some(), "the resident pack keeps its measurement");
+        assert!(cold.live_speed.is_none(), "a cold row has no measurement of its own");
+        assert!(cold.state != "loaded", "the cold row is not presented as resident");
+        let listed = items(&rows, &unplanned(&plans, &vec![c]));
+        let cold_json = listed
+            .iter()
+            .find(|j| j.get("id").and_then(|v| v.as_str()) == Some("services2/qwen4-35b-a3b-balanced"))
+            .unwrap();
+        assert!(cold_json.get("speed_measured").is_none(), "no borrowed rate in the API either");
     }
 }
