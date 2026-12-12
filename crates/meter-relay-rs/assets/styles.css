@@ -855,8 +855,20 @@ footer a:hover {
    flex 1 1 0 + min-width 0 delivers it and lets long values wrap inside.
    Column mode is untouched (basis 0 would collapse auto-height stacks). */
 @media (min-width: 640px) {
+  /* flex-basis: 120px + wrap — not 1 1 0. The per-inverter strip renders
+     up to ELEVEN optional Stat tiles (Solar/Battery V/AC V/Load/SOC/
+     Status appear only when the telemetry carries them — one report
+     mode); 542px / 11 tiles collapsed each `stat bg-transparent p-3` to
+     ~21px. A specified-length basis (containment-safe, unlike min/
+     max-content with container-type) wraps the strip into multiple
+     rows before any tile shrinks below ~120px, and grow still fills
+     every row evenly. Few-tile strips are unchanged: 4-7 x 120px fit
+     the available width, so they stay one row exactly as before. */
+  .stats {
+    flex-wrap: wrap;
+  }
   .stats > .stat {
-    flex: 1 1 0;
+    flex: 1 1 120px;
     min-width: 0;
     /* Container for the value clamp: each tile reports its own inline
        size, so one shared rule scales 5-tile and 7-tile strips alike. */
