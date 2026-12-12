@@ -847,6 +847,43 @@ footer a:hover {
   flex-direction: row;
 }
 
+/* Row mode (>=640px): children default to flex 0 1 auto with min-width
+   auto, so each .stat refused to shrink below the min-content of its
+   longest word ("AUTHORITY", "VOLTAGE", "15:51") — the strip summed past
+   the viewport (1772px document at 1440) and left dead trailing space
+   when it did fit. daisyUI's own contract is one equal column per stat;
+   flex 1 1 0 + min-width 0 delivers it and lets long values wrap inside.
+   Column mode is untouched (basis 0 would collapse auto-height stacks). */
+@media (min-width: 640px) {
+  .stats > .stat {
+    flex: 1 1 0;
+    min-width: 0;
+    /* Container for the value clamp: each tile reports its own inline
+       size, so one shared rule scales 5-tile and 7-tile strips alike. */
+    container-type: inline-size;
+  }
+  /* The value utilities are fixed px/rem classes (text-2xl/3xl), so a
+     1.875rem "3600 W" needed ~100px of tile at 768px and pushed the
+     label to wrap mid-word ("AUTHORI TY"). Scale the strip values with
+     the tile instead — capped at the utility's own size on wide tiles. */
+  .stats > .stat > .stat-value {
+    font-size: clamp(0.95rem, 13cqi, 1.875rem);
+  }
+  .stats > .stat > .stat-title {
+    letter-spacing: 0.03em;
+    /* "AUTHORITY" in 0.72rem uppercase needs ~82px; in a 90px tile that
+       forced a mid-word split even after the value clamp. Scale the
+       caption with the tile as well (floor keeps it legible). */
+    font-size: clamp(0.62rem, 9cqi, 0.72rem);
+  }
+}
+
+.stat-title,
+.stat-value,
+.stat-desc {
+  overflow-wrap: anywhere;
+}
+
 .grid.grid-cols-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1254,6 +1291,20 @@ footer a:hover {
 .navbar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+}
+.footer .flex {
+  /* the 320px footer (4 links, gap-6) measured 362px: let it wrap. */
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.navbar .flex {
+  /* brand + "rust · dioxus" badge measured 322px at 320: let the row
+     fold instead of pushing the badge off-screen. */
+  flex-wrap: wrap;
+  /* .app pads 15px (< the 16px px-4 assumes), so the row's min-content
+     landed 1.5px past the padding box: shrink below content as usual. */
+  min-width: 0;
 }
 .stats {
   display: flex;
