@@ -40,6 +40,17 @@ header {
   margin-bottom: 24px;
 }
 
+/* The sticky markup says `top-0`, so on scroll the bar butted the
+   viewport edge ("kissing the top"). Float it with the sheet's normal
+   rhythm instead — element+class out-specifies the .top-0 utility.
+   The negative-Y spread shadow paints a solid --panel band over the
+   12px strip, so scrolled content never peeks above the floating bar
+   (and the drop shadow below is kept from .shadow). */
+header.sticky {
+  top: 12px;
+  box-shadow: 0 -14px 0 0 var(--panel), 0 3px 12px rgba(0, 0, 0, 0.45);
+}
+
 .brand {
   display: flex;
   align-items: baseline;
