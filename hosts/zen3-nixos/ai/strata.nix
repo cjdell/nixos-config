@@ -663,6 +663,19 @@ let
       modelName = "qwen4-35b-a3b-ud-q4_k_xl";
       context = 262144;
       dflash2 = false;
+      # Thinking cap, tokens.  With no `reasoning_budget_tokens` in the config,
+      # serve's #123 `answer_room` rule is the only bound: for the 32000-token
+      # max_tokens the agent harnesses send it allots thinking 24000 tokens, and
+      # on this family that ceiling is reached in practice — this unit's journal
+      # logged turns of 23,903 / 23,963 / 15,550 thinking tokens (250 s / 236 s /
+      # 171 s wall) before the answer, and one 24-minute opencode session spent
+      # 85,921 reasoning tokens to produce 4,215 output tokens.  8000 is the
+      # number that keeps genuine reasoning possible (~10K words, ~90 s at the
+      # measured 80-95 tok/s) while making a runaway turn finite.  serve closes a
+      # capped think block the way the model would (a wrap-up, then `</think>`)
+      # and continues from the prefix it already holds; a request can still set
+      # its own `reasoning_budget_tokens` (0 = no cap).  Revert: delete this line.
+      thinkingBudget = 8000;
       extraArgs = [
         # Load-bearing, see THE RUN LINE'S THREE QUIRKS above.
         "--native-dense-gguf"
@@ -1302,6 +1315,16 @@ let
     }
     // lib.optionalAttrs (mm ? arch) {
       arch = mm.arch;
+    }
+    # #123: serve reads `reasoning_budget_tokens` as the default thinking cap for
+    # every request on this engine (a request's own value wins, 0 turns the cap
+    # off).  Only lanes that declare `thinkingBudget` carry it — see the
+    # qwen4-35b-a3b entry above.  Without it the only bound is serve's own
+    # answer_room rule: budget = max_tokens - min(max(ANSWER_RESERVE_MIN,
+    # max_tokens/4), max_tokens/2) = 24000 for the 32000-token requests the agent
+    # harnesses send, and that is the ceiling these turns run up against.
+    // lib.optionalAttrs (mm ? thinkingBudget) {
+      reasoning_budget_tokens = mm.thinkingBudget;
     };
 
   # The serve configs: primary = config.ai.strataModel in /var/lib/strata

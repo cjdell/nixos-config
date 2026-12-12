@@ -113,6 +113,44 @@
       "targets": [
         { "refId": "A", "expr": "strata_swap_tokens_in_total", "legendFormat": "{{model}}" }
       ]
+    },
+    {
+      "id": 10,
+      "title": "Thinking per request (reasoning chars / request) — the loop signal",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 34 },
+      "datasource": { "type": "prometheus", "name": "Prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "strata_swap_reasoning_chars_total / strata_swap_requests_total",
+          "legendFormat": "{{model}}"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "title": "Worst single turn since shim start (reasoning chars)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 34 },
+      "datasource": { "type": "prometheus", "name": "Prometheus" },
+      "targets": [
+        { "refId": "A", "expr": "strata_swap_reasoning_chars_max", "legendFormat": "{{model}}" }
+      ]
+    },
+    {
+      "id": 12,
+      "title": "Turns that declared tools and answered with prose (agent stalls)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 42 },
+      "datasource": { "type": "prometheus", "name": "Prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(strata_swap_turns_no_tool_call_total[10m])",
+          "legendFormat": "{{model}}"
+        }
+      ]
     }
   ]
 }

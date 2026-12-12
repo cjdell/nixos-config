@@ -48,16 +48,119 @@ stdenv.mkDerivation (finalAttrs: {
   ];
 
   postPatch = ''
-    substituteInPlace repack_dense_fp8.py \
-      --replace-fail 'import json, time' 'import json, os, time' \
-      --replace-fail 'Path("/home/sri/Projects/qwen4-vk/models/qwen4-nvfp4-bf16")' \
-        'Path(os.environ.get("QWEN4_VK_MODELS", os.path.expanduser("~/Projects/qwen4-vk/models")) + "/qwen4-nvfp4-bf16")'
-    substituteInPlace pack_mtp.py \
-      --replace-fail 'import json, time' 'import json, os, time' \
-      --replace-fail 'Path("/home/sri/Projects/qwen4-vk/models/Qwen4-35B-A3B-FP8")' \
-        'Path(os.environ.get("QWEN4_VK_MODELS", os.path.expanduser("~/Projects/qwen4-vk/models")) + "/Qwen4-35B-A3B-FP8")' \
-      --replace-fail 'Path("/home/sri/Projects/qwen4-vk/models/qwen4-nvfp4-bf16")' \
-        'Path(os.environ.get("QWEN4_VK_MODELS", os.path.expanduser("~/Projects/qwen4-vk/models")) + "/qwen4-nvfp4-bf16")'
+        substituteInPlace repack_dense_fp8.py \
+          --replace-fail 'import json, time' 'import json, os, time' \
+          --replace-fail 'Path("/home/sri/Projects/qwen4-vk/models/qwen4-nvfp4-bf16")' \
+            'Path(os.environ.get("QWEN4_VK_MODELS", os.path.expanduser("~/Projects/qwen4-vk/models")) + "/qwen4-nvfp4-bf16")'
+        substituteInPlace pack_mtp.py \
+          --replace-fail 'import json, time' 'import json, os, time' \
+          --replace-fail 'Path("/home/sri/Projects/qwen4-vk/models/Qwen4-35B-A3B-FP8")' \
+            'Path(os.environ.get("QWEN4_VK_MODELS", os.path.expanduser("~/Projects/qwen4-vk/models")) + "/Qwen4-35B-A3B-FP8")' \
+          --replace-fail 'Path("/home/sri/Projects/qwen4-vk/models/qwen4-nvfp4-bf16")' \
+            'Path(os.environ.get("QWEN4_VK_MODELS", os.path.expanduser("~/Projects/qwen4-vk/models")) + "/qwen4-nvfp4-bf16")'
+
+    # ---- the thinking budget (ours, not upstream's) --------------------------
+    # The engine has no thinking cap: `max_new_tokens` bounds the WHOLE turn, so a
+    # turn that keeps reasoning runs out of tokens and never answers.  On live
+    # agent traffic that is exactly what this model does (docs/qwen4-35b.md):
+    # 52,018 and 47,972 characters of reasoning in single turns of the opencode
+    # session on this lane, and 5 of its heaviest turns end in prose with no tool
+    # call at all.  serve therefore stops the first engine pass at
+    # $QWEN4_VK_THINKING_BUDGET tokens, writes the model's own `</think>` into the
+    # token stream, and runs a second pass whose prompt is the original one plus
+    # everything generated plus that close tag.  That prompt is the engine's live
+    # state plus one token, so restore_best_checkpoint's "live state is already an
+    # exact prefix" fast path (qwen4_vk.cpp:1262) makes the second pass cheap.
+    # QWEN4_VK_THINKING_BUDGET=0 gives upstream's single pass back.
+    cat > thinking_budget.py <<'PYEOF'
+    """Thinking budget for the qwen4-vk serve layer (this repo's patch)."""
+    # os, not sys: this nixpkgs python build has no sys.environ (os.environ does).
+    import os
+
+    BUDGET = int(os.environ.get("QWEN4_VK_THINKING_BUDGET", "8000"))
+
+
+    def thinking_open(engine, ids):
+        """True when the generation prompt is pre-opened inside <think>: the turn
+        has a reasoning block to cap.  With thinking off the template writes
+        <think></think>, so injecting a close tag would land in the answer."""
+        o = engine.tok.token_to_id("<think>")
+        c = engine.tok.token_to_id("</think>")
+        return o is not None and o in ids[-4:] and c not in ids[-4:]
+
+
+    def stream_budgeted(engine, ids, max_tokens, temperature, top_p, top_k, presence_penalty, seed):
+        """(kind, val) events for one turn, with the reasoning block capped at BUDGET."""
+        close = engine.tok.token_to_id("</think>")
+        budget = BUDGET if (close is not None and 0 < BUDGET < max_tokens and thinking_open(engine, ids)) else 0
+        if not budget:
+            yield from engine.generate_stream(ids, max_tokens, temperature, top_p, top_k, presence_penalty, seed)
+            return
+        first = min(max_tokens, budget)
+        gen = []
+        meta = None
+        for kind, val in engine.generate_stream(ids, first, temperature, top_p, top_k, presence_penalty, seed):
+            if kind == "token":
+                gen.append(val)
+                yield kind, val
+            else:
+                meta = val
+        if close in gen or len(gen) < first:
+            # the model closed its own thinking, or the pass ended on a stop token:
+            # the turn was already complete, nothing to inject.
+            return
+        gen.append(close)
+        yield ("token", close)
+        rest = max_tokens - len(gen)
+        if rest <= 0:
+            return
+        meta2 = None
+        for kind, val in engine.generate_stream(ids + gen, rest, temperature, top_p, top_k, presence_penalty, seed):
+            if kind == "token":
+                gen.append(val)
+                yield kind, val
+            else:
+                meta2 = val
+        merged = dict(meta2 or {})
+        merged["generated"] = gen
+        merged["prefill_ms"] = (meta or {}).get("prefill_ms", 0.0) + (meta2 or {}).get("prefill_ms", 0.0)
+        merged["draft_n"] = (meta or {}).get("draft_n", 0) + (meta2 or {}).get("draft_n", 0)
+        merged["draft_n_accepted"] = (meta or {}).get("draft_n_accepted", 0) + (meta2 or {}).get("draft_n_accepted", 0)
+        yield ("done", merged)
+
+
+    def generate_budgeted_meta(engine, ids, max_tokens, temperature, top_p, top_k, presence_penalty, seed):
+        """The non-streaming shape: collect the budgeted stream into one meta dict."""
+        gen = []
+        meta = None
+        for kind, val in stream_budgeted(engine, ids, max_tokens, temperature, top_p, top_k, presence_penalty, seed):
+            if kind == "token":
+                gen.append(val)
+            else:
+                meta = val
+        # The handler downstream reads meta["prefill_ms"] / meta["gen_tps"] /
+        # meta["draft_n"] unconditionally.  A meta is missing when the engine's
+        # stdout ends without a done line (the engine process died mid-turn — the
+        # 2026-12-11 vk lane did exactly that at 1813 tokens), so never hand back
+        # a dict that lacks them: a KeyError here is a 500 and a dead lane.
+        meta = dict(meta or {})
+        meta.setdefault("generated", gen)
+        meta.setdefault("prefill_ms", 0.0)
+        meta.setdefault("gen_ms", 0.0)
+        meta.setdefault("gen_tps", 0.0)
+        meta.setdefault("cached_tokens", 0)
+        meta.setdefault("draft_n", 0)
+        meta.setdefault("draft_n_accepted", 0)
+        return meta
+    PYEOF
+    substituteInPlace server.py \
+      --replace-fail 'ROOT = pathlib.Path(__file__).resolve().parent' \
+        'ROOT = pathlib.Path(__file__).resolve().parent
+    from thinking_budget import generate_budgeted_meta, stream_budgeted' \
+      --replace-fail 'for kind, val in engine.generate_stream(ids, max_tokens, temperature, top_p, top_k, presence_penalty, seed):' \
+        'for kind, val in stream_budgeted(engine, ids, max_tokens, temperature, top_p, top_k, presence_penalty, seed):' \
+      --replace-fail 'meta = engine.generate_ids(ids, max_tokens, temperature, top_p, top_k, presence_penalty, seed)' \
+        'meta = generate_budgeted_meta(engine, ids, max_tokens, temperature, top_p, top_k, presence_penalty, seed)'
   '';
 
   # The Makefile's qwen4_vk target depends on vk_abi.h but doesn't declare it;

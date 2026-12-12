@@ -93,6 +93,11 @@ in
       Environment = [
         "XDG_DATA_DIRS=/run/opengl-driver/share"
         "MESA_VK_DEVICE_SELECT=1002:7551!"
+        # The thinking cap this repo patches into the serve layer
+        # (./qwen4-vk-package.nix): the engine has no thinking budget of its own,
+        # `max_new_tokens` bounds the whole turn, and on agent traffic this model
+        # uses all of it thinking. 0 = upstream's single, uncapped pass.
+        "QWEN4_VK_THINKING_BUDGET=8000"
       ];
 
       # Packed weights present (scripts/pack-qwen4-vk.sh) or stay inactive.

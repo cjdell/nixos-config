@@ -422,6 +422,19 @@ our measurements: **`docs/qwen4-35b.md`**.
   serial scalar recurrence, the MoE path is matvec-shaped at ~8 tokens/expert),
   which also makes its DFlash2 drafting (engaged only for prompts ≤ 2048 tokens,
   acceptance ~30 % here) a net loss: decode 67 tok/s with drafting, 117 without.
+- **Both lanes have a thinking cap now (2026-12-12)** — the Qwen4 "loop" is a
+  decision oscillation, not verbatim repetition, so upstream's
+  `reasoning_loop_recovery` never fires on it. Strata lane:
+  `thinkingBudget = 8000` → `reasoning_budget_tokens` in the serve config
+  (without it serve's `answer_room` allots 24000 thinking tokens and the journal
+  logs turns that reach max tokens with no answer). vk lane: this engine has no
+  thinking concept, so the serve layer is patched to cut the first pass at
+  `QWEN4_VK_THINKING_BUDGET` (8000), inject `</think>`, and continue from the
+  engine's live KV state in a second pass. Reverts: delete the
+  `thinkingBudget` line; set `QWEN4_VK_THINKING_BUDGET=0`. Per-lane
+  `reasoning_chars` / `reasoning_chars_max` / `turns_no_tool_call` are counted by
+  the shim and scraped by Grafana. Full story: **`docs/qwen4-35b.md`**
+  ("Thinking loops: the two caps").
 
 ## DeepSeek-V4.1-Flash-1017 lane (`deepseek.service` — LIVE 2026-12-02)
 

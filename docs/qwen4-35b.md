@@ -313,6 +313,85 @@ flags:
 CPU swap re-enumerated the bus) and card1 is a 4 GiB card, so its VRAM column is
 nonsense here — and it spawns llama.cpp, which this host does not have.
 
+## Thinking loops: the two caps (diagnosed 2026-12-11, deployed 2026-12-12)
+
+Both Qwen4 lanes became unusable for agent work in the same way: a turn reasons
+for minutes and then either runs out of tokens with no answer, or answers in
+prose without calling a tool. Evidence, and the two fixes.
+
+**What the loop is not.** It is not verbatim repetition. The heaviest turns in
+the opencode session DB on these lanes (52,018 and 47,972 characters of
+reasoning in single turns) have a **40-word-window repeat ratio of 0.000** — no
+window ever reappears. What repeats is the *decision*: "let me / actually /
+wait / no," 5-8 times per 1,000 characters. That is why upstream's
+`reasoning_loop_recovery` (#728) is no help here: its detector
+`reasoning_repeat_coverage` scores these blocks at 0.000-0.148 against a
+`LOOP_COVERAGE = 0.25` threshold, so it never fires. Enabling it is harmless
+but inert on this failure mode.
+
+**Strata lane (`strata-qwen4-35b-a3b`).** serve has a native cap:
+`reasoning_budget_tokens` in the run config (a request can override it; 0 turns
+it off). Without it the only bound is serve's #123 `answer_room` rule —
+`budget = max_tokens - min(max(ANSWER_RESERVE_MIN, max_tokens/4), max_tokens/2)`
+= **24000 tokens** for the 32000-token requests the harnesses send — and that
+ceiling is hit in practice: the unit's journal logged turns of 23,903 / 23,963 /
+15,550 thinking tokens (250 s / 236 s / 171 s wall), and it says plainly
+
+```
+[strata] the reply reached max tokens while still thinking, so it has no answer:
+         a thinking budget (reasoning_budget_tokens, in the request or in
+         strata-<model>.json for every request) leaves room to answer
+```
+
+`thinkingBudget = 8000` on the model entry flows through `finalize` into the
+lane's serve config; the engine confirms it at start with
+`[strata] thinking budget: 8000 tokens (reasoning_budget_tokens; a request can
+set its own)`. When the cap is reached serve closes the think block the way the
+model would (a wrap-up, then `</think>`) and keeps generating from the prefix it
+already holds. At ~85 tok/s thinking, 8000 tokens is ~90 s of real reasoning.
+**Revert:** delete the `thinkingBudget = 8000;` line.
+
+**`qwen4-vk` lane.** This engine has *no* thinking concept at all:
+`max_new_tokens` bounds the whole turn, so a turn that keeps reasoning simply
+never reaches the answer. The patch in `qwen4-vk-package.nix` adds it in the
+serve layer: the first engine pass is cut at `QWEN4_VK_THINKING_BUDGET` tokens
+(8000 in the unit's Environment), the model's own `</think>` is written into the
+token stream, and a **second pass** runs with the prompt = original prompt +
+everything generated + that close tag. That prompt is the engine's live state
+plus one token, so `restore_best_checkpoint`'s "live state is already an exact
+prefix" fast path (`qwen4_vk.cpp:1262`) makes it nearly free — no re-prefill,
+no second HTTP turn for the client. It applies only when the generation prompt is
+pre-opened inside `<think>` (thinking on); with thinking off there is nothing to
+close, and injecting `</think>` would land in the middle of the answer.
+**Revert:** `QWEN4_VK_THINKING_BUDGET=0` in `qwen4-vk.nix` restores upstream's
+single uncapped pass.
+
+Two things this patch deliberately does *not* do:
+
+- It does not change sampling. The serve layer defaults to greedy
+  (`temperature = 0.0`) while Qwen4's own thinking sampling is 1.0 / top_p 0.95 /
+  top_k 20 (the same map Strata's `qwen4_dialect.SAMPLING_THINKING` uses). Greedy
+  is off-spec, but it is **not** the loop driver: on the same agent history greedy
+  produced 1,813 tokens with 446 reasoning characters and temp 1.0 produced 1,085
+  with 3,639. Sampling changes the turn, not the ballooning.
+- It does not touch `reasoning_effort` (the vk serve layer's default is "high").
+
+⚠️ **Open item.** While probing on 2026-12-11 the vk *engine process* died
+mid-generation (1,813 tokens streamed, then EOF on its stdout) on a tools-bearing
+prompt. That is upstream of the patch — any serve layer reading that pipe gets
+EOF. The patched wrapper now backfills the meta keys (`prefill_ms`, `gen_tps`,
+`draft_n`, ...) so the serve layer answers instead of raising `KeyError` and
+killing the request; whether the death itself is drafting-related is still
+unproven, and the repro driver is `/tmp/opencode/vk-engine-crash.py`.
+
+**Watching it.** The shim counts, per lane, `reasoning_chars` (summed over the
+`"reasoning_content"` deltas of every proxied turn), `reasoning_chars_max` (the
+worst single turn since the shim started — the number that trends down when a
+cap is in force), and `turns_no_tool_call` (requests that DECLARED tools and
+answered with prose: the turn that stalls an agent). All three are on
+`/swap/metrics` and in the Prometheus text, and panels 10-12 of
+`docs/grafana-zen3-llm-dashboard.json` plot them.
+
 ## Prefill: the `qwen4-vk` lane is 4× slower, and it is the engine (measured 2026-12-11)
 
 The decode headline (173.9 tok/s upstream, ~115 here) is real, but prefill is

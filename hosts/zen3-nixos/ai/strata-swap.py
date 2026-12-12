@@ -151,6 +151,10 @@ RE_COMPLETION = re.compile(rb'"completion_tokens":\s*(\d+)')
 RE_PROMPT = re.compile(rb'"prompt_tokens":\s*(\d+)')
 RE_DRAFT_N = re.compile(rb'"draft_n":\s*(\d+)')
 RE_DRAFT_ACCEPT = re.compile(rb'"draft_n_accepted":\s*(\d+)')
+# Both serve layers emit thinking as `"reasoning_content"` deltas (Strata's parser
+# and qwen4-vk's), so one regex covers every lane. The `(?:[^"\\]|\\.)*` body
+# tolerates escaped quotes inside the text.
+RE_REASONING = re.compile(rb'"reasoning_content":\s*"((?:[^"\\]|\\.)*)"')
 
 with open(CONFIG_PATH) as f:
     CFG = json.load(f)
@@ -242,6 +246,13 @@ def count_proxy(port, delta):
 # engine reports no usage at all. draft_* is qwen4-vk's timings block: the
 # DFlash2 acceptance ratio, which is the number that says whether the drafter
 # is earning its keep.
+#
+# reasoning_chars is the thinking a turn produced, summed over the
+# `"reasoning_content"` deltas; reasoning_chars_max is the worst single turn
+# since the shim started — the number that says whether a lane is still
+# ballooning. turns_no_tool_call counts requests that DECLARED tools (an agent
+# harness always does) and answered with prose instead of a call: the turn that
+# ends without one is the turn that stalls the agent.
 STATS = {}
 STATS_LOCK = threading.Lock()
 SWAPS = {"count": 0, "last_seconds": 0.0, "last_from": None, "last_to": None}
@@ -263,6 +274,9 @@ def stat(model_id):
             "stream_bytes": 0,
             "draft_attempts": 0,
             "draft_accepted": 0,
+            "reasoning_chars": 0,
+            "reasoning_chars_max": 0,
+            "turns_no_tool_call": 0,
         },
     )
 
@@ -615,6 +629,15 @@ class Handler(BaseHTTPRequestHandler):
                     "draft_accept_pct": (
                         round(100.0 * s["draft_accepted"] / draft, 1) if draft else None
                     ),
+                    "reasoning_chars": s.get("reasoning_chars", 0),
+                    "reasoning_chars_max": s.get("reasoning_chars_max", 0),
+                    # Chars of thinking per request — the number that trends up
+                    # when a lane starts looping, and drops when a thinking budget
+                    # is in force.
+                    "reasoning_chars_per_request": (
+                        round(s["reasoning_chars"] / s["requests"], 1) if s.get("requests") else None
+                    ),
+                    "turns_no_tool_call": s.get("turns_no_tool_call", 0),
                 })
         return {
             "service": "strata-swap",
@@ -655,6 +678,9 @@ class Handler(BaseHTTPRequestHandler):
             if r["draft_attempts"]:
                 lines.append(f"strata_swap_draft_attempts_total{{{q}}} {r['draft_attempts']}")
                 lines.append(f"strata_swap_draft_accepted_total{{{q}}} {r['draft_accepted']}")
+            lines.append(f"strata_swap_reasoning_chars_total{{{q}}} {r['reasoning_chars']}")
+            lines.append(f"strata_swap_reasoning_chars_max{{{q}}} {r['reasoning_chars_max']}")
+            lines.append(f"strata_swap_turns_no_tool_call_total{{{q}}} {r['turns_no_tool_call']}")
         return "\n".join(lines) + "\n"
 
     CLIENT_POLL = 0.5  # seconds between downstream EOF checks
@@ -700,6 +726,8 @@ class Handler(BaseHTTPRequestHandler):
         acc = {
             "bytes": 0, "first": None, "out": 0, "in": 0,
             "draft": 0, "accepted": 0, "status": None,
+            "reasoning": 0, "tool_calls": False,
+            "tools_declared": b'"tools"' in (body or b""),
         }
 
         def absorb(chunk):
@@ -729,6 +757,10 @@ class Handler(BaseHTTPRequestHandler):
                 m = RE_DRAFT_N.search(chunk)
                 if m:
                     acc["draft"] += int(m.group(1))
+            if b'"reasoning_content"' in chunk:
+                acc["reasoning"] += sum(len(m.group(1)) for m in RE_REASONING.finditer(chunk))
+            if b'"tool_calls"' in chunk:
+                acc["tool_calls"] = True
 
         def upstream():
             conn = None
@@ -778,6 +810,11 @@ class Handler(BaseHTTPRequestHandler):
                         s["tokens_in"] += acc["in"]
                         s["draft_attempts"] += acc["draft"]
                         s["draft_accepted"] += acc["accepted"]
+                        s["reasoning_chars"] += acc["reasoning"]
+                        if acc["reasoning"] > s["reasoning_chars_max"]:
+                            s["reasoning_chars_max"] = acc["reasoning"]
+                        if acc["tools_declared"] and not acc["tool_calls"]:
+                            s["turns_no_tool_call"] += 1
                         if (acc["status"] or 0) >= 400:
                             s["errors"] += 1
                 if conn is not None:
