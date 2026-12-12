@@ -43,7 +43,13 @@ pub struct InverterTelemetry {
     pub present: bool,
     /// True when the registers behind this inverter have stopped refreshing.
     pub stale: bool,
-    pub battery_power: f64,
+    /// `Option` because the retired-phantom contract publishes `NaN` for
+    /// AC-measured units (`inverters.rs`), and `serde_json` serializes
+    /// `f64::NAN` as `null` — an `f64` field here rejected every live SSE
+    /// frame (`invalid type: null, expected f64`), leaving the dashboard
+    /// `live`-badged but frozen on "Waiting for telemetry" (2026-12-12).
+    /// The dashboard never reads it: `control_power` is the headline figure.
+    pub battery_power: Option<f64>,
     /// What the control loops actually measure this inverter by — its battery
     /// register, or its AC port when that register is the BMS's CAN figure
     /// rather than a measurement of itself (`PowerSource` in `inverters.rs`).

@@ -37,6 +37,13 @@ superseded Solid app's `.panel` was a phantom predicate; and a regex over
 `outerHTML` for `<!--placeholder` also counts the minified glue's string
 literals. Trust `mounted` + the `live` badge (only the wasm client's
 `set_onopen` can set it) and a `TreeWalker` over real comment nodes.
+And check the **shared types against the live frame**, not just the fixtures:
+`battery_power` is `NaN` for AC-measured units (the retired-phantom rule),
+`serde_json` writes `NaN` as `null`, and an `f64` field then rejected every
+frame naming `solis2` — `invalid type: null, expected f64`, silent inside
+`if let Ok(...)`. The wire type is `Option<f64>` now, pinned by
+`nan_battery_power_round_trips_as_null`; the fixtures never carried an AC
+unit, which is why 184 green tests missed it.
 **The allow-list needs both tailnet families:** `TAILSCALE_SUBNET` is the v4
 CGNAT prefix only, and an IPv6-preferred tailnet browser presents the
 `fd7a:115c:a1e0::/48` ULA — without `TAILNET_V6_SUBNET` in the list it 403s

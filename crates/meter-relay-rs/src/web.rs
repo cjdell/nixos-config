@@ -1,6 +1,6 @@
+use std::any::Any;
 #[cfg(test)]
 use std::borrow::Cow;
-use std::any::Any;
 use std::convert::Infallible;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -72,7 +72,10 @@ pub fn router(
         .route("/api/events", get(events))
         .route("/api/connections", get(connections))
         .route("/api/modbus", get(modbus_read).post(modbus_write))
-        .route("/api/inverter/{id}/target", get(target_state).post(force_target))
+        .route(
+            "/api/inverter/{id}/target",
+            get(target_state).post(force_target),
+        )
         .with_state(state.clone())
         // Live plant state is only worth its response time: the dashboard's
         // whole purpose is "now", and a browser-rewound JSON reply is the same
@@ -107,9 +110,9 @@ pub fn router(
     // `context_providers` (consumed with `consume_context`) — no globals.
     // The return type is inferred (`Router<FullstackState>`: dioxus's state
     // type is `pub` in dioxus-server but not re-exported through `dioxus`).
-    let serve_config = ServeConfig::builder().context_providers(Arc::new(vec![Box::new(
-        move || Box::new(state.clone()) as Box<dyn Any>,
-    )
+    let serve_config = ServeConfig::builder().context_providers(Arc::new(vec![Box::new(move || {
+        Box::new(state.clone()) as Box<dyn Any>
+    })
         as Box<dyn Fn() -> Box<dyn Any> + Send + Sync>]));
 
     api.merge(hashed)
@@ -181,21 +184,27 @@ async fn target_state(State(state): State<AppState>, Path(id): Path<String>) -> 
             .into_response();
     };
     match controller.forced_target() {
-        Some((watts, seconds_left)) => (StatusCode::OK, Json(json!({
-            "ok": true,
-            "id": id,
-            "pinned": true,
-            "watts": watts,
-            "seconds_left": seconds_left,
-        })))
-        .into_response(),
-        None => (StatusCode::OK, Json(json!({
-            "ok": true,
-            "id": id,
-            "pinned": false,
-            "watts": controller.target(),
-        })))
-        .into_response(),
+        Some((watts, seconds_left)) => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "id": id,
+                "pinned": true,
+                "watts": watts,
+                "seconds_left": seconds_left,
+            })),
+        )
+            .into_response(),
+        None => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "id": id,
+                "pinned": false,
+                "watts": controller.target(),
+            })),
+        )
+            .into_response(),
     }
 }
 
@@ -224,31 +233,30 @@ async fn force_target(
             .into_response();
     };
 
-    let seconds = call.seconds.clamp(1, crate::inverter_controller::MAX_FORCED_TARGET_S);
+    let seconds = call
+        .seconds
+        .clamp(1, crate::inverter_controller::MAX_FORCED_TARGET_S);
     controller.force_target(call.watts, seconds);
-    (StatusCode::OK, Json(json!({
-        "ok": true,
-        "id": id,
-        "watts": call.watts,
-        "seconds": seconds,
-    })))
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "id": id,
+            "watts": call.watts,
+            "seconds": seconds,
+        })),
+    )
         .into_response()
 }
 
 /// `GET /api/modbus?slave=3&address=43110&count=1` — the read half of the raw
 /// passthrough, shaped so a plain `curl` is enough to look at a register.
-async fn modbus_read(
-    State(state): State<AppState>,
-    Query(query): Query<ModbusQuery>,
-) -> Response {
+async fn modbus_read(State(state): State<AppState>, Query(query): Query<ModbusQuery>) -> Response {
     dispatch(state, query.validate()).await
 }
 
 /// `POST /api/modbus` with `{"op":"read"|"write", ...}`.
-async fn modbus_write(
-    State(state): State<AppState>,
-    Json(call): Json<ModbusCall>,
-) -> Response {
+async fn modbus_write(State(state): State<AppState>, Json(call): Json<ModbusCall>) -> Response {
     dispatch(state, call.validate()).await
 }
 
@@ -288,8 +296,11 @@ async fn dispatch(state: AppState, call: Result<crate::rawmodbus::Call, String>)
 async fn stats(State(state): State<AppState>) -> Json<serde_json::Value> {
     let s = state.telemetry.snapshot();
 
-    let battery_power =
-        |id: &str| -> i64 { s.inverter(id).map(|inv| inv.battery_power as i64).unwrap_or(0) };
+    let battery_power = |id: &str| -> i64 {
+        s.inverter(id)
+            .and_then(|inv| inv.battery_power)
+            .unwrap_or(0.0) as i64
+    };
     let solar_power = |id: &str| -> i64 {
         s.inverter(id)
             .and_then(|inv| inv.solar_power)
@@ -390,7 +401,7 @@ mod tests {
                     pv: true,
                     present: true,
                     stale: false,
-                    battery_power: -100.0,
+                    battery_power: Some(-100.0),
                     control_power: -100.0,
                     power_source: Cow::Borrowed("battery"),
                     solar_power: Some(200.0),
@@ -419,7 +430,7 @@ mod tests {
                     pv: false,
                     present: true,
                     stale: false,
-                    battery_power: -25.0,
+                    battery_power: Some(-25.0),
                     control_power: -25.0,
                     power_source: Cow::Borrowed("battery"),
                     // This make/model reports nothing but power and SOC.
@@ -461,6 +472,24 @@ mod tests {
             charging: false,
             meter_stale: false,
         }
+    }
+
+    /// The retired-phantom wire contract end to end: the controller turns a
+    /// non-finite `readings.battery_power` (the NaN the driver publishes for
+    /// AC-source units) into `None`, `serde_json` writes `null`, and the
+    /// client's `Deserialize` reads the frame back. Before 2026-12-12 the
+    /// shared field was `f64`, so every live frame naming `solis2` failed
+    /// `invalid type: null, expected f64` and the dashboard sat frozen on
+    /// "Waiting for telemetry" behind a `live` badge.
+    #[test]
+    fn nan_battery_power_round_trips_as_null() {
+        let mut snapshot = sample_snapshot();
+        snapshot.inverters[0].battery_power = f64::NAN.is_finite().then_some(f64::NAN);
+        let json = serde_json::to_string(&snapshot).unwrap();
+        assert!(json.contains("\"battery_power\":null"), "{json}");
+        let back: StatusSnapshot = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, snapshot);
+        assert_eq!(back.inverters[0].battery_power, None);
     }
 
     /// A diagnostics registry holding one live meter-emulator connection.
@@ -525,7 +554,10 @@ mod tests {
             .text()
             .await
             .unwrap();
-        assert!(body.contains("\"grid_power\":123.0"), "unexpected body: {body}");
+        assert!(
+            body.contains("\"grid_power\":123.0"),
+            "unexpected body: {body}"
+        );
         assert!(body.contains("\"Solis\""));
 
         let stats = reqwest::get(format!("http://{addr}/stats"))
@@ -550,7 +582,10 @@ mod tests {
             .await
             .unwrap();
 
-        assert!(body.contains("\"endpoint\":\"tcp://192.168.49.30:2001\""), "{body}");
+        assert!(
+            body.contains("\"endpoint\":\"tcp://192.168.49.30:2001\""),
+            "{body}"
+        );
         assert!(body.contains("\"identity\":\"solis\""), "{body}");
         assert!(body.contains("\"expected_identity\":\"solax\""), "{body}");
         assert!(body.contains("\"mismatch\":true"), "{body}");

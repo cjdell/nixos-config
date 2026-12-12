@@ -132,7 +132,9 @@ impl Controller {
             let cache = Arc::new(RegisterCache::new());
             let driver =
                 inverters::build(&inverter.driver, Arc::clone(&cache), inverter.power_source)
-                    .with_context(|| format!("building the driver for inverter {:?}", inverter.id()))?;
+                    .with_context(|| {
+                        format!("building the driver for inverter {:?}", inverter.id())
+                    })?;
 
             // Asking to be measured by the AC port on a driver that has no
             // AC-port register must not quietly fall back to measuring
@@ -319,7 +321,8 @@ impl Controller {
 
         // --- Inverter register stats socket, shared by every inverter ---
         let stats_assignment = layout.stats().cloned();
-        let stats_connection = self.connection("stats", Role::StatsBus, 1, stats_assignment.as_ref());
+        let stats_connection =
+            self.connection("stats", Role::StatsBus, 1, stats_assignment.as_ref());
         let stats_endpoint = stats_connection.endpoint().cloned().ok_or_else(|| {
             anyhow::anyhow!(
                 "no stats endpoint is available ({}:{}); discovery found no stats bus and the \
@@ -697,7 +700,10 @@ impl Controller {
             };
             for name in names {
                 let entity = format!("{prefix}_{name}");
-                tracing::info!(entity, "retiring phantom battery entity from Home Assistant");
+                tracing::info!(
+                    entity,
+                    "retiring phantom battery entity from Home Assistant"
+                );
                 self.ha.forget(&entity).await;
             }
         }
@@ -1065,7 +1071,13 @@ impl Controller {
             "Percentage",
             "%",
         );
-        optional(readings.solar_power, "solar_power", "pv_power", "PV Power", "W");
+        optional(
+            readings.solar_power,
+            "solar_power",
+            "pv_power",
+            "PV Power",
+            "W",
+        );
         optional(
             readings.solar_voltage,
             "solar_voltage",
@@ -1139,7 +1151,12 @@ impl Controller {
                     pv: share.pv,
                     present: inverter.cache.contains(power_regs.0, power_regs.1),
                     stale: !inverter.fresh(power_regs, POWER_STALE_MS),
-                    battery_power: readings.battery_power,
+                    // NaN (the retired-phantom figure) becomes None, matching
+                    // what serde_json already puts on the wire as null.
+                    battery_power: readings
+                        .battery_power
+                        .is_finite()
+                        .then_some(readings.battery_power),
                     control_power: inverter.driver.control_power(),
                     power_source: Cow::Borrowed(match inverter.cfg.power_source {
                         PowerSource::Battery => "battery",
@@ -1262,7 +1279,10 @@ fn initial_snapshot(
     }
 }
 
-fn empty_inverter(share: &crate::allocation::InverterAllocation, pid: crate::pid::PidSnapshot) -> InverterTelemetry {
+fn empty_inverter(
+    share: &crate::allocation::InverterAllocation,
+    pid: crate::pid::PidSnapshot,
+) -> InverterTelemetry {
     InverterTelemetry {
         id: share.id.clone(),
         name: share.name.clone(),
@@ -1273,7 +1293,7 @@ fn empty_inverter(share: &crate::allocation::InverterAllocation, pid: crate::pid
         pv: share.pv,
         present: false,
         stale: false,
-        battery_power: 0.0,
+        battery_power: None,
         control_power: 0.0,
         // Not a real source: `present: false` is the honest answer here, and a
         // dashboard must not dress a missing inverter up as an idle one.
@@ -1357,7 +1377,11 @@ mod tests {
 
         for junk in ["", "   ", "onn", "n", "true", "1"] {
             std::fs::write(&path, junk).unwrap();
-            assert_eq!(load_octopus_go(&path), None, "invented an answer from {junk:?}");
+            assert_eq!(
+                load_octopus_go(&path),
+                None,
+                "invented an answer from {junk:?}"
+            );
         }
         // The words HA itself uses are the valid spellings.
         std::fs::write(&path, "on\n").unwrap();
