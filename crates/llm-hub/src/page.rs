@@ -200,10 +200,13 @@ fn speed_cell(r: &Row, now: u64) -> String {
             } else {
                 bits.join(" · ")
             };
+            // Which fields the number came out of is in `docs/llm-hub.md` §13 and in the
+            // hub's own `/state`; repeating it in every cell is the noise the operator
+            // asked to get rid of.
             let mut src = if sp.measured_unix == 0 {
-                format!("engine's own {}", sp.source)
+                "engine's own /metrics".to_string()
             } else {
-                format!("engine's own {}, turn {} ago", sp.source, ago(sp.measured_unix, now))
+                format!("engine's own /metrics, turn {} ago", ago(sp.measured_unix, now))
             };
             // The denominator of a rate is not decoration, but it is not the number either:
             // a Home Assistant turn whose 45,247-token prompt had 844 tokens new is KV reuse,
@@ -519,7 +522,7 @@ mod tests {
         assert!(body.contains("180B params, 61.9 GiB of pack at 2-bit"), "{body}");
         assert!(body.contains("32.5 tok/s decode"), "{body}");
         assert!(body.contains("305.0 tok/s prefill"), "{body}");
-        assert!(body.contains("engine's own GET /metrics"), "{body}");
+        assert!(body.contains("engine's own /metrics"), "{body}");
         assert!(body.contains("21-30 tok/s decode, warm"), "{body}");
         assert!(body.contains("240 s to cold-load"), "{body}");
     }
