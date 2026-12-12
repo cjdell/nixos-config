@@ -30,16 +30,23 @@ fn age_seconds(last_update: u64, now: u64) -> String {
 /// The client wall clock (epoch ms), refreshed every second.
 fn use_clock() -> Signal<u64> {
     let now = use_signal(js_now_ms);
-    #[cfg(target_arch = "wasm32")]
+    // The hook MUST be called on both passes: #[cfg]-gating use_effect makes
+    // the server and client hook lists diverge, which desyncs the hydration
+    // node mapping and strands <!--placeholderN--> comments the client waits
+    // on forever (live 2026-12-12: mounted-looking SSR text, no EventSource,
+    // zero console errors). Only the BODY is wasm-gated.
     use_effect(move || {
-        // LivePage never unmounts (the shell keeps it mounted, hidden), so
-        // the interval lives for the page's life — matching the Solid
-        // original's root-scoped onCleanup. dioxus 0.7 use_effect has no
-        // destructor return; binding to a name keeps the timer alive.
-        let _timer = gloo_timers::callback::Interval::new(1000, {
-            let mut now = now;
-            move || now.set(js_now_ms())
-        });
+        #[cfg(target_arch = "wasm32")]
+        {
+            // LivePage never unmounts (the shell keeps it mounted, hidden), so
+            // the interval lives for the page's life — matching the Solid
+            // original's root-scoped onCleanup. dioxus 0.7 use_effect has no
+            // destructor return; binding to a name keeps the timer alive.
+            let _timer = gloo_timers::callback::Interval::new(1000, {
+                let mut now = now;
+                move || now.set(js_now_ms())
+            });
+        }
     });
     now
 }
@@ -109,7 +116,8 @@ fn PidPanel(
     let is_central = is_central.unwrap_or(false);
     let metrics = pid.metrics.clone();
     let integral_tip = if pid.ki == 0.0 {
-        "Unused here: this PID is P-only (Ki = 0), so it holds no integral state at all.".to_string()
+        "Unused here: this PID is P-only (Ki = 0), so it holds no integral state at all."
+            .to_string()
     } else {
         format!(
             "∫error·dt in W·s. It trims out persistent bias; its share of the output right now is Ki × I = {} W. It freezes while the output is at its limit, and its term may use at most the whole live authority.",
@@ -267,7 +275,11 @@ fn InverterPanel(inv: InverterTelemetry) -> Element {
     };
     let (badge, badge_class) = if inv.asleep {
         (
-            if inv.desired_sleep { "asleep" } else { "waking" },
+            if inv.desired_sleep {
+                "asleep"
+            } else {
+                "waking"
+            },
             "badge-warning",
         )
     } else if inv.desired_sleep {

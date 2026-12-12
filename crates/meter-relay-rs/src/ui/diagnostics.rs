@@ -16,13 +16,12 @@
 //! relay ever sends a value this page does not recognise — a placeholder, not
 //! a crash.
 
-#[cfg(target_arch = "wasm32")]
 use std::cell::RefCell;
-#[cfg(target_arch = "wasm32")]
 use std::rc::Rc;
-#[cfg(target_arch = "wasm32")]
+// `Ordering` is only named inside the wasm-gated effect body; the other
+// types back the ungated bindings on both passes.
+#[cfg_attr(not(target_arch = "wasm32"), allow(unused_imports))]
 use std::sync::atomic::{AtomicBool, Ordering};
-#[cfg(target_arch = "wasm32")]
 use std::sync::Arc;
 
 use dioxus::prelude::*;
@@ -200,7 +199,12 @@ fn format_clock(at: u64) -> String {
 #[cfg(not(target_arch = "wasm32"))]
 fn format_clock(at: u64) -> String {
     let secs = at / 1000;
-    format!("{:02}:{:02}:{:02}", (secs / 3600) % 24, (secs / 60) % 60, secs % 60)
+    format!(
+        "{:02}:{:02}:{:02}",
+        (secs / 3600) % 24,
+        (secs / 60) % 60,
+        secs % 60
+    )
 }
 
 /// A full absolute date-time for a fixed point in the past.
@@ -289,8 +293,12 @@ async fn fetch_connections() -> Result<(u64, ConnectionsResponse), String> {
     }
     let body = wasm_bindgen_futures::JsFuture::from(response.json().unwrap())
         .await
-        .map_err(|e| e.as_string().unwrap_or_else(|| "unreadable body".to_string()))?;
-    let text = String::from(js_sys::JSON::stringify(&body).map_err(|_| "unreadable body".to_string())?);
+        .map_err(|e| {
+            e.as_string()
+                .unwrap_or_else(|| "unreadable body".to_string())
+        })?;
+    let text =
+        String::from(js_sys::JSON::stringify(&body).map_err(|_| "unreadable body".to_string())?);
     let parsed: ConnectionsResponse =
         serde_json::from_str(&text).map_err(|e| format!("unparseable payload: {e}"))?;
     Ok((js_now_ms(), parsed))
@@ -434,7 +442,10 @@ fn ConnectionCard(connection: ConnectionReport, now: u64) -> Element {
     } else if conn.identity == conn.expected_identity {
         "matches configuration".to_string()
     } else {
-        format!("configuration expected {}", conn.expected_identity.clone().unwrap())
+        format!(
+            "configuration expected {}",
+            conn.expected_identity.clone().unwrap()
+        )
     };
 
     let uptime = match conn.connected_since {
@@ -703,13 +714,16 @@ pub fn Diagnostics() -> Element {
     // equivalent: the loop sees the flag within one 100 ms slice and the
     // listeners go away with the component. dioxus 0.7 has no out-of-scope
     // free `signal()`, so the loop flags are plain shared atomics.
-    #[cfg(target_arch = "wasm32")]
     let cancel = Arc::new(AtomicBool::new(false));
-    #[cfg(target_arch = "wasm32")]
     let wake = Arc::new(AtomicBool::new(false));
-    #[cfg(target_arch = "wasm32")]
     let teardown = Rc::new(RefCell::new(None::<Box<dyn FnOnce()>>));
-    #[cfg(target_arch = "wasm32")]
+    // use_drop and use_effect MUST be called on both passes: a
+    // #[cfg]-gated *hook call* desyncs the server and client hook lists,
+    // which strands the <!--placeholderN--> hydration markers the client
+    // then waits on forever (live 2026-12-12: frozen SSR text, no
+    // /api/connections poll, zero console errors). Only the bodies are
+    // wasm-gated — effects never fire on the native pass, and use_drop
+    // simply finds the teardown slot empty.
     use_drop({
         let teardown = Rc::clone(&teardown);
         move || {
@@ -719,94 +733,112 @@ pub fn Diagnostics() -> Element {
         }
     });
 
-    #[cfg(target_arch = "wasm32")]
     use_effect({
+        // The clones live in the effect ENVIRONMENT (use_effect takes FnMut,
+        // so captures may be cloned out but never moved); on the native pass
+        // the wasm-gated body that consumes them is cfg'd out.
+        #[cfg_attr(not(target_arch = "wasm32"), allow(unused_variables))]
         let cancel = Arc::clone(&cancel);
+        #[cfg_attr(not(target_arch = "wasm32"), allow(unused_variables))]
         let wake = Arc::clone(&wake);
+        #[cfg_attr(not(target_arch = "wasm32"), allow(unused_variables))]
         let teardown = Rc::clone(&teardown);
         move || {
-        let ticker = gloo_timers::callback::Interval::new(200, {
-            let mut tick = tick.clone();
-            move || tick.set(js_now_ms())
-        });
+            #[cfg(target_arch = "wasm32")]
+            {
+                let ticker = gloo_timers::callback::Interval::new(200, {
+                    let mut tick = tick.clone();
+                    move || tick.set(js_now_ms())
+                });
 
-        // Coming back to a backgrounded tab must not leave a minute-old
-        // reading sitting under a "live" label.
-        let document = web_sys::window().unwrap().document().unwrap();
-        let on_wake = Closure::wrap(Box::new({
-            let document = document.clone();
-            let wake = wake.clone();
-            move |_: web_sys::Event| {
-                if document.visibility_state() == web_sys::VisibilityState::Visible {
-                    wake.store(true, Ordering::Relaxed);
-                }
-            }
-        }) as Box<dyn FnMut(web_sys::Event)>);
-        document
-            .add_event_listener_with_callback("visibilitychange", on_wake.as_ref().unchecked_ref())
-            .unwrap();
-
-        let on_focus = Closure::wrap(Box::new({
-            let wake = wake.clone();
-            move |_: web_sys::Event| wake.store(true, Ordering::Relaxed)
-        }) as Box<dyn FnMut(web_sys::Event)>);
-        let window = web_sys::window().unwrap();
-        window
-            .add_event_listener_with_callback("focus", on_focus.as_ref().unchecked_ref())
-            .unwrap();
-
-        // A self-rescheduling loop rather than a setInterval, so a slow
-        // response cannot pile up overlapping requests. The Arc clones are
-        // per-entry: use_effect takes FnMut, so the captures may be cloned
-        // out of the effect environment but never moved.
-        let cancel_task = Arc::clone(&cancel);
-        let wake_task = Arc::clone(&wake);
-        spawn(async move {
-            loop {
-                match fetch_connections().await {
-                    Ok((at, payload)) => {
-                        data.set(Some(payload));
-                        fetched_at.set(Some(at));
-                        error.set(None);
+                // Coming back to a backgrounded tab must not leave a minute-old
+                // reading sitting under a "live" label.
+                let document = web_sys::window().unwrap().document().unwrap();
+                let on_wake = Closure::wrap(Box::new({
+                    let document = document.clone();
+                    let wake = wake.clone();
+                    move |_: web_sys::Event| {
+                        if document.visibility_state() == web_sys::VisibilityState::Visible {
+                            wake.store(true, Ordering::Relaxed);
+                        }
                     }
-                    Err(cause) => {
+                }) as Box<dyn FnMut(web_sys::Event)>);
+                document
+                    .add_event_listener_with_callback(
+                        "visibilitychange",
+                        on_wake.as_ref().unchecked_ref(),
+                    )
+                    .unwrap();
+
+                let on_focus = Closure::wrap(Box::new({
+                    let wake = wake.clone();
+                    move |_: web_sys::Event| wake.store(true, Ordering::Relaxed)
+                }) as Box<dyn FnMut(web_sys::Event)>);
+                let window = web_sys::window().unwrap();
+                window
+                    .add_event_listener_with_callback("focus", on_focus.as_ref().unchecked_ref())
+                    .unwrap();
+
+                // A self-rescheduling loop rather than a setInterval, so a slow
+                // response cannot pile up overlapping requests. The Arc clones are
+                // per-entry: use_effect takes FnMut, so the captures may be cloned
+                // out of the effect environment but never moved.
+                let cancel_task = Arc::clone(&cancel);
+                let wake_task = Arc::clone(&wake);
+                // dioxus' `spawn` on the client's wasm executor: this loop is a
+                // !Send browser-thread citizen, polled by the same executor that
+                // drives the EventSource handlers.
+                spawn(async move {
+                    loop {
+                        match fetch_connections().await {
+                            Ok((at, payload)) => {
+                                data.set(Some(payload));
+                                fetched_at.set(Some(at));
+                                error.set(None);
+                            }
+                            Err(cause) => {
+                                if cancel_task.load(Ordering::Relaxed) {
+                                    return;
+                                }
+                                error.set(Some(cause));
+                            }
+                        }
                         if cancel_task.load(Ordering::Relaxed) {
                             return;
                         }
-                        error.set(Some(cause));
+                        // POLL_MS in 100 ms slices so a wake event short-circuits the
+                        // wait without a separate timer to clear.
+                        let mut waited = 0u32;
+                        while waited < POLL_MS {
+                            if wake_task.load(Ordering::Relaxed) {
+                                wake_task.store(false, Ordering::Relaxed);
+                                break;
+                            }
+                            gloo_timers::future::TimeoutFuture::new(100).await;
+                            if cancel_task.load(Ordering::Relaxed) {
+                                return;
+                            }
+                            waited += 100;
+                        }
                     }
-                }
-                if cancel_task.load(Ordering::Relaxed) {
-                    return;
-                }
-                // POLL_MS in 100 ms slices so a wake event short-circuits the
-                // wait without a separate timer to clear.
-                let mut waited = 0u32;
-                while waited < POLL_MS {
-                    if wake_task.load(Ordering::Relaxed) {
-                        wake_task.store(false, Ordering::Relaxed);
-                        break;
-                    }
-                    gloo_timers::future::TimeoutFuture::new(100).await;
-                    if cancel_task.load(Ordering::Relaxed) {
-                        return;
-                    }
-                    waited += 100;
-                }
-            }
-        });
+                });
 
-        let cancel_teardown = Arc::clone(&cancel);
-        *teardown.borrow_mut() = Some(Box::new(move || {
-            ticker.cancel();
-            cancel_teardown.store(true, Ordering::Relaxed);
-            let _ = document
-                .remove_event_listener_with_callback("visibilitychange", on_wake.as_ref().unchecked_ref());
-            let _ =
-                window.remove_event_listener_with_callback("focus", on_focus.as_ref().unchecked_ref());
-            // The closures are dropped with the borrow slot; the loop
-            // returns within one 100 ms slice of seeing the flag.
-        }));
+                let cancel_teardown = Arc::clone(&cancel);
+                *teardown.borrow_mut() = Some(Box::new(move || {
+                    ticker.cancel();
+                    cancel_teardown.store(true, Ordering::Relaxed);
+                    let _ = document.remove_event_listener_with_callback(
+                        "visibilitychange",
+                        on_wake.as_ref().unchecked_ref(),
+                    );
+                    let _ = window.remove_event_listener_with_callback(
+                        "focus",
+                        on_focus.as_ref().unchecked_ref(),
+                    );
+                    // The closures are dropped with the borrow slot; the loop
+                    // returns within one 100 ms slice of seeing the flag.
+                }));
+            }
         }
     });
 
@@ -814,21 +846,32 @@ pub fn Diagnostics() -> Element {
     let err = error.cloned();
     let now = tick();
     let feed_down = err.is_some();
-    let feed_fresh = fetched_at().is_some_and(|at| err.is_none() && now.saturating_sub(at) < STALE_MS);
+    let feed_fresh =
+        fetched_at().is_some_and(|at| err.is_none() && now.saturating_sub(at) < STALE_MS);
     let since_success = fetched_at().map(|at| format_age(Some(at), now, "never"));
-    let feed_class = if feed_fresh { "alert-info" } else { "alert-warning" };
+    let feed_class = if feed_fresh {
+        "alert-info"
+    } else {
+        "alert-warning"
+    };
     // The payload-stamp and waiting clauses are pre-built strings: rsx text
     // children cannot interpolate inside a literal.
     let stamp_text = current
         .as_ref()
         .filter(|c| c.ts > 0)
-        .map_or(String::new(), |c| format!(" · payload stamped {}", format_clock(c.ts)));
+        .map_or(String::new(), |c| {
+            format!(" · payload stamped {}", format_clock(c.ts))
+        });
     let waiting_text = if !feed_fresh && !feed_down {
         " · waiting for the next poll"
     } else {
         ""
     };
-    let feed_badge_class = if feed_fresh { "badge-success" } else { "badge-error" };
+    let feed_badge_class = if feed_fresh {
+        "badge-success"
+    } else {
+        "badge-error"
+    };
 
     match current {
         None => rsx! {

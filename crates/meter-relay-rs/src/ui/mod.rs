@@ -30,7 +30,10 @@ use crate::telemetry::StatusSnapshot;
 /// the dx CLI injects `<link rel="stylesheet">` into the static index.html —
 /// without this line the dashboard renders as a white page of unstyled text
 /// (live 2026-12-12: the port shipped with no CSS asset at all).
-const _: Asset = asset!("/assets/styles.css", AssetOptions::css().with_static_head(true));
+const _: Asset = asset!(
+    "/assets/styles.css",
+    AssetOptions::css().with_static_head(true)
+);
 
 mod chart;
 mod diagnostics;
@@ -117,9 +120,10 @@ fn mode_badge_class(current: Option<&StatusSnapshot>) -> &'static str {
 /// A failed seed is cosmetic: the SSE stream catches up within ~1 s.
 #[cfg(target_arch = "wasm32")]
 async fn fetch_history() -> Vec<StatusSnapshot> {
-    let Ok(response) =
-        wasm_bindgen_futures::JsFuture::from(web_sys::window().unwrap().fetch_with_str("/api/history"))
-            .await
+    let Ok(response) = wasm_bindgen_futures::JsFuture::from(
+        web_sys::window().unwrap().fetch_with_str("/api/history"),
+    )
+    .await
     else {
         return Vec::new();
     };
@@ -149,7 +153,13 @@ pub fn App() -> Element {
     let page = use_signal(|| {
         #[cfg(target_arch = "wasm32")]
         {
-            page_from_hash(&web_sys::window().unwrap().location().hash().unwrap_or_default())
+            page_from_hash(
+                &web_sys::window()
+                    .unwrap()
+                    .location()
+                    .hash()
+                    .unwrap_or_default(),
+            )
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -158,10 +168,16 @@ pub fn App() -> Element {
     });
 
     // The shell owns the one subscription: /api/history seeds, /api/events
-    // streams, hashchange routes. Effects never run during SSR, so the whole
-    // browser surface is gated.
-    #[cfg(target_arch = "wasm32")]
+    // streams, hashchange routes.
+    // The use_effect hook MUST exist on both passes — #[cfg]-gating the hook
+    // call desyncs the server/client hook lists and strands
+    // <!--placeholderN--> hydration markers the client then waits on forever
+    // (live 2026-12-12: the exact frozen-SSR screenshot, no /api/events
+    // request in the resource-timing buffer, zero console errors). The hook
+    // body still never runs during SSR (effects don't fire on the native
+    // pass), so the whole browser surface is gated inside.
     use_effect(move || {
+        #[cfg(target_arch = "wasm32")]
         {
             let mut history = history;
             spawn(async move {
@@ -171,77 +187,89 @@ pub fn App() -> Element {
                 let skip = rows.len().saturating_sub(MAX_HISTORY);
                 hist.extend(rows.into_iter().skip(skip));
             });
-        }
 
-        let events = EventSource::new("/api/events").expect("EventSource is constructible");
+            let events = EventSource::new("/api/events").expect("EventSource is constructible");
 
-        let on_open = Closure::wrap(Box::new({
-            let mut connected = connected;
-            move |_: web_sys::Event| connected.set(true)
-        }) as Box<dyn FnMut(web_sys::Event)>);
-        events.set_onopen(Some(on_open.as_ref().unchecked_ref()));
-        on_open.forget();
+            let on_open = Closure::wrap(Box::new({
+                let mut connected = connected;
+                move |_: web_sys::Event| connected.set(true)
+            }) as Box<dyn FnMut(web_sys::Event)>);
+            events.set_onopen(Some(on_open.as_ref().unchecked_ref()));
+            on_open.forget();
 
-        // EventSource reconnects on its own; the badge just goes honest.
-        let on_error = Closure::wrap(Box::new({
-            let mut connected = connected;
-            move |_: web_sys::Event| connected.set(false)
-        }) as Box<dyn FnMut(web_sys::Event)>);
-        events.set_onerror(Some(on_error.as_ref().unchecked_ref()));
-        on_error.forget();
+            // EventSource reconnects on its own; the badge just goes honest.
+            let on_error = Closure::wrap(Box::new({
+                let mut connected = connected;
+                move |_: web_sys::Event| connected.set(false)
+            }) as Box<dyn FnMut(web_sys::Event)>);
+            events.set_onerror(Some(on_error.as_ref().unchecked_ref()));
+            on_error.forget();
 
-        let on_message = Closure::wrap(Box::new({
-            let mut snapshot = snapshot;
-            let mut history = history;
-            let mut connected = connected;
-            move |event: MessageEvent| {
-                let Some(text) = event.data().as_string() else {
-                    return; // ignore malformed frames
-                };
-                connected.set(true);
-                if let Ok(next) = serde_json::from_str::<StatusSnapshot>(&text) {
-                    history.with_mut(|h| {
-                        h.push(next.clone());
-                        if h.len() > MAX_HISTORY {
-                            let excess = h.len() - MAX_HISTORY;
-                            h.drain(..excess);
-                        }
-                    });
-                    snapshot.set(Some(next));
+            let on_message = Closure::wrap(Box::new({
+                let mut snapshot = snapshot;
+                let mut history = history;
+                let mut connected = connected;
+                move |event: MessageEvent| {
+                    let Some(text) = event.data().as_string() else {
+                        return; // ignore malformed frames
+                    };
+                    connected.set(true);
+                    if let Ok(next) = serde_json::from_str::<StatusSnapshot>(&text) {
+                        history.with_mut(|h| {
+                            h.push(next.clone());
+                            if h.len() > MAX_HISTORY {
+                                let excess = h.len() - MAX_HISTORY;
+                                h.drain(..excess);
+                            }
+                        });
+                        snapshot.set(Some(next));
+                    }
                 }
-            }
-        }) as Box<dyn FnMut(MessageEvent)>);
-        events.set_onmessage(Some(on_message.as_ref().unchecked_ref()));
-        on_message.forget();
+            }) as Box<dyn FnMut(MessageEvent)>);
+            events.set_onmessage(Some(on_message.as_ref().unchecked_ref()));
+            on_message.forget();
 
-        let on_hash = Closure::wrap(Box::new({
-            let mut page = page;
-            move |_: web_sys::Event| {
-                let hash = web_sys::window()
-                    .unwrap()
-                    .location()
-                    .hash()
-                    .unwrap_or_default();
-                page.set(page_from_hash(&hash));
-            }
-        }) as Box<dyn FnMut(web_sys::Event)>);
-        web_sys::window()
-            .unwrap()
-            .add_event_listener_with_callback("hashchange", on_hash.as_ref().unchecked_ref())
-            .unwrap();
-        on_hash.forget();
+            let on_hash = Closure::wrap(Box::new({
+                let mut page = page;
+                move |_: web_sys::Event| {
+                    let hash = web_sys::window()
+                        .unwrap()
+                        .location()
+                        .hash()
+                        .unwrap_or_default();
+                    page.set(page_from_hash(&hash));
+                }
+            }) as Box<dyn FnMut(web_sys::Event)>);
+            web_sys::window()
+                .unwrap()
+                .add_event_listener_with_callback("hashchange", on_hash.as_ref().unchecked_ref())
+                .unwrap();
+            on_hash.forget();
 
-        // Nothing to clean up: the root component lives for the page's life,
-        // and the stream is meant to survive tab switches.
+            // Nothing to clean up: the root component lives for the page's life,
+            // and the stream is meant to survive tab switches.
+        }
     });
 
     let current = snapshot.cloned();
     let reserve_state = current.as_ref().map(|s| s.reserve.state);
     // Pre-computed class strings: rsx attribute values follow `format!`
     // interpolation, which cannot contain string literals in `{…}`.
-    let conn_class = if connected() { "badge-success" } else { "badge-error" };
-    let live_class = if page() == Page::Live { "btn-active" } else { "" };
-    let diag_class = if page() == Page::Diagnostics { "btn-active" } else { "" };
+    let conn_class = if connected() {
+        "badge-success"
+    } else {
+        "badge-error"
+    };
+    let live_class = if page() == Page::Live {
+        "btn-active"
+    } else {
+        ""
+    };
+    let diag_class = if page() == Page::Diagnostics {
+        "btn-active"
+    } else {
+        ""
+    };
 
     rsx! {
         div { class: "min-h-screen bg-base-200 text-base-content",

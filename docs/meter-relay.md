@@ -24,6 +24,19 @@ no crane any more; the old Solid sources survive only in git history) —
 with no login of its own, so its LAN/VLAN10/WireGuard/tailnet allow-list *is* the
 access control, and it turns SSE buffering off because the dashboard holds an
 `EventSource` open.
+**Never `#[cfg]`-gate a hook *call*.** `#[cfg(target_arch = "wasm32")] use_effect`
+/ `use_drop` make the server and client hook lists diverge, and the desynced
+client silently never fires the effect: the SSR text renders, hydration throws
+nothing, and the page sits frozen on "Waiting for telemetry" forever
+(live 2026-12-12; ungating the calls and gating only the *bodies* fixed it —
+effects never run on the native pass anyway, so the empty native body is free).
+Three probe traps hid it: `EventSource` requests are **not** in
+`performance.getEntriesByType('resource')` per spec, so "no `/api/events` in
+the timing buffer" proved nothing; the Dioxus markup uses `.card` — the
+superseded Solid app's `.panel` was a phantom predicate; and a regex over
+`outerHTML` for `<!--placeholder` also counts the minified glue's string
+literals. Trust `mounted` + the `live` badge (only the wasm client's
+`set_onopen` can set it) and a `TreeWalker` over real comment nodes.
 **The allow-list needs both tailnet families:** `TAILSCALE_SUBNET` is the v4
 CGNAT prefix only, and an IPv6-preferred tailnet browser presents the
 `fd7a:115c:a1e0::/48` ULA — without `TAILNET_V6_SUBNET` in the list it 403s
