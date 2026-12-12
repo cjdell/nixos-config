@@ -178,80 +178,65 @@ fn round1(v: f64) -> String {
 fn speed_cell(r: &Row, now: u64) -> String {
     let declared = r.combo.speed.clone();
     let declared_src = if r.combo.speed_source.is_empty() {
-        "declared in common/llm-plans.nix".to_string()
+        "common/llm-plans.nix".to_string()
     } else {
-        format!("declared estimate: {}", r.combo.speed_source)
+        r.combo.speed_source.clone()
     };
     match &r.live_speed {
         Some(sp) => {
+            // One number per cell: the card's measured decode rate. Everything else — the
+            // turn it came from, how much of that turn's prompt the engine actually read,
+            // the row's declared expectation — is provenance and belongs in the small line
+            // under the number, not in the number itself.
             let mut bits: Vec<String> = Vec::new();
-            // The rate and the turn it came from are one cell: "24.4 tok/s decode (1,576 out
-            // in 64.5 s)" is arithmetic a reader can check, and a bare number is not.
             if let Some(v) = sp.decode_tok_s {
                 bits.push(format!("{} tok/s decode", rate(v)));
             }
             if let Some(v) = sp.prefill_tok_s {
-                bits.push(format!(
-                    "{} tok/s prefill of the {} tokens read",
-                    rate(v),
-                    group(sp.prompt_read.unwrap_or(0))
-                ));
+                bits.push(format!("{} tok/s prefill", rate(v)));
             }
-            // The shape of the turn travels with the rate, and it is the *read* tokens, not the
-            // prompt length: a Home Assistant turn whose 45,247-token prompt had 844 tokens
-            // new is KV reuse, and printing the prompt length beside a rate over the read
-            // tokens is a cell that contradicts itself (measured 2026-12-12).
             let value = if bits.is_empty() {
-                "the engine answered /metrics with no turns".to_string()
+                "no turn measured".to_string()
             } else {
-                let mut shape: Vec<String> = Vec::new();
-                if let Some(out) = sp.output_tokens {
-                    match sp.decode_ms {
-                        Some(ms) if ms > 0.0 => {
-                            shape.push(format!("{} out in {} s", group(out), round1(ms / 1000.0)))
-                        }
-                        _ => shape.push(format!("{} out", group(out))),
-                    }
-                }
-                if let Some(total) = sp.prompt_tokens {
-                    match (sp.prompt_read, sp.reused) {
-                        (Some(read), Some(reused)) => shape.push(format!(
-                            "{} prompt tokens in, {} read, {} reused",
-                            group(total), group(read), group(reused)
-                        )),
-                        (Some(read), None) => shape.push(format!(
-                            "{} prompt tokens in, {} read", group(total), group(read)
-                        )),
-                        _ => shape.push(format!("{} in", group(total))),
-                    }
-                }
-                if sp.prefill_tok_s.is_none() {
-                    if let Some(read) = sp.prompt_read {
-                        if read < common_llm::MIN_PREFILL_TOKENS {
-                            shape.push(format!(
-                                "prefill needs at least {} tokens read, this turn read {}",
-                                common_llm::MIN_PREFILL_TOKENS, group(read)
-                            ));
-                        }
-                    }
-                }
-                if shape.is_empty() {
-                    bits.join(" · ")
-                } else {
-                    format!("{} ({})", bits.join(" · "), shape.join("; "))
-                }
+                bits.join(" · ")
             };
             let mut src = if sp.measured_unix == 0 {
                 format!("engine's own {}", sp.source)
             } else {
                 format!("engine's own {}, turn {} ago", sp.source, ago(sp.measured_unix, now))
             };
+            // The denominator of a rate is not decoration, but it is not the number either:
+            // a Home Assistant turn whose 45,247-token prompt had 844 tokens new is KV reuse,
+            // and a prefill rate over those 844 tokens means something a reader can only
+            // check if the read/reuse split is stated somewhere (measured 2026-12-12).
+            if let (Some(total), Some(read)) = (sp.prompt_tokens, sp.prompt_read) {
+                src.push_str(&format!(
+                    "; {} out, {} of {} prompt tokens read{}",
+                    group(sp.output_tokens.unwrap_or(0)),
+                    group(read),
+                    group(total),
+                    match sp.reused {
+                        Some(reused) if reused > 0 => format!(", {} reused", group(reused)),
+                        _ => String::new(),
+                    }
+                ));
+            }
+            if sp.prefill_tok_s.is_none() {
+                if let Some(read) = sp.prompt_read {
+                    if read < common_llm::MIN_PREFILL_TOKENS {
+                        src.push_str(&format!(
+                            "; prefill needs {} tokens read or more",
+                            group(common_llm::MIN_PREFILL_TOKENS)
+                        ));
+                    }
+                }
+            }
             if !declared.is_empty() {
-                src.push_str(&format!("; {declared}"));
+                src.push_str(&format!("; declared estimate: {declared}, {declared_src}"));
             }
             cell(&value, &src)
         }
-        None if !declared.is_empty() => cell(&declared, &declared_src),
+        None if !declared.is_empty() => cell(&declared, &format!("declared estimate: {declared_src}")),
         None => cell("no turn measured yet", ""),
     }
 }
@@ -573,13 +558,13 @@ mod tests {
             measured_unix: 1000000300,
         };
         let body = render(&Hub { generated_unix: 1000000600, cards: Vec::new() }, &[menu_row(Some(live))]);
-        // The turn's shape is printed with the rate, and the missing prefill is *said* to be
-        // missing rather than silently dropped: 65 tokens read is the engine's fixed cost,
-        // not a rate, and a cell that quietly omits it looks like a card nobody measured.
+        // The number is the number. The turn it came from — 40 out, 65 tokens read out of a
+        // 65-token prompt — sits in the source line under it, where it can be checked without
+        // making the column unreadable, and the missing prefill is named as missing rather
+        // than silently dropped: 65 tokens read is the engine's fixed cost, not a rate.
         assert!(body.contains("19.3 tok/s decode"), "{body}");
-        assert!(body.contains("40 out in 2.1 s"), "{body}");
-        assert!(body.contains("65 prompt tokens in, 65 read"), "{body}");
-        assert!(body.contains("prefill needs at least 200 tokens read"), "{body}");
+        assert!(body.contains("40 out, 65 of 65 prompt tokens read"), "{body}");
+        assert!(body.contains("prefill needs 200 tokens read or more"), "{body}");
     }
 
     #[test]
@@ -598,9 +583,7 @@ mod tests {
             measured_unix: 1000000300,
         };
         let body = render(&Hub { generated_unix: 1000000600, cards: Vec::new() }, &[menu_row(Some(live))]);
-        assert!(body.contains("24.4 tok/s decode"), "{body}");
-        assert!(body.contains("86.1 tok/s prefill of the 844 tokens read"), "{body}");
-        assert!(body.contains("45,247 prompt tokens in, 844 read, 44,403 reused"), "{body}");
-        assert!(body.contains("1,576 out in 64.5 s"), "{body}");
+        assert!(body.contains("24.4 tok/s decode · 86.1 tok/s prefill"), "{body}");
+        assert!(body.contains("1,576 out, 844 of 45,247 prompt tokens read, 44,403 reused"), "{body}");
     }
 }
