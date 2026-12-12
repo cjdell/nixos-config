@@ -79,6 +79,20 @@ element with `width > 0`. And the scratch instance re-grabs the FTDI
 flock on every restart: after ANY scratch launch, kill it before a
 `nixos-rebuild switch`, or strict startup discovery refuses the meter
 line (`LAST=000` until reaped; relays recover in ~10 s).
+The responsive follow-up proved **numbers alone under-report layout**: the
+audit is a 6-width x 2-page screenshot matrix (`/tmp/opencode/hb-shots.mjs`)
+**read with vision**, plus `scrollWidth == clientWidth` per width. Fixes:
+row-mode `.stats > .stat { flex: 1 1 0; min-width: 0 }` (daisyUI's
+one-equal-column contract — children default to `min-width: auto` and
+summed past the viewport: a 1772px document at 1440 with a scrollbar),
+and `container-type: inline-size` on the tile + `clamp(…, N cqi, utility)`
+on the strip `stat-value`/`stat-title` — **cqi falls back to the
+viewport** when no ancestor declares a container, so a *global*
+`.stat-value` clamp silently resized the static `.stat-grid` tiles;
+scope the clamp to `.stats > .stat >`. A `322/320`
+`getBoundingClientRect` flag can still be optical-zero:
+`scrollWidth == 320` + the screenshot prove the 0.5px rect edge never
+expands the scroll canvas and clips nothing.
 **The allow-list needs both tailnet families:** `TAILSCALE_SUBNET` is the v4
 CGNAT prefix only, and an IPv6-preferred tailnet browser presents the
 `fd7a:115c:a1e0::/48` ULA — without `TAILNET_V6_SUBNET` in the list it 403s
