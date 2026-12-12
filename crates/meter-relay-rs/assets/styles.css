@@ -907,6 +907,12 @@ footer a:hover {
 }
 .flex-1 {
   flex: 1 1 0%;
+  /* Allow shrinking below the min-content width of long unbreakable
+     tokens (/dev/serial/by-id/usb-FTDI…-if00-port0) and break them:
+     without these the Diagnostics rows pushed the page to 404px on a
+     390px phone. */
+  min-width: 0;
+  overflow-wrap: break-word;
 }
 .flex-wrap {
   flex-wrap: wrap;
@@ -919,6 +925,12 @@ footer a:hover {
 }
 .justify-between {
   justify-content: space-between;
+}
+.hidden {
+  display: none;
+}
+.block {
+  display: block;
 }
 .sticky {
   position: sticky;
@@ -1245,6 +1257,12 @@ footer a:hover {
 }
 .stats {
   display: flex;
+  /* daisyUI's zero-gap strip assumes container-drawn dividers, but the
+     hand-written .stat carries its own border + 10px radius, so adjacent
+     tiles butted their rounded corners together with doubled borders —
+     "borders needed between figure boxes". The gap separates the boxes
+     on both axes (row and stacked column). */
+  gap: 10px;
 }
 .stat-title {
   color: var(--muted);
