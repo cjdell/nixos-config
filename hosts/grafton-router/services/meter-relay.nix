@@ -16,13 +16,11 @@ let
   # Built from crates/meter-relay-rs via its nix/package.nix (folded into this
   # repo's flake — no separate meter-relay-rs input any more): a self-contained
   # Rust binary — serial grid meter, Modbus TCP to the inverters, PID load
-  # balancing, HA/Influx publishing — with the Solid.js dashboard bundled in and
-  # served from the store (the wrapper sets MR_WEB_DIR). It builds against this
-  # repo's nixpkgs; crane slices the cargo dependency graph (see the crane input
-  # in flake.nix).
-  meterRelay = pkgs.callPackage ../../../crates/meter-relay-rs/nix/package.nix {
-    craneLib = inputs.crane.mkLib pkgs;
-  };
+  # balancing, HA/Influx publishing — whose Dioxus fullstack build bakes the
+  # dashboard in: `dx build` emits the server exe plus the wasm client and
+  # hashed assets, shipped as $out/public (the wrapper sets MR_WEB_DIR and
+  # DIOXUS_PUBLIC_PATH at it). It builds against this repo's nixpkgs.
+  meterRelay = pkgs.callPackage ../../../crates/meter-relay-rs/nix/package.nix { };
 
   # ---------------------------------------------------------------------------
   # The entire relay configuration, declaratively.

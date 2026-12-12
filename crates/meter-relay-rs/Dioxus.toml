@@ -1,0 +1,5 @@
+# dx build config for the fullstack dashboard. `title` is load-bearing for
+# index.html's `{app_title}` placeholder: without it the shipped tab reads
+# dioxus's "dioxus | ⛺" default, not the Solid app's "Meter Relay".
+[web.app]
+title = "Meter Relay"
