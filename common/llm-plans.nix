@@ -17,12 +17,17 @@
 # engine, one model, two boxes, and a bare name is a 404 naming both. It is the same key the
 # state file already uses for the same reason.
 #
-# ## What the menu carries today (2026-12-10), and where the rest is
+# ## What the menu carries today (2026-12-12), and where the rest is
 #
-# Three rows: `services2/qwen3.8-flash-next-q2_0`, `services3/qwen3.8-flash-next-q2_0` and
-# `aibox/qwen3.8-flash-next-iq2xs`. The other six (`services2/qwen4-35b-a3b-nvfp4`,
-# `services2/inkling-2-mini`, `services2/qwen3.8-flash-next-coder-iq1m`,
-# `services2/qwen4-35b-a3b-balanced`, `aibox/qwen4-35b-a3b-ultra`,
+# Four rows: `services2/qwen3.8-flash-next-q2_0`, `services2/qwen4-35b-a3b-balanced`,
+# `services3/qwen3.8-flash-next-q2_0` and `aibox/qwen3.8-flash-next-iq2xs`. The Balanced row came
+# back on 2026-12-12: the drafter-and-reserve arms in `machines/services2/STRATA.md` made its
+# numbers current, and the operator asked for the quality row to be dialable again. A row a box
+# can serve is a row the menu should name, and this table is the only place the two 3060 rows are
+# written next to each other.
+#
+# The other five (`services2/qwen4-35b-a3b-nvfp4`, `services2/inkling-2-mini`,
+# `services2/qwen3.8-flash-next-coder-iq1m`, `aibox/qwen4-35b-a3b-ultra`,
 # `services4/qwen4-35b-a3b-iq1s`) were taken off on 2026-12-10 at the operator's request —
 # **not** because a measurement invalidated them, so nothing here says they are bad. The rows
 # are deleted, not parked as a `parked = true` half-row, because
@@ -96,6 +101,9 @@ let
     # `qwen3.8-flash-next-q2_0` is a 404 naming both boxes, and `<box>/<pack>` is the only
     # way to name one. Listed next to its twin so the pair is visible on the page.
     "services2/qwen3.8-flash-next-q2_0"
+    # The same card's other pack — the quality row, put on the card on request. Listed next to its
+    # twin so the comparison the page exists for is two rows on one line each.
+    "services2/qwen4-35b-a3b-balanced"
     "services3/qwen3.8-flash-next-q2_0"
     "aibox/qwen3.8-flash-next-iq2xs"
   ];
@@ -148,6 +156,38 @@ let
       params = "180B params, Q2_0 quant: 31.6 GiB of expert weights, 4.93 GiB of them resident on the card";
       speed = "21.4-30.7 tok/s decode, warm";
       speedSource = "machines/services2/STRATA.md, measured 2026-12-10 on engine 0.1.75.2";
+    };
+
+    # ── the same card's quality row: smaller, slower to load, and the row the turns are about ──
+    #
+    # **Why it is on the menu again (2026-12-12).** It was parked on 2026-12-10 along with the other
+    # Qwen4 rows and came back after the drafter arms: three arms on this box, one switch each, four
+    # reps each, same pack, same engine pin, same 900-token generation — drafter on 13.1–14.8 tok/s,
+    # drafter off at `--vram-reserve 384` 45.3–48.9. The drafter's bill is the reserve floor
+    # (`q4_mtp_reserve.hpp`: never below 1000 MiB, and 1439 MiB printed at `--max-ctx 262144`), which
+    # is a GiB of expert cache handed to a 946 MiB drafter on a card whose decode is already the PCIe
+    # link. So the row's speed is stated with the probe that produced it, which is the difference
+    # between a number and a claim: 22.7–25.7 tok/s is the 200-token probe, 43–47 is a 900-token turn,
+    # and an agent turn spends its time in the second one.
+    #
+    # **The trade the operator chose.** Balanced over Compact for correctness: 96.788 % next-token
+    # agreement and **0.13 %** sure-word changes against Compact's 3.69 %. `machines/services2/llm-node.nix`
+    # owns the flags; `machines/services2/STRATA.md` owns the receipts.
+    "services2/qwen4-35b-a3b-balanced" = {
+      box = "services2";
+      # Must equal `modelName` in `machines/services2/llm-node.nix`'s `balancedConfig`, because that
+      # is what the engine lists in `/v1/models` and `plan.rs` joins on it.
+      pack = "qwen4-35b-a3b-balanced";
+      title = "Qwen4-35B-A3B (Balanced) on the RTX 3060 — the quality row, experts tiered into RAM";
+      note = "CUDA 13 / sm_86 on `strata-q4-lite`; 18.20 GiB of experts, 8.166 GiB (41.0 %) on the card at `--vram-reserve 384`, the rest pinned in RAM, plus the 10.7 GiB PLE table — ~21 GiB of this box's 30.7 GiB. **262144** context at `--kv int8` (`q4_0` faults in decode on this engine build, and `--max-ctx` does not change that); the drafter is off, measured, not inherited. Decode 45.3–48.9 tok/s on a 900-token generation, 22.7–25.7 on the 200-token probe, prefill 305–310; needle 2/2 at `prompt_n=119,574`; 96.788 % next-token agreement, 0.13 % sure-word changes; `machines/services2/llm-node.nix` and `./STRATA.md`";
+      switchable = true;
+      via = "strata-services2.int.leighhack.org";
+      # Cold start measured 2026-12-08: 18.20 GiB of experts read and tiered, then the 10.7 GiB PLE
+      # table locked; `/health` answered at ~2.5 min. A bound, not a promise.
+      loadMs = 240000;
+      params = "35B params total, ~3B active per token (the A3B in the name); 18.20 GiB of expert weights plus the 10.7 GiB PLE table";
+      speed = "45.3-48.9 tok/s decode on a 900-token turn, 22.7-25.7 on the 200-token probe, 305-310 tok/s prefill";
+      speedSource = "machines/services2/STRATA.md, measured 2026-12-12 with `--vram-reserve 384`, drafter off";
     };
 
     # ── the boxes that hold one pack: nothing to switch, so nothing to wait for ────────
