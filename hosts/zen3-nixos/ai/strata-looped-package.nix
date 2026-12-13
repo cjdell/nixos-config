@@ -15,21 +15,34 @@
 # Upstream: alesha-pro/Looped-Qwen3.8-Flash-Next (MIT) on jasontitus/loopedqwen;
 # the fork's docs/LOOPED_ADAPTER.md is the run-line reference.
 #
-# WHY A FORK AND NOT UPSTREAM. PR Niko1221/Strata#7673 upstreams this onto main
-# (with per-request loop_passes overrides, --loop-direct-t1 and think-gated
-# LoopCD on top — none of which the bare fork has) and is still draft as of
-# 2026-12-03. The fork branch is the only live path. Track #7673: when it
-# merges into a release, this package becomes a flag in ./strata-package.nix
-# and this file goes away.
+# WHY A FORK AND NOT UPSTREAM. PR Niko1221/Strata#7673 upstreamed the loop
+# add-on onto main on 2026-12-04 (first shipped in v0.2.26, with per-request
+# loop_passes overrides, --loop-direct-t1 and think-gated LoopCD), so the
+# retirement path is OPEN — but not yet takeable: the fork then merged four
+# community fixes on 2026-12-07 (d16b9bb), and the two that decide OUTPUT
+# QUALITY are not in upstream v0.2.30 — verified: its loop_adapter.cu has no
+# vhead_reorder/ck_sgemm and its prefill.cpp:5720 still passes the shadowed
+# `(int) C` to loop_lora_add. Retiring to ./strata-package.nix + 3 flags today
+# would reintroduce both. Track the fork->upstream back-merge; when it lands,
+# this package becomes a flag in ./strata-package.nix and this file goes away.
 #
-# BASE. aebf1cfa (2026-12-01) = upstream main 8db8753d + six loop/docs commits
-# (a264c208 engine loop core, 0ae912ba cuBLAS prefill hooks, 3c6d9b69 cyclic
-# multi-GPU split, + docs/plugin bundling). main is 10 commits AHEAD of our
-# v0.2.23 tag, but per ./strata-package.nix those ten are inkling2/CUDA,
-# Windows console and settings-register work — the Linux qwen engine is 0.1.70
-# on both — so this build sits on the same engine the main lane runs, and the
-# two lanes differ by exactly the loop commits (+ 4 lines of doctor.py/
-# user_args.py whitelist + the settings-register regeneration).
+# BASE. d16b9bb (2026-12-07) = aebf1cfa (2026-12-01, upstream main 8db8753d +
+# six loop/docs commits) + the four 12-07 fixes, two of which are correctness
+# in the looped path itself: PR #16 uploads the GDN LoRAs in the GGUF's TILED
+# value-head order (the HF order paired value head v with the wrong key head,
+# so 46 of 48 value heads in EVERY looped GDN layer carried another head's
+# weights; the load line now reads vheads=tiled, STRATA_LOOP_VHEAD_ORDER=asis
+# A/Bs the old order, tools/loop_vhead_check.py proves the permutation);
+# 32e7cef passes ssm_conv_channels as the kGdnQkv LoRA row stride in
+# Prefill::run_impl (a local chunk C shadowed the file-scope constexpr, so
+# cublasSgemm got a bad lda, returned INVALID_VALUE — unchecked then — and the
+# GDN qkv LoRA delta was SILENTLY SKIPPED on the prompt path; all nine SGEMMs
+# now go through ck_sgemm and report lda/ldb/ldc), PR #9 clamps
+# --lookup-max-t to kVerifyMaxT with --loop-adapter (this one IS upstream) and
+# PR #5 captures _mtp_hidden_buffer for the MTP drafter (1.4% -> 64.4%
+# acceptance — but in vllm_looped_qwen38's python only, NOT this engine, so
+# our DFlash2 numbers stand). The branch base is still main 8db8753d, so the
+# Linux qwen engine stays 0.1.70 — the same one the main lane runs.
 #
 # HIP. The loop kernel (engine/src/kernels/cuda/loop_adapter.cu, 1380 lines)
 # lives in the shared kernel library the HIP build compiles like every other
@@ -43,7 +56,7 @@
 # upstream does not have yet. installPhase below therefore installs the FORK's
 # terminal/serve + strata_control (identical to v0.2.23's except the whitelist
 # line, the doctor.py line and the settings register — verified against the
-# v0.2.23...aebf1cf file diff: terminal/serve/** untouched).
+# v0.2.23...d16b9bb file diff: terminal/serve/** untouched).
 #
 # ADAPTER. /models-nvme/looped-flash-next/ (scripts/fetch-looped-flash-next.sh,
 # pinned commits + sha256): sliderforthewin's merged v3.1 ckpt live (measured
@@ -55,8 +68,10 @@
 # The two fp16-overflow clamps and the retryable-guard rewrite are carried from
 # ./strata-package.nix VERBATIM: none of the four patched files (kv_q8.cu,
 # prefill/kernels.cu, the installed serve/server.py) appear in the
-# v0.2.23...aebf1cf diff, so every anchor still matches, and --replace-fail
-# fails the build loudly if that ever stops being true.
+# v0.2.23...d16b9bb diff (the 12-07 commits touched loop_adapter.cu,
+# prefill.cpp, generate.cpp, docs and the plugin), so every anchor still
+# matches, and --replace-fail fails the build loudly if that ever stops being
+# true.
 {
   lib,
   stdenv,
@@ -83,13 +98,13 @@ let
 in
 stdenv.mkDerivation (finalAttrs: {
   pname = "strata";
-  version = "0.2.23-looped-aebf1cf";
+  version = "0.2.23-looped-d16b9bb";
 
   src = fetchFromGitHub {
     owner = "alesha-pro";
     repo = "Strata";
-    rev = "aebf1cfa9b408e11e967a2c99fe2da5440665908";
-    hash = "sha256-NXpgq1jwYnBvYq4tAobyVBXabpTszrvxJCG/Fd/Qpps=";
+    rev = "d16b9bb920a648328437424c3fd496b28634b715";
+    hash = "sha256-Wrp2HisgIQeosjGEi0IVyyiI65yCLBeht1Albeuw73k=";
   };
 
   cmakeDir = "../engine";

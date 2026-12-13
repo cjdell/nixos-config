@@ -38,19 +38,37 @@ reasoning" — the model refines the hidden state instead of emitting a
 ## What runs here
 
 - **Engine**: `hosts/zen3-nixos/ai/strata-looped-package.nix` —
-  `alesha-pro/Strata@feat/looped-qwen4exp(aebf1cf)`, i.e. upstream **main
-  8db8753d + six loop commits**. main is 10 commits ahead of our v0.2.23 pin
-  but those are inkling2/CUDA-only; **the qwen engine is 0.1.70 on both**, so
-  the looped lane and the primary lane run the same engine version and the
-  same two fp16-overflow clamps, and the serve layer comes from the fork
-  because that is where `--loop-adapter/--loop-passes/--loop-cd-omega` are
-  whitelisted (`user_args.py`).
-- **Why not upstream**: PR **Niko1221/Strata#7673** upstreams exactly this
-  plus per-request `loop_passes` overrides, `--loop-direct-t1` (a T=1 bypass
-  graph bank so one unit can serve both modes) and `<think>`-gated
-  LoopCD-Hidden — still **draft** as of 2026-12-03. When it merges into a
-  release, delete this package and add three flags to `./strata.nix`; the
-  `models.qwen38-looped` entry mostly survives as-is.
+  `alesha-pro/Strata@feat/looped-qwen4exp(d16b9bb, 2026-12-07)`, i.e. upstream
+  **main 8db8753d + six loop commits + the four 12-07 fixes**. main is ahead of
+  our v0.2.23 pin but those commits are inkling2/CUDA-only; **the qwen engine
+  is 0.1.70 on both**, so the looped lane and the primary lane run the same
+  engine version and the same two fp16-overflow clamps, and the serve layer
+  comes from the fork because that is where
+  `--loop-adapter/--loop-passes/--loop-cd-omega` are whitelisted
+  (`user_args.py`). The two 12-07 fixes that change *answers*, not speed:
+  **PR #16** uploads the GDN LoRAs in the GGUF's **tiled value-head order** —
+  the HF order paired value head `v` with the wrong key head, so **46 of 48
+  value heads in every looped GDN layer carried another head's weights** (the
+  load line now reads `vheads=tiled`; `STRATA_LOOP_VHEAD_ORDER=asis` A/Bs the
+  old order, `tools/loop_vhead_check.py` proves the permutation) — and
+  **32e7cef** passes `ssm_conv_channels` as the `kGdnQkv` LoRA row stride in
+  `Prefill::run_impl` (a local chunk `C` shadowed the file-scope `constexpr`,
+  so `cublasSgemm` got a bad `lda`, returned `INVALID_VALUE` — unchecked then —
+  and the GDN qkv LoRA delta was silently skipped on the prompt path; the nine
+  SGEMMs now go through `ck_sgemm` and report themselves). Also merged: PR #9's
+  `--lookup-max-t` clamp to 8 with `--loop-adapter` and PR #5's
+  `_mtp_hidden_buffer` capture (**1.4 % → 64.4 % MTP acceptance — but in the
+  vLLM plugin's python only**, so it says nothing about our DFlash2 engine lane).
+- **Why still a fork**: PR **Niko1221/Strata#7673** merged into main on
+  **2026-12-04** and first shipped in **v0.2.26** — with per-request
+  `loop_passes` overrides, `--loop-direct-t1` (a T=1 bypass graph bank so one
+  unit can serve both modes), `<think>`-gated LoopCD-Hidden **and official
+  AMD builds**. The retirement path is therefore *open* but not yet takeable:
+  the 12-07 vhead-order and prefill-stride fixes are **not upstream** (verified
+  against v0.2.30 — no `vhead_reorder`/`ck_sgemm` in its `loop_adapter.cu`, and
+  `prefill.cpp:5720` still passes the shadowed `(int) C` to `loop_lora_add`).
+  Retiring to `./strata.nix` + three flags today would reintroduce both — wait
+  for the fork→upstream back-merge.
 - **Run line** (`hosts/zen3-nixos/ai/strata.nix`, `models.qwen38-looped`):
   the family-one Flash-Next line verbatim — same pack, same tokenizer, same
   expert profile, `--resident-budget-gib 56`, `--kv int8`, conversation
@@ -139,5 +157,7 @@ with `--loop-adapter` ("--batch stops at start", the fork's
 
 `git revert` the config commit: the entry, the package, the flake alias and
 the shim table entry all vanish together; the adapters are 560 MB on
-`/models-nvme`, deletable with the script's dirs. Upstream #7673 makes this
-whole lane a flag on the pinned build — that is the intended retirement path.
+`/models-nvme`, deletable with the script's dirs. Upstream #7673 merged
+2026-12-04 (v0.2.26) and makes this whole lane a flag on the pinned build —
+that remains the intended retirement path, **pending the 12-07 fork fixes
+landing upstream** (see *Why still a fork*).
