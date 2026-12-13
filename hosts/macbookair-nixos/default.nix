@@ -100,19 +100,21 @@
 
         # Peripheral firmware (Wi-Fi / Bluetooth / webcam / sound codec) is the
         # non-free, non-redistributable `firmware.cpio` the Asahi installer puts
-        # on the ESP at `/boot/vendorfw`. `nixos-apple-silicon` would normally
-        # *probe* for it (`builtins.pathExists /boot/vendorfw/firmware.cpio`),
-        # but this flake evaluates in PURE mode, where that probe cannot see the
-        # real `/boot` and resolves the default to `null` — tripping the
-        # "firmware location appears incorrect" assertion even on the device
-        # (the standalone flake dodged this only because it built `--impure`).
-        # So the on-device path is stated explicitly; the 31 MB blob is
-        # deliberately NOT vendored into the shared flake source, so this host
-        # is rebuilt ON ITSELF (where /boot/vendorfw exists) — `nixos-rebuild
-        # switch --flake .#macbookair-nixos` on the device. Building the
-        # toplevel from another machine without /boot/vendorfw fails at the path
-        # copy; pass a local `peripheralFirmwareDirectory` to build remotely.
-        peripheralFirmwareDirectory = /boot/vendorfw;
+        # on the ESP at `/boot/vendorfw`. `nixos-apple-silicon`'s default
+        # `peripheralFirmwareDirectory` probes `builtins.pathExists
+        # /boot/vendorfw/firmware.cpio` — a genuinely IMPURE read of the real
+        # `/boot`, so this host is rebuilt ON ITSELF **with `--impure`** (the
+        # Asahi firmware is exactly the "impure read comes back" case the
+        # --impure policy carves out; a hard `/boot/vendorfw` path value would
+        # itself fail to copy into the store under pure eval). The 31 MB blob is
+        # deliberately NOT vendored into the shared flake source.
+        #
+        #   sudo nixos-rebuild switch --impure --flake .#macbookair-nixos   # on the M1
+        #
+        # Without `/boot/vendorfw` (any other machine) the default resolves to
+        # null and the "firmware location appears incorrect" assertion fires —
+        # pass `hardware.asahi.peripheralFirmwareDirectory` to build remotely.
+        # peripheralFirmwareDirectory = ./firmware;
       };
     };
 
