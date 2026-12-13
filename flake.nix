@@ -17,6 +17,19 @@
       # url = "git+file:///home/cjdell/Projects/nixos-hardware";
       url = "github:cjdell/nixos-hardware/master";
     };
+    # Asahi Linux support for hosts/macbookair-nixos (M1, aarch64-linux): the
+    # Asahi kernel, peripheral firmware and `hardware.asahi` options. Follows
+    # this flake's nixpkgs so the whole fleet shares one pin.
+    #
+    # Pinned to the commit the standalone flake proved good against an
+    # October-era nixpkgs, NOT floating HEAD: nixos-apple-silicon HEAD (Dec)
+    # passes a `codecs` argument to `avd-fw` that this flake's nixpkgs pin
+    # (2026-10-17) rejects, so a floating input fails to evaluate. Raise this
+    # rev together with a nixpkgs bump that introduces `avd-fw codecs`.
+    nixos-apple-silicon = {
+      url = "github:nix-community/nixos-apple-silicon/4a4ba6566ebb435b037dfdac28caf1dfe581b4c0";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     nixos-utils = {
       url = "github:cjdell/nixos-utils";
       # url = "git+file:///home/cjdell/Projects/nixos-utils";
@@ -134,6 +147,19 @@
       url = "github:ggml-org/llama.cpp/a0677c341ba6bbfbbf74fa3c966f4dba74e1c830";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # PrismML's llama.cpp fork (`prism` branch): a superset of upstream that
+    # keeps the GGML Vulkan backend + `qwen35` support while adding the
+    # private `PQ2_0`/`PTQ1_0` tensor types (`GGML_TYPE_PQ2_0 = 142`) that
+    # `Ternary-Bonsai-2-27B-PQ2_0.gguf` needs (upstream rejects it as "invalid
+    # ggml type"). Only hosts/macbookair-nixos consumes it — as
+    # `llamaServerPackage` (its aarch64 `vulkan` build drives Mesa's Honeykrisp
+    # driver on Asahi). The x86_64 hosts never destructure that specialArg, so
+    # this input's x86_64 attributes are never realised. Pinned to the commit
+    # the standalone flake ran; bump deliberately.
+    llama-cpp-prism = {
+      url = "github:PrismML-Eng/llama.cpp/2459f68b5c0eb26261fd5a81682004b93cd645ba";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     # Avalon: the llama.cpp fork that serves Qwen3.8-Flash-Next with hosted
     # MoE experts + MTP (github.com/freriadoc/Avalon), the engine behind
     # hosts/zen3-nixos/ai/avalon.nix since 2026-11-04. Same input style as
@@ -173,6 +199,7 @@
       self,
       nixpkgs,
       nixos-hardware,
+      nixos-apple-silicon,
       nixos-utils,
       microvm,
       frigate-whisper,
@@ -186,6 +213,7 @@
       plasma-manager,
       stylix,
       llama-cpp,
+      llama-cpp-prism,
       avalon,
       disko,
       disko-zfs,
@@ -422,16 +450,23 @@
       # (https://kanidm.github.io/kanidm/master/server_updates.html) rather than
       # re-adding a permit.
 
-      # Build a pkgs set from a given nixpkgs input (shared package config).
-      mkPkgs =
-        nixpkgs:
-        import nixpkgs {
-          inherit system;
+      # Build a pkgs set from a given nixpkgs input on a given system (shared
+      # package config). `mkPkgsFor` is the general form; `mkPkgs` keeps the
+      # fleet's default `system` (x86_64-linux) so every existing
+      # `mkPkgs nixpkgs` call site is unchanged. The aarch64 host (mkHostFor)
+      # builds its own aarch64 set via mkPkgsFor directly.
+      mkPkgsFor =
+        system': nixpkgs':
+        import nixpkgs' {
+          system = system';
           config = {
             allowUnfree = true;
             packageOverrides = pkgs: {
               fahclient = pkgs.callPackage ./common/overrides/fahclient.nix { };
             };
+            # `broadcomStaName` is derived from the x86_64 linuxPackages set
+            # (see above); on aarch64 it is simply a permitted string that
+            # matches no package there — harmless.
             permittedInsecurePackages = [ broadcomStaName ];
           };
           # Bleeding-edge zed-editor (source build tracking main) instead of the
@@ -442,6 +477,8 @@
             broadcom-sta-overlay
           ];
         };
+
+      mkPkgs = nixpkgs: mkPkgsFor system nixpkgs;
 
       # pkgs used by the legacy machines below.
       pkgs = mkPkgs nixpkgs;
@@ -513,11 +550,23 @@
       };
 
       # Build one host on the unified nixos-unstable nixpkgs.
-      mkHost =
-        host:
+      #
+      # `mkHostFor system host` is the general form: it sets the nixosSystem
+      # `system` (and a matching `pkgs` set) to `system`, so a single checkout
+      # evaluates both x86_64 and aarch64 hosts. `mkHost = mkHostFor system`
+      # keeps the fleet's x86_64 default used by the auto-discovery loop; the
+      # aarch64 `macbookair-nixos` entry below calls `mkHostFor "aarch64-linux"`
+      # directly.
+      #
+      # `llamaServerPackage` (the PrismML llama.cpp fork's Vulkan build for this
+      # system) is supplied so hosts/macbookair-nixos/llama-server.nix can read
+      # it from specialArgs. Only that host destructures it, so on the other
+      # systems the attribute is never realised.
+      mkHostFor =
+        system': host:
         nixpkgs.lib.nixosSystem {
-          inherit system;
-          pkgs = mkPkgs nixpkgs;
+          system = system';
+          pkgs = mkPkgsFor system' nixpkgs;
           modules = [
             # This fixes nixpkgs (for e.g. "nix shell") to match the system nixpkgs
             { networking.hostName = host; }
@@ -535,8 +584,11 @@
           specialArgs = {
             inherit inputs;
             inherit llamaCppPkgs;
+            llamaServerPackage = llama-cpp-prism.packages.${system'}.vulkan;
           };
         };
+
+      mkHost = mkHostFor system;
     in
     {
       # Build the Strata engine + serve wrapper on its own:
@@ -691,7 +743,10 @@
         # Find configs in `hosts` folder and use the folder name as the host name
         (
           let
-            hosts = builtins.filter (x: x != null && x != "grafton-router") (
+            # `grafton-router` carries its own module set and `macbookair-nixos`
+            # is aarch64 — both are hand-defined in the `// { ... }` below, so
+            # the x86_64 discovery loop skips them (mkHost pins x86_64-linux).
+            hosts = builtins.filter (x: x != null && x != "grafton-router" && x != "macbookair-nixos") (
               nixpkgs.lib.mapAttrsToList (name: value: if (value == "directory") then name else null) (
                 builtins.readDir ./hosts
               )
@@ -723,6 +778,17 @@
             ++ (import ./hosts/grafton-router inputs);
             specialArgs = { inherit inputs; };
           };
+
+          # macbookair-nixos — the Apple M1 (Asahi) aarch64 build box
+          # (192.168.49.69, MAC 00:0e:c6:8e:b3:ff). Excluded from the x86_64
+          # discovery loop above because it needs `system = "aarch64-linux"`;
+          # this is the only mkHostFor call that isn't x86_64. It still runs the
+          # full unified stack (common/system.nix + users/cjdell + home-manager)
+          # plus its Asahi/llama-server modules under hosts/macbookair-nixos.
+          # zen3 dispatches aarch64-linux derivations here (hosts/zen3-nixos/
+          # default.nix nix.buildMachines → cjdell@192.168.49.69), which is why
+          # the host keeps `nix.settings.trusted-users = [ "cjdell" ]`.
+          macbookair-nixos = mkHostFor "aarch64-linux" "macbookair-nixos";
 
           # colin is the ElectroNerds home server (192.168.178.10). UNIFIED
           # 2026-11-26: it is now a plain `hosts/colin` directory built by

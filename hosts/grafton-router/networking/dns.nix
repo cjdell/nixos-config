@@ -119,18 +119,19 @@ in
         "AirM5                                        ,192.168.49.66,1h"
         "rocketlakelatitude-nixos                     ,192.168.49.67,1h"
         "precision-nixos                              ,192.168.49.68,1h"
-        # MacBookAir-NixOS — the aarch64 Nix build machine zen3-nixos dispatches
+        # macbookair-nixos — the aarch64 Nix build machine zen3-nixos dispatches
         # the Pi 5 netboot bundle to (nix.buildMachines in
-        # hosts/zen3-nixos/default.nix). The reservation must name the MAC it
-        # actually leases on: the wired USB-dock interface `enu1` =
-        # 00:0e:c6:8e:b3:ff (verified 2026-10-08 — the previous entry used
-        # 18:3e:ef:c6:1c:2f, which has no lease and is not in the ARP table, so
-        # the box fell through to a *dynamic* .191 and the .69 reservation was
-        # dead config). Hostname is its real hostname so
+        # hosts/zen3-nixos/default.nix). Adopted into the fleet flake 2026-12-13
+        # as hosts/macbookair-nixos (dir name == hostname == flake attr); the
+        # reservation must name the MAC it actually leases on: the wired
+        # USB-dock interface `enu1` = 00:0e:c6:8e:b3:ff (verified 2026-10-08 —
+        # the previous entry used 18:3e:ef:c6:1c:2f, which has no lease and is
+        # not in the ARP table, so the box fell through to a *dynamic* .191 and
+        # the .69 reservation was dead config). Hostname is its real hostname so
         # macbookair-nixos.grafton.lan resolves. Wi-Fi (`wld0`) is down and
         # MAC-randomised — if it ever joins on Wi-Fi, add that MAC here too or
         # pin the MAC in NetworkManager, otherwise it gets a dynamic address.
-        "MacBookAir-NixOS                             ,192.168.49.69,1h"
+        "macbookair-nixos                             ,192.168.49.69,1h"
 
         # ASUS X555LA laptop (i3-4030U Haswell, 11 GiB, 120 GB SSD), adopted
         # 2026-11-18 as hosts/asus-x555la-nixos; was dynamic .152 under its
