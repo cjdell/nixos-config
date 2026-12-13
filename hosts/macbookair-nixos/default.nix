@@ -100,16 +100,19 @@
 
         # Peripheral firmware (Wi-Fi / Bluetooth / webcam / sound codec) is the
         # non-free, non-redistributable `firmware.cpio` the Asahi installer puts
-        # on the ESP at `/boot/vendorfw` — `nixos-apple-silicon` defaults
-        # `peripheralFirmwareDirectory` to that path when it exists. So this
-        # host is rebuilt ON ITSELF (where /boot/vendorfw is present), exactly
-        # as the standalone flake did; the 31 MB blob is deliberately NOT
-        # vendored into the shared flake source. Evaluating this host from
-        # another machine without /boot/vendorfw trips the
-        # "firmware location appears incorrect" assertion — pass
-        # `hardware.asahi.peripheralFirmwareDirectory` (or `-I vendorfw=...`) to
-        # point at a local copy if you must build the toplevel remotely.
-        # peripheralFirmwareDirectory = ./firmware;
+        # on the ESP at `/boot/vendorfw`. `nixos-apple-silicon` would normally
+        # *probe* for it (`builtins.pathExists /boot/vendorfw/firmware.cpio`),
+        # but this flake evaluates in PURE mode, where that probe cannot see the
+        # real `/boot` and resolves the default to `null` — tripping the
+        # "firmware location appears incorrect" assertion even on the device
+        # (the standalone flake dodged this only because it built `--impure`).
+        # So the on-device path is stated explicitly; the 31 MB blob is
+        # deliberately NOT vendored into the shared flake source, so this host
+        # is rebuilt ON ITSELF (where /boot/vendorfw exists) — `nixos-rebuild
+        # switch --flake .#macbookair-nixos` on the device. Building the
+        # toplevel from another machine without /boot/vendorfw fails at the path
+        # copy; pass a local `peripheralFirmwareDirectory` to build remotely.
+        peripheralFirmwareDirectory = /boot/vendorfw;
       };
     };
 
