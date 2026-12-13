@@ -173,6 +173,22 @@
                 annotations.description = "No MCU stats for 5 minutes - the CH340/USB-serial link or the printer's power is down.";
               }
               {
+                alert = "CameraFeedChainBroken";
+                expr = "camera_feed_broken_links > 0";
+                for = "5m";
+                labels.severity = "warning";
+                annotations.summary = "The Frigate to Slack camera feed has a broken link on {{ $labels.instance }}";
+                annotations.description = "One of broker/subscription/Frigate/slack/attachment is broken; `just camera-feed-links` names which. Gatus pages on the same 503, so this is the metric-side notice of the same thing. A quiet building is `idle`, not broken, so this does not fire on an empty day.";
+              }
+              {
+                alert = "CameraFeedPicturesNotArriving";
+                expr = "camera_feed_posts_total > 5 and camera_feed_attachments_total == 0";
+                for = "30m";
+                labels.severity = "warning";
+                annotations.summary = "Camera alerts are posting but no pictures are arriving";
+                annotations.description = "The 2026-12-12 failure mode: messages in #cameras, images nowhere. Check the Slack scopes and `files.completeUploadExternal` responses in the journal.";
+              }
+              {
                 alert = "PrinterMcuRetransmits";
                 expr = "rate(moonraker_mcu_bytes_retransmit_total[10m]) > 1";
                 for = "10m";
@@ -272,6 +288,18 @@ in {
         scrape_interval = "30s";
         scrape_timeout = "20s";
         static_configs = [{targets = ["${HOSTS.services1}:9701"];}];
+      }
+      # `camera-feed` exports its own counters (posts, attachments, MQTT connects) on
+      # :8101/metrics. Scraped because an endpoint nobody scrapes is the same as no
+      # endpoint: the gatus row in `common/monitoring-endpoints.nix` answers "is the feed
+      # up", this answers "how many detections reached the channel with a picture", which
+      # is the number that would have shown the 2026-12-12 outage before anybody looked.
+      # `docs/camera-slack-feed.md` owns what the numbers mean.
+      {
+        job_name = "camera-feed";
+        metrics_path = "/metrics";
+        scrape_interval = "60s";
+        static_configs = [{targets = ["${HOSTS.services1}:8101"];}];
       }
     ];
 

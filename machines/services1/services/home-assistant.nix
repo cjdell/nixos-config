@@ -64,20 +64,83 @@
 # containers, re-pulls each image, and restarts the unit when the digest moved; against
 # a pinned tag the digest never moves, so that timer leaves Home Assistant alone.
 # Upgrading HA is now an edit to `HA_IMAGE` below plus a switch.
+# WHY THE CUSTOM COMPONENTS' DEPENDENCIES ARE IN THE FLAKE
+#
+# HA installs a custom integration's `requirements` at boot with pip. On the 2026-12-12 14:11 restart
+# that install failed — `Attempting install of hass-web-proxy-lib==0.0.8` / `Unable to install package
+# hass-web-proxy-lib==0.0.8` / `Failed to fetch: https://wheels.home-assistant.io/musllinux-index/hass-web-proxy-lib/`
+# and `Failed to fetch: https://pypi.org/simple/hass-web-proxy-lib/` — and with it the integration
+# never loaded, so its proxy views (`/api/frigate/notifications/<id>/thumbnail.jpg`, `/snapshot.jpg`)
+# 404'd and the camera feed in `#cameras` stopped having pictures. `additional_ca` failed the same
+# boot for `aiofiles==24.1.0`. Both are the same class of fault: **a component's ability to work
+# depends on a network fetch at the moment it starts**, and a box that boots without reaching PyPI
+# boots without its integrations.
+#
+# So the two pinned wheels the integrations ask for are fetched here, at build time, and mounted
+# read-only into the container with `PYTHONPATH` pointing at them. `is_installed()` in
+# `homeassistant/util/package.py` is `importlib.metadata.version(name)`, and `sys.path` is searched
+# in order, so an entry ahead of site-packages *satisfies* the requirement without pip ever being
+# called: measured in the container with the store path mounted at `/ha-deps`,
+# `importlib.metadata.version('hass-web-proxy-lib')` → `0.0.8` and
+# `importlib.metadata.version('aiofiles')` → `24.1.0`, while site-packages still holds aiofiles 25.1.0.
+#
+# The versions are the ones the manifests pin — `custom_components/frigate/manifest.json` requires
+# `hass-web-proxy-lib==0.0.8` and `titlecase==2.4.1` (the latter is already in the image), and
+# `custom_components/additional_ca/manifest.json` requires `aiofiles==24.1.0` — so pinning them is
+# what HA would have installed anyway; the difference is *when* and *from where*. Hashes are the
+# sha256 PyPI reports for those exact files, and `hass-web-proxy-lib`'s metadata says
+# `requires_python: <4.0,>=3.14.2`, which the image's Python 3.14.10 satisfies.
+#
+# Re-verify after any change here:
+#
+#   sudo podman exec home-assistant python -c "import importlib.metadata as m; print(m.version('hass-web-proxy-lib'), m.version('aiofiles'))"
+#
+# must print `0.0.8 24.1.0`. Bumping an integration's version means bumping the wheel here in the
+# same commit, or the integration goes back to boot-time pip.
 {
   config,
   lib,
+  pkgs,
   ...
 }: let
   HA_IMAGE = "ghcr.io/home-assistant/home-assistant:2026.11.0";
   HA_STATE = "/srv/homeassistant";
+
+  # The pinned wheels, unzipped into one store path. A wheel is a zip, so `unzip` is the whole
+  # install; there is nothing to compile.
+  haPinnedDeps = pkgs.runCommand "home-assistant-pinned-deps" {nativeBuildInputs = [pkgs.unzip];} ''
+    mkdir -p $out
+    ${lib.concatMapStringsSep "\n" (w: ''unzip -q ${w.whl} -d $out'') [
+      {
+        name = "hass-web-proxy-lib-0.0.8";
+        whl = pkgs.fetchurl {
+          url = "https://files.pythonhosted.org/packages/0a/5a/36106fa0e8cecbfe93537824c8c8b93c87cf3ccf1eb12aaed87a4c60c0e8/hass_web_proxy_lib-0.0.8-py3-none-any.whl";
+          sha256 = "2e26d944f80a0f1459eb4c8ff15e0e5d84daa5775b71fa9885769427d2392706";
+        };
+      }
+      {
+        name = "aiofiles-24.1.0";
+        whl = pkgs.fetchurl {
+          url = "https://files.pythonhosted.org/packages/a5/45/30bb92d442636f570cb5651bc661f52b610e2eec3f891a5dc3a4c3667db0/aiofiles-24.1.0-py3-none-any.whl";
+          sha256 = "b4ec55f4195e3eb5d7abd1bf7e061763e864dd4954231fb8539a0ef8bb8260e5";
+        };
+      }
+    ]}
+  '';
 in {
   virtualisation.oci-containers.containers.home-assistant = {
     image = HA_IMAGE;
     autoStart = true;
-    volumes = ["${HA_STATE}:/config"];
+    volumes = [
+      "${HA_STATE}:/config"
+      # Read-only: the container never writes into its dependencies, and a store path is read-only
+      # by construction. HA's `/config` volume is the state; this one is the code.
+      "${haPinnedDeps}:/ha-deps:ro"
+    ];
     environment = {
       TZ = "Europe/London";
+      # See the header: this is what stops the integrations from pip-installing at boot.
+      PYTHONPATH = "/ha-deps";
     };
     # `networkMode` does not exist in this pinned nixpkgs' oci-containers — measured:
     # `error: The option `virtualisation.oci-containers.containers.home-assistant.networkMode'

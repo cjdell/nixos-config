@@ -26,6 +26,10 @@
     # reboot that ends an outage, so the thingino units ship their logs here.
     # Read its header before touching the camera side.
     ./cam-syslog.nix
+    # The Slack camera feed, split out of Home Assistant on 2026-12-13: the trigger is still MQTT,
+    # the picture comes from Frigate's own API and the post goes straight to Slack. Read its header
+    # before touching the flags — the ordering against the broker and Frigate is the point.
+    ./camera-feed.nix
     ./cockpit.nix
     ./door-entry-management-system.nix
     ./filestore.nix

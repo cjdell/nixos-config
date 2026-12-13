@@ -1,0 +1,42 @@
+[package]
+name = "camera-feed"
+version = "0.1.0"
+edition = "2021"
+
+# The Slack camera feed, rebuilt without Home Assistant in the path.
+#
+# The feed was a Home Assistant automation (`Send Frigate Events to Doors Slack`, id 1698506846499)
+# that triggered on the MQTT topic `frigate/events` and posted to `#cameras` with a file URL from
+# the Frigate *integration's* proxy view — `https://ha.int.leighhack.org/api/frigate/notifications/<id>/thumbnail.jpg`.
+# The integration's dependency `hass-web-proxy-lib==0.0.8` failed to install on the 2026-12-12 14:11
+# restart (PyPI and the wheels index unreachable), the proxy views 404'd, and every message that
+# automation sent afterwards had no picture. Nothing in the chain was monitored: the broker was up,
+# the subscription existed, the bot could post, and the channel was empty.
+#
+# So the trigger stays MQTT — it is the right glue, and Frigate already publishes to it — and the
+# two things that were actually load-bearing move in here: the picture comes from Frigate's own API
+# (`/api/events/<id>/thumbnail.jpg`, which answered 200 throughout the outage) and the upload uses
+# Slack's current v2 sequence (`files.getUploadURLExternal` → POST the bytes → `files.completeUploadExternal`).
+#
+# Crates, not hand-rolled protocol. `rumqttc` is the MQTT client (the repo has no MQTT dependency
+# of its own; Home Assistant, Frigate and zigbee2mqtt all speak it, this crate now does too), and
+# `reqwest` speaks TLS to Slack — `common-http` is deliberately LAN-plain-HTTP and cannot reach
+# slack.com, and it returns its body as a `String`, so it cannot carry a JPEG either. Everything
+# else is the shared in-tree crates.
+
+[[bin]]
+name = "camera-feed"
+path = "src/main.rs"
+
+[dependencies]
+common-ctime = { path = "../common-rs/ctime" }
+common-http = { path = "../common-rs/http" }
+common-json = { path = "../common-rs/json" }
+common-service = { path = "../common-rs/service" }
+common-web = { path = "../common-rs/web" }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "blocking"] }
+# `default-features = false` is not a micro-optimisation: rumqttc's default is `use-rustls`, which
+# drags in `tokio-rustls` and `aws-lc-sys` — a C build with cmake — for a TLS client this crate never
+# uses. The broker on this network listens on 1883 only (`machines/services1/services/mqtt.nix`: no
+# 8883 listener exists), so a TLS feature would be config that cannot take effect.
+rumqttc = { version = "0.25", default-features = false }

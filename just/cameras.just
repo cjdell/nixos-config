@@ -544,3 +544,29 @@ cam-migrate name phase:
     MIG_PASS="$MIG_PASS" cameras/thingino-migrate.sh \
         --target "$a" --images "${THINGINO_IMAGES:-$FW_TREE_DEFAULT/$FW_IMAGES_SUBDIR}" \
         --backup "$dir" --phase "{{ phase }}" --go
+
+
+# --- the Slack camera feed ------------------------------------------------------
+#
+# `crates/camera-feed`, on services1: Frigate detections in `#cameras`, with the chain
+# (broker → subscription → Frigate → Slack) measured by the process itself.  These three
+# recipes read that measurement; none of them builds anything.  The reasoning is in
+# `docs/camera-slack-feed.md`, and the thing to remember when reading the output is that
+# `idle` means "nothing to see", not "working".
+camera-feed-status:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    curl -m 6 -s http://127.0.0.1:8101/health | jq .
+
+camera-feed-links:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    curl -m 6 -s http://127.0.0.1:8101/health | jq -r '.verdict + "  " + .reason + "  (up " + (.uptime_s|tostring) + " s)", (.links[] | "  " + .state + "  " + .name + ":  " + .detail)'
+
+# The heartbeat is retained, so this answers "is the feed alive" from the broker itself,
+# without the feed's HTTP port: the same process publishes it and subscribes to it, which
+# is what makes it a delivery proof rather than a liveness ping.
+camera-feed-heartbeat:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    sudo podman exec mqtt mosquitto_sub -t 'camera-feed/heartbeat' -C 1 -W 10

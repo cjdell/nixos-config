@@ -6,6 +6,15 @@
   ...
 }: let
   MQTT_UID = 1883;
+  # Pinned, and the pin is a measurement rather than a preference. `latest` is unpinned here, which
+  # means the nightly `update-containers.timer` (`machines/services1/containers.nix`) re-pulls it and
+  # restarts the broker whenever upstream moves — an unannounced restart of the thing every MQTT
+  # client in the building dials. As of 2026-12-13 `latest`'s amd64 manifest digest is identical to
+  # `2.1.4-alpine`'s (`curl -s https://hub.docker.com/v2/repositories/library/eclipse-mosquitto/tags?name=2.1.4`
+  # and the registry manifest), and the running container reports `mosquitto version 2.1.4`, so this
+  # line names exactly what is on the box today. Bump it deliberately: `docker pull` the new tag
+  # first, because a tag that cannot be pulled takes the broker down at the next start.
+  MQTT_IMAGE = "docker.io/eclipse-mosquitto:2.1.4-alpine";
 in {
   # MODULE — the network's MQTT broker: an `eclipse-mosquitto` podman container on
   # services1, publishing **1883 only** to `0.0.0.0` — `podman ps` maps
@@ -58,7 +67,7 @@ in {
 
   virtualisation.oci-containers.containers.mqtt = {
     hostname = "mqtt";
-    image = "docker.io/eclipse-mosquitto";
+    image = MQTT_IMAGE;
     autoStart = true;
     ports = [
       "1883:1883"

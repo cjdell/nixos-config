@@ -65,6 +65,7 @@ members = [
   "common-rs/service",
   "common-rs/web",
   # programs
+  "camera-feed",
   "census",
   "filestore",
   "frigate-monitor",

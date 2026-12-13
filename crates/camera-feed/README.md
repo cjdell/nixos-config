@@ -1,0 +1,64 @@
+# camera-feed
+
+Frigate detections in Slack's `#cameras`, with the whole chain measured inside the process.
+
+Run on services1. `docs/camera-slack-feed.md` owns why this exists — the 2026-12-12 outage where Home Assistant's Frigate integration could not install `hass-web-proxy-lib` and the channel silently went quiet; this file is what the binary does and how to look at it.
+
+## Verbs
+
+```bash
+camera-feed run                      # the feed: subscribe, reconcile, post, serve /health
+camera-feed probe --window 20        # run the chain for 20 s, print the verdict, exit 1 if broken
+camera-feed check --window 10        # the same, without the HTTP server
+```
+
+`run` is what systemd starts. `probe` is the one a person runs during an incident: it answers "is the feed working" without needing a detection to happen, because the subscription is tested by echoing a retained heartbeat to itself.
+
+## Flags and their defaults
+
+| flag | default | what it decides |
+| --- | --- | --- |
+| `--broker` | `mqtt.int.leighhack.org` | the broker the crate dials; the flake passes services1's address from `common/hosts.nix` |
+| `--frigate` | `http://10.3.1.20:5000` | where the thumbnail and the reconciliation pass come from |
+| `--channel` | `cameras` | Slack channel, by name; the id is resolved at start-up |
+| `--channel-id` | empty | an id, if the bot's scopes make resolution impossible (see below) |
+| `--channel-id-file` | empty | where a discovered id is cached so a restart does not lose it |
+| `--cooldown` | `120` | seconds per camera+label before another message is worth sending |
+| `--canary-interval` | `30` | heartbeat publish interval, retained |
+| `--broker-port` | `1883` | plain MQTT; there is no 8883 listener on this broker |
+| `--events-topic` / `--availability-topic` / `--canary-topic` | `frigate/events` / `frigate/available` / `camera-feed/heartbeat` | the three topics the chain reads and writes |
+| `--reconcile` | `60` | how often to ask Frigate's API for the detections in the last window |
+| `--grace` | `300` | how long silence may last before `/health` calls the subscription broken |
+| `--bind` / `--health-port` | `0.0.0.0` / `8101` | the health page |
+
+The token comes from the environment (`SLACK_BOT_TOKEN`, injected by systemd's `EnvironmentFile` from `/run/secrets/slack_agent_env`). It is never printed.
+
+**The channel id has to be discovered, not looked up.** `conversations.list` returns this workspace's 47 channels and `#cameras` is not among them; `conversations.info?channel=cameras` answers `channel_not_found`, while `conversations.info?channel=C09KCS3EGGN` answers with the channel and `is_member: true`. `chat.postMessage` accepts the **name** and its response carries the **id**, so the feed learns the id from its first post and — with `--channel-id-file` — writes it to disk so the next restart starts with it. Without an id, `post_image` refuses to upload rather than perform the silent no-op Slack's `channel` field allows, and the detection is posted as text with the reason in the text.
+
+## What `/health` means
+
+```bash
+curl -s http://127.0.0.1:8101/health | python3 -m json.tool
+curl -s http://127.0.0.1:8101/            # the same thing as a table, for a human
+curl -s http://127.0.0.1:8101/metrics     # Prometheus text
+```
+
+`/health` is 503 when any link is broken, 200 otherwise. The states are `ok`, `idle` (no detections, and Frigate's API agrees there were none), `unknown` (a link has not yet been observed) and `broken`. **`idle` is not `ok`** — a feed that has never seen a detection has not proved anything, which is precisely the claim the old setup could not make.
+
+There are six links, not five. `slack` answers "can this bot reach Slack and did a message land"; `attachment` answers "did the **picture** land", counted from `attached` and `attach_failed`. They are separate because on 2026-12-12 the first was true and the second was false, and a monitor that only asked the first one reported a working feed.
+
+## Reading it without the binary
+
+The heartbeat is retained, so a `mosquitto_sub` on the box is a readable answer at any moment:
+
+```bash
+sudo podman exec mqtt mosquitto_sub -t 'camera-feed/heartbeat' -C 1
+```
+
+## Tests
+
+```bash
+cargo test -p camera-feed      # 23 tests: payload parsing, verdict rules, dedupe, cooldown, the window, the health socket, the channel-id cache
+```
+
+The verdict rules are the part worth testing, because they are the part a reader can disagree with: `frigate_has_a_recent_event_we_never_received` is the failure this crate was written for, and `an_event_outside_the_window_is_not_evidence_of_a_gap` is the false positive that rule would produce if it were written naively.

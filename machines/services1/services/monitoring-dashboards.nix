@@ -1210,4 +1210,155 @@ in {
       }
     ];
   };
+
+  # The Slack camera feed: one row of stats for the six links, and the two counters
+  # that are the whole point of the feed (detections seen, pictures attached).
+  # `docs/camera-slack-feed.md` owns what each number means.
+  "cameras" = {
+    uid = "cameras";
+    title = "Cameras · the Frigate to Slack feed";
+    tags = ["cameras" "services1"];
+    timezone = "browser";
+    schemaVersion = 39;
+    version = 1;
+    refresh = "1m";
+    time = {
+      from = "now-24h";
+      to = "now";
+    };
+    panels = [
+      (st {
+        id = 1;
+        x = 0;
+        y = 0;
+        w = 4;
+        title = "Chain ok";
+        thresholds = [
+          {
+            color = red;
+            value = null;
+          }
+          {
+            color = green;
+            value = 1;
+          }
+        ];
+        targets = ["camera_feed_chain_ok"];
+      })
+      (st {
+        id = 2;
+        x = 4;
+        y = 0;
+        w = 4;
+        title = "Broken links";
+        thresholds = [
+          {
+            color = green;
+            value = null;
+          }
+          {
+            color = red;
+            value = 1;
+          }
+        ];
+        targets = ["camera_feed_broken_links"];
+      })
+      (st {
+        id = 3;
+        x = 8;
+        y = 0;
+        w = 4;
+        title = "Detections seen";
+        thresholds = [
+          {
+            color = green;
+            value = null;
+          }
+        ];
+        targets = ["camera_feed_events_total"];
+      })
+      (st {
+        id = 4;
+        x = 12;
+        y = 0;
+        w = 4;
+        title = "Recovered by reconciliation";
+        thresholds = [
+          {
+            color = green;
+            value = null;
+          }
+        ];
+        targets = ["camera_feed_events_recovered_total"];
+      })
+      (st {
+        id = 5;
+        x = 16;
+        y = 0;
+        w = 4;
+        title = "Pictures attached";
+        thresholds = [
+          {
+            color = green;
+            value = null;
+          }
+        ];
+        targets = ["camera_feed_attachments_total"];
+      })
+      (st {
+        id = 6;
+        x = 20;
+        y = 0;
+        w = 4;
+        title = "Posts without a picture";
+        thresholds = [
+          {
+            color = green;
+            value = null;
+          }
+          {
+            color = red;
+            value = 1;
+          }
+        ];
+        targets = ["camera_feed_attachment_failures_total"];
+      })
+      (ts {
+        id = 7;
+        x = 0;
+        y = 4;
+        w = 12;
+        h = 8;
+        title = "Detections and posts per hour";
+        targets = [
+          {
+            expr = "increase(camera_feed_events_total[1h])";
+            legendFormat = "detections received (1h)";
+          }
+          {
+            expr = "increase(camera_feed_posts_total[1h])";
+            legendFormat = "Slack posts (1h)";
+          }
+          {
+            expr = "increase(camera_feed_attachments_total[1h])";
+            legendFormat = "pictures uploaded (1h)";
+          }
+        ];
+      })
+      (ts {
+        id = 8;
+        x = 12;
+        y = 4;
+        w = 12;
+        h = 8;
+        title = "Broker reconnects (a rising line is a flapping link)";
+        targets = [
+          {
+            expr = "increase(camera_feed_mqtt_connects_total[1h])";
+            legendFormat = "MQTT CONNECTs (1h)";
+          }
+        ];
+      })
+    ];
+  };
 }

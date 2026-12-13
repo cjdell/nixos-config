@@ -556,6 +556,28 @@
       url = "https://frigate.int.leighhack.org";
       group = "Cameras";
     })
+    # The camera feed's own verdict, not Frigate's web page.  A green Frigate row says the NVR
+    # answers a browser; it says nothing about whether a detection reaches Slack, which is the thing
+    # that silently stopped working on 2026-12-12 (`docs/camera-slack-feed.md`).  `/health` is 503 on
+    # any broken link in the chain — broker, subscription, Frigate's publisher, Slack — and 200 on
+    # `ok` and `idle`, so the row fires on the path being broken rather than on the house being quiet.
+    (
+      mkHttp
+      {
+        name = "Camera feed (Frigate to Slack)";
+        url = "http://${HOSTS.services1}:8101/health";
+        group = "Cameras";
+        status = ["[STATUS] == 200"];
+      }
+    )
+    # The broker every MQTT client in the building dials, checked as a socket: Frigate, Home
+    # Assistant, zigbee2mqtt and camera-feed all hang rather than error when 1883 stops answering,
+    # and a hung client is exactly the 2026-10-24 shape (`machines/services1/services/mqtt.nix`).
+    (mkTcp {
+      name = "MQTT broker (mosquitto)";
+      url = "${HOSTS.services1}:1883";
+      group = "Cameras";
+    })
     # `cam1` (the rack corridor) is **not monitored**, on purpose, since 2026-11-23.
     # The request was "stop alerting on it", and the check log backed it: over the
     # seven days to 2026-11-23, 3662 of its 10913 checks failed — 33 % — in 28 runs
