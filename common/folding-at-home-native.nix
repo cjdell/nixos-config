@@ -405,6 +405,21 @@ in
           s=$((10#''${start%:*} * 60 + 10#''${start#*:}))
           e=$((10#''${end%:*} * 60 + 10#''${end#*:}))
           if [ "$now" -ge "$s" ] && [ "$now" -lt "$e" ]; then
+            # Pause through the Web API first, and wait for the client to
+            # leave "fold". Stopping outright made v8.5.6 SIGINT the cores,
+            # which never exited: the client spun `Core did not shutdown
+            # gracefully, killing process` for the full TimeoutStopSec=120
+            # until systemd SIGKILLed it (haswellatx 2026-12-12 10:00:03 ->
+            # 10:02:03, result 'timeout') — and every reload of the WUs that
+            # SIGKILL left in the DB then folded zero progress steps for the
+            # next 26 h. A client paused via its own API shuts the slots down
+            # itself (`Machine state pause`), so the stop finds it idle.
+            # Best effort: unreachable or unresponsive here is not a reason
+            # to skip the stop — the unit's KillMode=mixed stays the backstop.
+            if systemctl is-active --quiet fah-client.service; then
+              ${fahPackages.fah-pause}/bin/fah-pause '${provisionAddress}' \
+                || echo "fah-pause did not confirm; stopping anyway" >&2
+            fi
             systemctl stop fah-client.service
           elif systemctl is-active --quiet llama-server.service; then
             echo "fah-client left stopped: llama-server.service (gpu-mode llm) is active"

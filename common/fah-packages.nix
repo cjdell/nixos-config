@@ -159,19 +159,32 @@ let
       runHook postInstall
     '';
   };
+  # Both helpers below speak the client's websocket API; one interpreter
+  # closure for both.
+  fahPython = pkgs.python3.withPackages (ps: [ ps.websocket-client ]);
+
   # Headless provisioning: a fresh v8 client starts paused with every GPU
   # disabled (group.json defaults; the intended UX is pressing buttons in Web
   # Control). This talks to the client's websocket API the same way
   # `fahctl`/app.foldingathome.org do: enable every supported GPU in the
   # default resource group and start folding.
-  fah-provision =
-    let
-      python = pkgs.python3.withPackages (ps: [ ps.websocket-client ]);
-    in
-    pkgs.writeScriptBin "fah-provision" ''
-      exec ${python}/bin/python3 -E ${./fah-provision.py} "$@"
-    '';
+  fah-provision = pkgs.writeScriptBin "fah-provision" ''
+    exec ${fahPython}/bin/python3 -E ${./fah-provision.py} "$@"
+  '';
+
+  # Graceful stop for the peak-hours pause window: pause the default group
+  # over the same API and wait for the client to leave "fold", so the
+  # following `systemctl stop` never hits v8.5.6's wedged SIGINT path
+  # (see common/fah-pause.py for the 2026-12-12 haswellatx incident).
+  fah-pause = pkgs.writeScriptBin "fah-pause" ''
+    exec ${fahPython}/bin/python3 -E ${./fah-pause.py} "$@"
+  '';
 in
 {
-  inherit fah-client rocm-opencl fah-provision;
+  inherit
+    fah-client
+    rocm-opencl
+    fah-provision
+    fah-pause
+    ;
 }

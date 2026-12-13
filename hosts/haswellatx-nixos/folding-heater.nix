@@ -20,6 +20,14 @@
     ../../common/fah-nvidia.nix
   ];
 
+  # The 2026-12-13 reboot hung: journald's last line was "Journal stopped"
+  # at 16:24:49, the kernel never reached `reboot: Restarting system`, and
+  # the box sat dead in the final reboot path until forced off (next boot
+  # 16:27:39 — too soon for the armed 10-min intel_oc_wdt to have fired).
+  # A wedged reset handler under the NVIDIA 580 branch on this board is the
+  # classic suspect; `reboot=pci` takes the unambiguous CF9 trip-wire path.
+  boot.kernelParams = [ "reboot=pci" ];
+
   services.folding-at-home-native = {
     cpus = 4; # the whole i5-4460; the client itself reserves one for the GPU slot
   };
