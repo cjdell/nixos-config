@@ -448,16 +448,43 @@
         "4"
         "--spec-min-p"
         "0.5"
-        # Parking, on: 8 GiB of budget, and only conversations worth a slot. `2560` is left at
-        # upstream's default and unspelled, because this box's measured `MemAvailable` with the
-        # arena pinned (2.5 GiB for the page cache) sits *at* that floor — so a park of any size
-        # is likely to be refused with `skip parking (physical RAM admission; … short by …)`, and
-        # `--conversation-cache-min-free-mib` is the flag that would change the answer, unmeasured
-        # here. Do not read `--conversation-cache-mib 8192` as parking being available.
+        # Parking, on — and the one line that makes it real. `--conversation-cache-mib 8192` is
+        # a budget, not an admission: the gate is `available >= allocation + floor`, checked
+        # *before* the capture, and at this row's `STRATA_RESIDENT_HEADROOM_GIB=2` the measured
+        # `MemAvailable` under load is ~2 GiB (`STRATA.md`, "Deployed and measured through the
+        # flake's own config": *"parking is refused on this row"*) — under upstream's 2560 MiB
+        # default floor, so **every** park was refused (`skip parking (physical RAM admission;
+        # … short by …)`) and one new-chat request evicted the only checkpoint the existing
+        # conversation had, re-reading its whole prompt on the next turn. `1024` is this box's
+        # own measured floor for the same engine and the same RAM (`./strata.nix`, 2026-11-26:
+        # available 1 894-2 436 MiB, and 2560 "larger than the whole box's slack"), and the
+        # excursion it permits is bounded by the gate itself. What it buys is parks up to
+        # `available - 1024` — ~1 GiB, ~30K tokens at the measured 34 KiB/token; a bigger park is
+        # still refused, honestly, and the lever for that one is the headroom this row refuses
+        # to trade (`env.STRATA_RESIDENT_HEADROOM_GIB` below, and `STRATA.md`).
+        # Re-verify after a switch with:
+        #   sudo grep -aE "conversation cache: (parked|restored|skip parking)" ${q20.log} | tail
+        # `4` is upstream's default, spelled rather than inherited, and costs no RAM: slots do
+        # not allocate, only a park does (`./strata.nix`).
         "--conversation-cache-mib"
         "8192"
+        "--conversation-cache-slots"
+        "4"
         "--conversation-cache-min-tokens"
         "1024"
+        "--conversation-cache-min-free-mib"
+        "1024"
+        # The SSD tier, spelled for the same reason `./strata.nix` spells it: the auto folder
+        # requires `--pack` to sit under `<data>/packs/` and this pack is at
+        # `/home/leigh-admin/Strata/pack/q20-full`, so without these lines the engine starts
+        # `no SSD tier: no data folder` — dropping evicted parks instead of spilling them, a
+        # silent regression. One card holds one engine at a time, so sharing the Coder pack's
+        # folder is safe, and 12288 MiB is ~7 parks of the 1.7 GiB a 60K conversation costs on
+        # a disk with ~115 GiB free.
+        "--conversation-spill-dir"
+        "/var/lib/strata/conversation-spill"
+        "--conversation-spill-mib"
+        "12288"
       ];
       # `/var/lib/strata`, the Coder pack's state dir, because that is the `cwd` the measured
       # runs used — the engine writes its own scratch there and nothing here needs a second one.
