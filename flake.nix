@@ -21,13 +21,16 @@
     # Asahi kernel, peripheral firmware and `hardware.asahi` options. Follows
     # this flake's nixpkgs so the whole fleet shares one pin.
     #
-    # Pinned to the commit the standalone flake proved good against an
-    # October-era nixpkgs, NOT floating HEAD: nixos-apple-silicon HEAD (Dec)
-    # passes a `codecs` argument to `avd-fw` that this flake's nixpkgs pin
-    # (2026-10-17) rejects, so a floating input fails to evaluate. Raise this
-    # rev together with a nixpkgs bump that introduces `avd-fw codecs`.
+    # Pinned to a commit contemporary with this flake's nixpkgs (2026-10-17),
+    # NOT floating HEAD and NOT the older standalone rev: nixos-apple-silicon
+    # HEAD (Dec) passes a `codecs` arg to `avd-fw` that this pin's `avd-fw`
+    # rejects, and the standalone's Sep-29 rev builds a U-Boot defconfig using a
+    # Kconfig `check "node_name_not_empty"` that this pin's `kconfiglib` does not
+    # recognize (the standalone only avoided it because its u-boot was a cached
+    # substitute at its own older pin). This Oct-12 rev satisfies both against
+    # 2026-10-17. Raise together with a coordinated nixpkgs bump.
     nixos-apple-silicon = {
-      url = "github:nix-community/nixos-apple-silicon/4a4ba6566ebb435b037dfdac28caf1dfe581b4c0";
+      url = "github:nix-community/nixos-apple-silicon/12cd234285d3037cedfab979aa70b75284a59afc";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     nixos-utils = {
