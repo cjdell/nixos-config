@@ -87,6 +87,9 @@
       cfg.channel
       "--channel-id-file"
       cfg.stateFile
+      "--full-frame"
+      # `toString true` is "1" in Nix, which is not what a bool argument wants.
+      (lib.boolToString cfg.fullFrame)
       "--cooldown"
       (toString cfg.cooldownS)
       "--canary-interval"
@@ -155,6 +158,17 @@ in {
         declared. `chat.postMessage` accepts a name, `files.completeUploadExternal` does not, so an
         unresolved channel costs the *picture*, not the alert: the feed falls back to a text post and
         `/health` says `channel … unresolved`.
+      '';
+    };
+
+    fullFrame = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Attach the whole frame with Frigate's bounding box drawn on it, alongside the close-up crop.
+        A detection is then one Slack message with two pictures. Set to `false` only if the channel
+        should carry the crop alone; the "full frame" link on `/health` then reports `unknown`
+        because the feed never asked.
       '';
     };
 

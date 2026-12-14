@@ -14,6 +14,8 @@ camera-feed check --window 10        # the same, without the HTTP server
 
 `run` is what systemd starts. `probe` is the one a person runs during an incident: it answers "is the feed working" without needing a detection to happen, because the subscription is tested by echoing a retained heartbeat to itself.
 
+One detection is one Slack message with two attachments: `frigate-<camera>-<id>-full.jpg` (the whole frame, with Frigate's bounding box drawn on it) and `frigate-<camera>-<id>-close.jpg` (the crop around the box). Both are fetched from Frigate, not from Home Assistant.
+
 ## Flags and their defaults
 
 | flag | default | what it decides |
@@ -23,6 +25,7 @@ camera-feed check --window 10        # the same, without the HTTP server
 | `--channel` | `cameras` | Slack channel, by name; the id is resolved at start-up |
 | `--channel-id` | empty | an id, if the bot's scopes make resolution impossible (see below) |
 | `--channel-id-file` | empty | where a discovered id is cached so a restart does not lose it |
+| `--full-frame` | `true` | attach the whole frame with Frigate's box drawn on it alongside the close-up |
 | `--cooldown` | `120` | seconds per camera+label before another message is worth sending |
 | `--canary-interval` | `30` | heartbeat publish interval, retained |
 | `--broker-port` | `1883` | plain MQTT; there is no 8883 listener on this broker |
@@ -45,7 +48,7 @@ curl -s http://127.0.0.1:8101/metrics     # Prometheus text
 
 `/health` is 503 when any link is broken, 200 otherwise. The states are `ok`, `idle` (no detections, and Frigate's API agrees there were none), `unknown` (a link has not yet been observed) and `broken`. **`idle` is not `ok`** — a feed that has never seen a detection has not proved anything, which is precisely the claim the old setup could not make.
 
-There are six links, not five. `slack` answers "can this bot reach Slack and did a message land"; `attachment` answers "did the **picture** land", counted from `attached` and `attach_failed`. They are separate because on 2026-12-12 the first was true and the second was false, and a monitor that only asked the first one reported a working feed.
+There are seven links, not five. `slack` answers "can this bot reach Slack and did a message land"; `attachment` answers "did the **picture** land", counted from `attached` and `attach_failed`. They are separate because on 2026-12-12 the first was true and the second was false, and a monitor that only asked the first one reported a working feed. And a detection now carries two pictures — the full frame and the crop — so `attachment` ("a picture arrived") is not the same claim as `full frame` ("the frame the channel is for arrived"); both can be true of a message that has a thumbnail in it.
 
 ## Reading it without the binary
 

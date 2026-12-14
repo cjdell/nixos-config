@@ -1323,13 +1323,45 @@ in {
         ];
         targets = ["camera_feed_attachment_failures_total"];
       })
+      (st {
+        id = 9;
+        x = 0;
+        y = 12;
+        w = 4;
+        title = "Detections with the full frame";
+        thresholds = [
+          {
+            color = green;
+            value = null;
+          }
+        ];
+        targets = ["camera_feed_full_frames_total"];
+      })
+      (st {
+        id = 10;
+        x = 4;
+        y = 12;
+        w = 4;
+        title = "Full-frame fetch failures";
+        thresholds = [
+          {
+            color = green;
+            value = null;
+          }
+          {
+            color = red;
+            value = 1;
+          }
+        ];
+        targets = ["camera_feed_full_frame_failures_total"];
+      })
       (ts {
         id = 7;
         x = 0;
         y = 4;
         w = 12;
         h = 8;
-        title = "Detections and posts per hour";
+        title = "Detections, posts and frames per hour";
         targets = [
           {
             expr = "increase(camera_feed_events_total[1h])";
@@ -1341,7 +1373,11 @@ in {
           }
           {
             expr = "increase(camera_feed_attachments_total[1h])";
-            legendFormat = "pictures uploaded (1h)";
+            legendFormat = "messages with a picture (1h)";
+          }
+          {
+            expr = "increase(camera_feed_full_frames_total[1h])";
+            legendFormat = "messages with the annotated full frame (1h)";
           }
         ];
       })

@@ -136,48 +136,142 @@ fn in_window(d: &Detection, since: f64) -> bool {
     d.start_time >= since
 }
 
-/// A thumbnail, or the full snapshot if the thumbnail is gone.
+/// One picture of one detection. `kind` is Frigate's own word for it and is the word the health
+/// page and the Slack filename use, so a fault can be named rather than guessed at: `full` is the
+/// whole frame with the bounding box drawn on it, `close` is the crop around the box.
+pub struct Frame {
+    pub kind: String,
+    pub bytes: Vec<u8>,
+}
+
+/// What the feed got for one detection, and why it did not get the whole frame if it has no whole
+/// frame. The reason is carried rather than dropped: "Frigate has no snapshot for this event" and
+/// "the frame was over the size cap" are different findings, and only the second one is the feed's
+/// problem.
+pub struct Frames {
+    pub files: Vec<Frame>,
+    pub full_reason: String,
+}
+
+/// The two pictures a detection should reach Slack with: the full frame with the rect, then the
+/// close-up.
 ///
-/// Frigate writes the thumbnail only when the event has a snapshot or a clip, so an event can exist
-/// in the API and have no image. That is a fact about the event, not a fault in the feed, and it is
-/// reported as one: the caller posts the text and says why there is no picture.
-pub fn image(base: &str, id: &str, max_bytes: usize) -> Result<(Vec<u8>, String), String> {
+/// Frigate draws the box itself — `snapshots.bounding_box` is `true` in
+/// `/srv/frigate/config/config.yaml` and the API's `bbox` parameter is honoured per request.
+/// Measured on the live box for event `1797235266.945416-c6ajdy` (a `person` on `woodwork`):
+///
+/// ```text
+/// snapshot.jpg?bbox=0        238075 bytes
+/// snapshot.jpg?bbox=1        240472 bytes   → the two differ, so the rect really is drawn
+/// snapshot.jpg?bbox=1&crop=1  12429 bytes   300x300 around the box
+/// thumbnail.jpg               4557 bytes   175x175, no box
+/// ```
+///
+/// The `bbox=1` is written out rather than left to the config: a frame that is only annotated
+/// because somebody's YAML says so is a frame that stops being annotated when the YAML changes.
+///
+/// Full frame first, then the close-up. If Frigate has no snapshot for the event there is no full
+/// frame to have — that is a fact about the event, and it is reported as one, not charged to the
+/// feed. The close-up falls back to the stored thumbnail.
+pub fn frames(
+    base: &str,
+    id: &str,
+    want_full: bool,
+    max_bytes: usize,
+) -> Result<Frames, String> {
     let base = base.trim_end_matches('/');
-    for kind in ["thumbnail", "snapshot"] {
-        let url = format!("{base}/api/events/{id}/{kind}.jpg");
-        match rw::Client::new().get(&url).send() {
-            Ok(r) => {
-                if r.status() == reqwest::StatusCode::NOT_FOUND {
-                    continue;
-                }
-                if !r.status().is_success() {
-                    return Err(format!("{url}: HTTP {}", r.status()));
-                }
-                let bytes = r
-                    .bytes()
-                    .map_err(|e| format!("{url}: reading body: {e}"))?
-                    .to_vec();
-                if bytes.is_empty() {
-                    return Err(format!("{url}: empty body"));
-                }
-                if bytes.len() > max_bytes {
-                    return Err(format!(
-                        "{url}: {} bytes, over the {max_bytes} limit",
-                        bytes.len()
-                    ));
-                }
-                return Ok((bytes, kind.to_string()));
+    let mut out = Vec::new();
+    let mut reason = String::new();
+
+    if want_full {
+        // A frame at the camera's native resolution is a couple of hundred kilobytes, which Slack
+        // handles easily. Only if it is over the configured cap does the feed ask Frigate for a
+        // smaller render, and only then does it give up on the full frame.
+        let full = match fetch(&snapshot_url(base, id, false, None), max_bytes) {
+            Ok(b) => Ok(b),
+            Err(e) => match fetch(&snapshot_url(base, id, false, Some(1280)), max_bytes) {
+                Ok(b) => Ok(b),
+                Err(e2) => Err(format!("{e} / {e2}")),
+            },
+        };
+        match full {
+            Ok(b) => out.push(Frame { kind: "full".into(), bytes: b }),
+            Err(e) => {
+                reason = e;
+                println!("no full frame for {id}: {reason}");
             }
-            Err(e) => return Err(format!("{url}: {e}")),
         }
     }
-    Err(format!("no thumbnail or snapshot for event {id}"))
+
+    let close = match fetch(&snapshot_url(base, id, true, None), max_bytes) {
+        Ok(b) => Ok(b),
+        Err(e) => match fetch(&format!("{base}/api/events/{id}/thumbnail.jpg"), max_bytes) {
+            Ok(b) => Ok(b),
+            Err(e2) => Err(format!("{e} / {e2}")),
+        },
+    };
+    match close {
+        Ok(b) => out.push(Frame { kind: "close".into(), bytes: b }),
+        Err(e) => {
+            if out.is_empty() {
+                return Err(format!("no picture for event {id}: {e}"));
+            }
+            println!("no close-up for {id}: {e}");
+        }
+    }
+    Ok(Frames { files: out, full_reason: reason })
+}
+
+
+/// One of Frigate's snapshot URLs. `bbox=1` is written out on every request rather than inherited
+/// from `snapshots.bounding_box` in the running config, so the frame the channel gets does not
+/// depend on a YAML file nobody is watching. `crop=1` is Frigate's own region around the box, and
+/// `height` is only used when the native frame is over the feed's size cap.
+fn snapshot_url(base: &str, id: &str, crop: bool, height: Option<u32>) -> String {
+    let mut q = String::from("bbox=1");
+    if crop {
+        q.push_str("&crop=1");
+    }
+    if let Some(h) = height {
+        q.push_str(&format!("&height={h}"));
+    }
+    format!("{base}/api/events/{id}/snapshot.jpg?{q}")
+}
+
+/// One GET, body as bytes. Bytes, not a `String`: `common_http`'s body is `from_utf8_lossy`, which
+/// is the wrong shape for a JPEG — re-encoding a 5.9 KB image through a lossy UTF-8 conversion
+/// produces a file Slack will not render.
+fn fetch(url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
+    let r = rw::Client::new()
+        .get(url)
+        .send()
+        .map_err(|e| format!("{url}: {e}"))?;
+    if r.status() == reqwest::StatusCode::NOT_FOUND {
+        return Err(format!("{url}: 404"));
+    }
+    if !r.status().is_success() {
+        return Err(format!("{url}: HTTP {}", r.status()));
+    }
+    let bytes = r
+        .bytes()
+        .map_err(|e| format!("{url}: reading body: {e}"))?
+        .to_vec();
+    if bytes.is_empty() {
+        return Err(format!("{url}: empty body"));
+    }
+    if bytes.len() > max_bytes {
+        return Err(format!(
+            "{url}: {} bytes, over the {max_bytes} limit",
+            bytes.len()
+        ));
+    }
+    Ok(bytes)
 }
 
 /// Frigate's version, over its own API.  This is the health page's second, independent way to ask
 /// whether Frigate is up: the MQTT `frigate/available` topic says whether Frigate's *publisher* is
 /// connected, and this says whether Frigate's *server* answers at all — which is the question the
-/// thumbnail fetch will ask a second later.
+/// frame fetches will ask a second later.
 pub fn version(base: &str) -> Result<String, String> {
     let url = format!("{}/api/version", base.trim_end_matches('/'));
     let resp = http::get(&url, &[])?;
@@ -236,6 +330,14 @@ mod tests {
         let kept = events.iter().filter(|d| in_window(d, 1500.0)).cloned().collect::<Vec<_>>();
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].id, "new");
+    }
+
+    #[test]
+    fn every_snapshot_the_feed_asked_for_is_asked_with_the_box() {
+        assert!(snapshot_url("http://h:5000", "1-a", false, None).ends_with("snapshot.jpg?bbox=1"));
+        assert!(snapshot_url("http://h:5000", "1-a", true, None).ends_with("snapshot.jpg?bbox=1&crop=1"));
+        assert!(snapshot_url("http://h:5000", "1-a", false, Some(1280))
+            .ends_with("snapshot.jpg?bbox=1&height=1280"));
     }
 
     #[test]

@@ -46,6 +46,9 @@ struct Cfg {
     reconcile_s: u64,
     grace_s: u64,
     max_image_bytes: usize,
+    /// Whether to also fetch and attach the whole frame with the bounding box drawn on it. Off only
+    /// if somebody wants the channel to carry the crop alone.
+    full_frame: bool,
     bind: String,
     port: u16,
     window_s: u64,
@@ -79,6 +82,13 @@ fn parse(argv: &[String]) -> Cfg {
         max_image_bytes: svc::arg(argv, "--max-image-bytes", Some("2000000"))
             .parse()
             .unwrap_or(2_000_000),
+        // Read as a set of words rather than `str::parse`, so `1` (what Nix's `toString` used to
+        // hand us) and a typo both land on the safe side: the full frame is wanted unless somebody
+        // says otherwise in a way this understands.
+        full_frame: matches!(
+            svc::arg(argv, "--full-frame", Some("true")).as_str(),
+            "true" | "1" | "yes" | "on"
+        ),
         bind: svc::arg(argv, "--bind", Some("0.0.0.0")),
         port: svc::arg(argv, "--health-port", Some("8101"))
             .parse()
@@ -236,6 +246,7 @@ fn main() {
     let post_frigate = cfg.frigate.clone();
     let cooldown = cfg.cooldown_s;
     let max_bytes = cfg.max_image_bytes;
+    let want_full = cfg.full_frame;
     let post_bot = bot.clone();
     thread::spawn(move || {
         let mut dedup = Deduper::new();
@@ -263,31 +274,57 @@ fn main() {
                 d.score * 100.0,
                 common_ctime::epoch_date(d.start_time as u64)
             );
-            let filename = format!("frigate-{}-{}.jpg", d.camera, d.id);
             if d.via == "api" {
                 // It reached the channel through the reconciliation pass, not the subscription: the
                 // gap the "detections" link is about, made visible as a count.
                 post_chain.lock().unwrap().note_recovered(1);
             }
-            let result = match frigate::image(&post_frigate, &d.id, max_bytes) {
-                Ok((bytes, kind)) => {
-                    println!("image for {}: {} bytes from {}", d.id, bytes.len(), kind);
-                    post_bot.post_detection(&text, &filename, &bytes)
-                }
+
+            // Two pictures per detection: the whole frame with the box drawn on it, then the crop
+            // around the box. Both ride on one Slack message — `completeUploadExternal` takes a list
+            // of ids — so a detection is one entry in the channel rather than two.
+            let frames = frigate::frames(&post_frigate, &d.id, want_full, max_bytes);
+            let files: Vec<(String, Vec<u8>)> = match &frames {
+                Ok(f) => f
+                    .files
+                    .iter()
+                    .map(|fr| (format!("frigate-{}-{}-{}.jpg", d.camera, d.id, fr.kind), fr.bytes.clone()))
+                    .collect(),
                 Err(e) => {
-                    // A detection with no picture is still a detection, and the text says why the
-                    // picture is missing rather than silently dropping the alert.
-                    post_bot.post_detection(&format!("{text} (no image: {e})"), "", &[])
+                    println!("no picture for {}: {e}", d.id);
+                    Vec::new()
                 }
+            };
+            for f in &files {
+                println!("frame {} for {}: {} bytes", f.0, d.id, f.1.len());
+            }
+
+            let result = if files.is_empty() {
+                // A detection with no picture is still a detection, and the text says why the
+                // picture is missing rather than silently dropping the alert.
+                post_bot.post_detection(&format!("{text} (no image)"), &files)
+            } else {
+                post_bot.post_detection(&text, &files)
             };
             let ok = result.is_ok();
             let err = result.clone().err().unwrap_or_default();
-            // `Ok(true)` means the picture landed. A text-only post is a post *and* a lost picture,
-            // and those are different numbers on the health page.
-            let attached = match &result {
-                Ok(a) => *a,
-                Err(_) => false,
-            };
+            // How many of the frames actually landed. A text-only post is a post *and* a lost
+            // picture, and those are different numbers on the health page.
+            let landed = result.clone().unwrap_or_default();
+            let attached = !landed.is_empty();
+            // Charged to the feed only when the feed asked for the frame. A frame Frigate never
+            // had is a fact about the event; a frame it asked for and did not get is a fault here.
+            if want_full {
+                let full_landed = landed.iter().any(|n| n.ends_with("-full.jpg"));
+                let reason = match &frames {
+                    Ok(f) => f.full_reason.clone(),
+                    Err(e) => e.clone(),
+                };
+                post_chain
+                    .lock()
+                    .unwrap()
+                    .note_full_frame(full_landed, &reason);
+            }
             {
                 let mut c = post_chain.lock().unwrap();
                 // Re-note the channel every post: a bot without `channels:read` learns the id from
@@ -307,8 +344,23 @@ fn main() {
                 }
             }
             match &result {
-                Ok(true) => println!("posted {} on {} ({}) with a picture", d.label, d.camera, d.id),
-                Ok(false) => println!("posted {} on {} ({}) without a picture", d.label, d.camera, d.id),
+                Ok(names) if names.len() == files.len() => println!(
+                    "posted {} on {} ({}) with {} picture(s): {}",
+                    d.label,
+                    d.camera,
+                    d.id,
+                    names.len(),
+                    names.join(", ")
+                ),
+                Ok(names) => println!(
+                    "posted {} on {} ({}) with {} of {} pictures ({} missing)",
+                    d.label,
+                    d.camera,
+                    d.id,
+                    names.len(),
+                    files.len(),
+                    files.len() - names.len()
+                ),
                 Err(e) => println!("post failed for {}: {}", d.id, e),
             }
         }

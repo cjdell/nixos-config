@@ -109,6 +109,16 @@ pub struct Chain {
     /// channel".
     pub attached: u64,
     pub attach_failed: u64,
+    /// A detection now carries two pictures, and "a picture arrived" is not the same claim as "the
+    /// frame with the bounding box on it arrived". Counted apart, in the same spirit as the
+    /// attachment link: the feed can post a message with a thumbnail and still be failing at the
+    /// part the channel is for.
+    pub full_attached: u64,
+    /// Full frames Frigate did not have (no snapshot for that event) — a fact about the event.
+    pub full_missing_frigate: u64,
+    /// Detections that reached the channel without the full frame for a reason that is the feed's:
+    /// Frigate answered badly, the frame was over the size cap, or Slack refused the upload.
+    pub full_missing_other: u64,
 }
 
 impl Chain {
@@ -203,6 +213,19 @@ impl Chain {
             self.attached += 1;
         } else {
             self.attach_failed += 1;
+        }
+    }
+
+    /// One posted detection and what happened to its full frame. `full_absent_reason` is non-empty when
+    /// there is no full frame in the message: Frigate says so, or the fetch failed. The split matters
+    /// because one is a fact about an event and the other is a fault in the feed.
+    pub fn note_full_frame(&mut self, full_attached: bool, full_absent_reason: &str) {
+        if full_attached {
+            self.full_attached += 1;
+        } else if full_absent_reason.contains("404") || full_absent_reason.contains("no snapshot") {
+            self.full_missing_frigate += 1;
+        } else {
+            self.full_missing_other += 1;
         }
     }
 
@@ -402,6 +425,31 @@ impl Chain {
             ),
         });
 
+        // The full frame is a link of its own, not a detail of the attachment link: the feed can
+        // post a message that has *a* picture in it and still be failing at the picture the channel
+        // is for. Frigate having no snapshot for an event is a fact about that event and is counted
+        // separately from a frame the feed asked for and did not get.
+        out.push(Link {
+            name: "full frame".into(),
+            state: if self.full_attached == 0
+                && self.full_missing_other == 0
+                && self.full_missing_frigate == 0
+            {
+                "unknown".into()
+            } else if self.full_missing_other > 0 {
+                "broken".into()
+            } else {
+                "ok".into()
+            },
+            detail: format!(
+                "{} detection(s) posted with the annotated full frame, {} with the close-up only; Frigate had no snapshot for {}; {} full-frame fetch(es) failed",
+                self.full_attached,
+                self.attached.saturating_sub(self.full_attached),
+                self.full_missing_frigate,
+                self.full_missing_other
+            ),
+        });
+
         out
     }
 
@@ -542,6 +590,12 @@ impl Chain {
              # HELP camera_feed_mqtt_connects_total MQTT CONNECTs since start\n\
              # TYPE camera_feed_mqtt_connects_total counter\n\
              camera_feed_mqtt_connects_total {}\n\
+             # HELP camera_feed_full_frames_total Detections that reached the channel with the annotated full frame\n\
+             # TYPE camera_feed_full_frames_total counter\n\
+             camera_feed_full_frames_total {}\n\
+             # HELP camera_feed_full_frame_failures_total Detections that reached the channel without the annotated full frame\n\
+             # TYPE camera_feed_full_frame_failures_total counter\n\
+             camera_feed_full_frame_failures_total {}\n\
              # HELP camera_feed_up_seconds Uptime of this process\n\
              # TYPE camera_feed_up_seconds gauge\n\
              camera_feed_up_seconds {}\n",
@@ -554,6 +608,8 @@ impl Chain {
             self.attach_failed,
             self.post_failed,
             self.connects,
+            self.full_attached,
+            self.full_missing_other,
             self.now.saturating_sub(self.started),
         )
     }
@@ -638,6 +694,7 @@ mod tests {
         c.posted = 1;
         c.last_post = c.now;
         c.attached = 1;
+        c.note_full_frame(true, "");
         let (v, _) = c.verdict(60);
         assert_eq!(v, "ok");
     }
@@ -687,6 +744,7 @@ mod tests {
         c.note_event("a", "workshop", "person", (c.now - 10) as f64);
         c.posted = 1;
         c.attached = 1;
+        c.note_full_frame(true, "");
         c.last_post = c.now;
         // Frigate's newest recorded detection is two days old: the pass never looked that far back,
         // so this is not a finding, it is history.
@@ -696,6 +754,44 @@ mod tests {
             v, "ok",
             "an event outside the window is not a missing event"
         );
+    }
+
+    #[test]
+    fn a_detection_posted_without_its_full_frame_is_broken() {
+        // The attachment link can be `ok` — a message with a picture in it — while the frame the
+        // channel is actually for never arrived. That is why the full frame is its own link.
+        let mut c = fresh();
+        c.canary_seen = 3;
+        c.note_event("1-a", "workshop", "person", (c.now - 20) as f64);
+        c.frigate_latest_event = (c.now - 20) as f64;
+        c.posted = 1;
+        c.attached = 1;
+        c.last_post = c.now;
+        c.note_full_frame(false, "http://127.0.0.1:5000/api/events/1-a/snapshot.jpg?bbox=1: HTTP 500");
+        let (v, reason) = c.verdict(60);
+        assert_eq!(v, "broken", "a close-up is not the full frame");
+        assert!(reason.contains("full frame"));
+    }
+
+    #[test]
+    fn an_event_frigate_has_no_snapshot_for_is_not_the_feed_s_fault() {
+        let mut c = fresh();
+        c.canary_seen = 3;
+        c.note_event("1-a", "workshop", "person", (c.now - 20) as f64);
+        c.frigate_latest_event = (c.now - 20) as f64;
+        c.posted = 1;
+        c.attached = 1;
+        c.last_post = c.now;
+        c.note_full_frame(true, "");
+        c.note_full_frame(false, "http://127.0.0.1:5000/api/events/1-b/snapshot.jpg?bbox=1: 404");
+        let (v, _) = c.verdict(60);
+        assert_eq!(v, "ok", "an event with no snapshot is a fact about the event, not a broken link");
+        let link = c
+            .links(60)
+            .into_iter()
+            .find(|l| l.name == "full frame")
+            .expect("the full frame link exists");
+        assert!(link.detail.contains("Frigate had no snapshot for 1"));
     }
 
     #[test]

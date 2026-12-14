@@ -181,6 +181,14 @@
                 annotations.description = "One of broker/subscription/Frigate/slack/attachment is broken; `just camera-feed-links` names which. Gatus pages on the same 503, so this is the metric-side notice of the same thing. A quiet building is `idle`, not broken, so this does not fire on an empty day.";
               }
               {
+                alert = "CameraFeedFullFrameMissing";
+                expr = "camera_feed_full_frame_failures_total > 0";
+                for = "15m";
+                labels.severity = "warning";
+                annotations.summary = "The camera feed is posting detections without the annotated full frame";
+                annotations.description = "Frigate was asked for the whole frame and did not answer, or Slack refused the upload. `just camera-feed-links` shows the full-frame line; the journal has the URL that failed. Events Frigate has no snapshot for are counted separately and do not fire this.";
+              }
+              {
                 alert = "CameraFeedPicturesNotArriving";
                 expr = "camera_feed_posts_total > 5 and camera_feed_attachments_total == 0";
                 for = "30m";

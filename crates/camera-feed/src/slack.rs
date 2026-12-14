@@ -22,12 +22,15 @@
 //!   `{"channel": "cameras"}` returns `{"ok": true}` and posts **nothing** — `files.info` on the
 //!   uploaded file afterwards shows `shared_in: null`. Slack accepted the bytes and never made a
 //!   message, which is precisely the "everything green, nothing in the channel" failure this feed
-//!   was written against. So the code only ever sends `channel_id`, and [`post_image`] refuses to
+//!   was written against. So the code only ever sends `channel_id`, and [`post_files`] refuses to
 //!   start an upload before it has one.
 //! * `completeUploadExternal` wants a `channel_id`, not a channel name: `cameras` is refused where
 //!   `chat.postMessage` accepts it. Hence [`resolve_channel`], which reads the channel list once at
 //!   start-up. A hardcoded `C09KCS3EGGN` in the flake would be a fact that silently rots the day
 //!   somebody renames the channel, and rule 31 is about exactly this: ask the socket.
+//!
+//! Step 3's `files` is a **list**, which is how a detection gets both of its pictures — the full
+//! frame and the close-up — in one message rather than two messages in the channel.
 //!
 //! Every Slack response is HTTP 200, success or not, so `ok` is the only status that means
 //! anything here, and every failure path returns Slack's own `error` string rather than a guess.
@@ -225,15 +228,9 @@ impl Slack {
         ))
     }
 
-    /// Upload `bytes` as `filename` and attach it to a message in the channel.
-    pub fn post_image(&self, text: &str, filename: &str, bytes: &[u8]) -> Result<(), String> {
-        let channel = self.channel_id().ok_or_else(|| {
-            format!(
-                "channel {} is unresolved, so an attachment cannot be posted",
-                self.channel
-            )
-        })?;
-
+    /// Upload one file and return its id. Split out because a detection is now two files in one
+    /// message, and the step that can fail is this one, per file.
+    fn upload_file(&self, filename: &str, bytes: &[u8]) -> Result<String, String> {
         let u = self.post_form(
             "files.getUploadURLExternal",
             &[
@@ -279,43 +276,102 @@ impl Slack {
             return Err(format!("upload rejected by files.slack.com: {echoed}"));
         }
 
-        let body = j::emit(
-            &j::object(vec![
-                (
-                    "files".into(),
-                    j::array(vec![j::object(vec![("id".into(), j::string(&file_id))])]),
-                ),
-                ("channel_id".into(), j::string(&channel)),
-                ("initial_comment".into(), j::string(text)),
-            ]),
-            0,
-        );
+        Ok(file_id)
+    }
+
+    /// Attach one or more files to a single message in the channel.
+    ///
+    /// `completeUploadExternal` takes a *list* of ids, so a detection reaches the channel as one
+    /// message carrying the full frame and the close-up: two pictures, one entry in the channel. A
+    /// file that fails to upload is dropped and the rest still post — a message with one picture
+    /// beats a message with none — and the count returned is what the health page shows.
+    pub fn post_files(
+        &self,
+        text: &str,
+        files: &[(String, Vec<u8>)],
+    ) -> Result<Vec<String>, String> {
+        let channel = self.channel_id().ok_or_else(|| {
+            format!(
+                "channel {} is unresolved, so an attachment cannot be posted",
+                self.channel
+            )
+        })?;
+        if files.is_empty() {
+            return Err("no files to attach".to_string());
+        }
+
+        let mut ids = Vec::new();
+        let mut landed = Vec::new();
+        let mut failures = Vec::new();
+        for (name, bytes) in files {
+            match self.upload_file(name, bytes) {
+                Ok(id) => {
+                    ids.push(id);
+                    landed.push(name.clone());
+                }
+                Err(e) => failures.push(format!("{name}: {e}")),
+            }
+        }
+        if ids.is_empty() {
+            return Err(format!("every upload failed: {}", failures.join("; ")));
+        }
+
+        let body = complete_body(&ids, &channel, text);
         let v = self.post_json("files.completeUploadExternal", &body)?;
         if v.get("ok").and_then(|o| o.as_bool()) == Some(true) {
-            return Ok(());
+            if !failures.is_empty() {
+                println!("partial attachment: {}", failures.join("; "));
+            }
+            return Ok(landed);
         }
         Err(format!("files.completeUploadExternal: {}", slack_err(&v)))
     }
 
-    /// A detection, as the feed wants it posted: the picture if Slack accepts the upload, the text
-    /// if it does not.  The returned bool is the answer to the only question that matters after
-    /// 2026-12-12 — did the picture arrive? — because a channel that receives text is not a channel
-    /// that received the detection.
-    pub fn post_detection(&self, text: &str, filename: &str, bytes: &[u8]) -> Result<bool, String> {
-        if filename.is_empty() || bytes.is_empty() {
+    /// A detection, as the feed wants it posted: the pictures if Slack accepts the uploads, the text
+    /// if it does not. The returned list is the names that actually landed — the answer to the only
+    /// question that matters after 2026-12-12, which is not "did something appear in the channel"
+    /// but "which pictures arrived".
+    pub fn post_detection(
+        &self,
+        text: &str,
+        frames: &[(String, Vec<u8>)],
+    ) -> Result<Vec<String>, String> {
+        if frames.is_empty() {
             return self
                 .post_text(text)
-                .map(|()| false)
+                .map(|()| Vec::new())
                 .map_err(|e| format!("text post failed: {e}"));
         }
-        match self.post_image(text, filename, bytes) {
-            Ok(()) => Ok(true),
+        match self.post_files(text, frames) {
+            Ok(names) => Ok(names),
             Err(e) => self
                 .post_text(&format!("{text} (attachment failed: {e})"))
-                .map(|()| false)
+                .map(|()| Vec::new())
                 .map_err(|e2| format!("upload failed: {e}; text post failed: {e2}")),
         }
     }
+}
+
+
+/// The step-3 body: a list of `{"id": …}` objects, a `channel_id`, and the caption. Split out so the
+/// shape is a test rather than a comment — `files[0].filename` is refused by Slack, and `channel`
+/// instead of `channel_id` posts nothing while returning `ok`.
+fn complete_body(ids: &[String], channel_id: &str, text: &str) -> String {
+    j::emit(
+        &j::object(vec![
+            (
+                "files".into(),
+                j::array(
+                    ids.iter()
+                        .map(|id| j::object(vec![("id".into(), j::string(id))]))
+                        .collect::<Vec<j::Json>>(),
+                ),
+            ),
+            ("channel_id".into(), j::string(channel_id)),
+            ("initial_comment".into(), j::string(text)),
+        ]),
+        0,
+    )
 }
 
 /// The query for one page of `conversations.list`, split out so the rule "the first page carries no
@@ -360,17 +416,7 @@ mod tests {
 
     #[test]
     fn the_upload_body_is_the_shape_slack_accepts() {
-        let body = j::emit(
-            &j::object(vec![
-                (
-                    "files".into(),
-                    j::array(vec![j::object(vec![("id".into(), j::string("F123"))])]),
-                ),
-                ("channel_id".into(), j::string("C09KCS3EGGN")),
-                ("initial_comment".into(), j::string("person on workshop")),
-            ]),
-            0,
-        );
+        let body = complete_body(&["F123".to_string()], "C09KCS3EGGN", "person on workshop");
         // `common-json`'s object is a BTreeMap, so the keys come out in sorted order; Slack does not
         // care about the order of a JSON object, and this asserts the shape rather than the bytes.
         assert_eq!(
@@ -379,6 +425,19 @@ mod tests {
         );
         // `filename` in step 3 is the mistake this crate measured: it is refused outright.
         assert!(!body.contains("filename"));
+    }
+
+    #[test]
+    fn two_frames_post_as_one_message_with_both_ids() {
+        // `completeUploadExternal` takes a list, which is how a detection gets its full frame and
+        // its close-up in a single channel entry instead of two.
+        let body = complete_body(
+            &["F1".to_string(), "F2".to_string()],
+            "C09KCS3EGGN",
+            "person on woodwork",
+        );
+        assert!(body.contains("{\"id\":\"F1\"},{\"id\":\"F2\"}"), "{body}");
+        assert!(!body.contains("\"channel\":"), "step 3 takes channel_id only");
     }
 
     #[test]

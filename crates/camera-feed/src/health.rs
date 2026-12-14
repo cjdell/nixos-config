@@ -136,6 +136,7 @@ mod tests {
             "detections",
             "slack",
             "attachment",
+            "full frame",
         ] {
             assert!(resp.contains(link), "the page must name {link}");
         }

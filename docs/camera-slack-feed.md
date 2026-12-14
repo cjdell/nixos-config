@@ -76,13 +76,25 @@ This does not put the camera feed back on Home Assistant. It makes HA's own Frig
 | frigate publisher | is Frigate's MQTT side alive? | the retained `frigate/available`, which Frigate sets to `online` when its client connects and `offline`/`stopped` when it does not |
 | detections | are events reaching us? | `events_seen` over MQTT, compared against Frigate's events API inside the window the reconciliation pass just asked for |
 | slack | can we post, and did we? | `auth.test`, the discovered channel id, `posted`, `post_failed`, `last_post` |
-| attachment | did the **picture** arrive? | `attached` and `attach_failed`, counted apart from posts |
+| attachment | did a **picture** arrive? | `attached` and `attach_failed`, counted apart from posts |
+| full frame | did the **whole frame with the box on it** arrive, not just the crop? | `full_attached`, `full_missing_frigate` (the event had no snapshot), `full_missing_other` |
 
 The last row is the one the old setup could not answer. `posted > 0` was true on 2026-12-12 while every picture in the channel was gone; a link that measures messages and a link that measures images are not the same link, and only the second one is what the channel is for.
 
 **Why the canary is not decorative.** Detection messages on `frigate/events` are **not retained** — confirmed on the box: `mosquitto_sub -t frigate/events` after a reconnect sees nothing that happened while it was away. So a dead subscription and an empty room are the same observation from the outside. Publishing a retained heartbeat to a topic this process also subscribes to gives it a delivery proof that does not require anybody to walk past a camera. `CONNECT` succeeding is not delivery: for the whole outage in question the broker answered and the channel stayed empty.
 
 **Why the reconciliation pass is not just "ask Frigate for recent events".** Two measurements decided its shape. Frigate's `since` parameter is **accepted and ignored**: `limit=3` with `since=0`, `since=<a year ago>` and `since=<100 s ago>` returned the identical three events — the newest stored detections, one of them 22 hours old. So the window is enforced in the client on `start_time`, not in the query string. Before that filter existed, the first run of this feed posted three messages about detections from the previous day. And because detection events are not retained, a reconnect in the middle of a detection loses it and no restart recovers it; the pass asks Frigate's API for the window it just defined and hands the results to the same queue the subscription feeds, with dedupe by event id, so the two paths cannot post the same detection twice.
+
+**Two pictures, one message.** A detection is posted with the whole frame and the close-up. Frigate draws the bounding box itself; the feed asks for it explicitly rather than relying on the running config, which is why every snapshot URL carries `bbox=1`. Measured on event `1797235266.945416-c6ajdy` (a `person` on `woodwork`):
+
+```text
+snapshot.jpg?bbox=0        238075 bytes
+snapshot.jpg?bbox=1        240472 bytes   → different bytes, so the rect really is on the frame
+snapshot.jpg?bbox=1&crop=1  12429 bytes   300x300 around the box
+thumbnail.jpg               4557 bytes   175x175, Frigate's stored crop, no box
+```
+
+`files.completeUploadExternal` takes a **list** of ids, so both frames ride on one message instead of the channel getting two entries. The frame is the point: a 300x300 crop of a coat rack cannot be argued with, and a false positive is only refutable when you can see what the detector thought the rest of the room was (`docs/frigate-false-positives-2026-11-12.md` owns the tuning). The reason this is a separate link and not a detail of the attachment link: `attached` can be true — a picture is in the message — while the frame the channel is for never arrived. `full_missing_frigate` counts events Frigate has no snapshot for (a fact about the event); `full_missing_other` counts frames the feed asked for and did not get (a fault in the feed), and only the second one makes the link `broken`.
 
 **Silence is `idle`, not `ok`.** `/health` returns 200 for `ok` and `idle` and **503** when any link is broken — which is what makes it a gatus row rather than a page. A detection that exists in Frigate's API inside the window but never arrived is `broken`; a detection two days old is not, because the process never asked about it.
 
