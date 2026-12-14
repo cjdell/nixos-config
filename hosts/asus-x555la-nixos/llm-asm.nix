@@ -124,6 +124,11 @@ in
       }
       multiboot ${kernel}/asm-llm-os.elf
       module  ${model}
+      # ctx=N is a Multiboot *kernel* cmdline (after the module); the
+      # default is 2048, this model's .asmbin header says 4096. The KV
+      # pool is paged and grows on demand (~7 MiB per 32-token block),
+      # so ctx is a ceiling, not reserved RAM.
+      append  "ctx=4096"
     }
   '';
 }
