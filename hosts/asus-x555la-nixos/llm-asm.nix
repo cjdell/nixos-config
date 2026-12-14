@@ -116,7 +116,12 @@ in
 
   boot.loader.grub.extraEntries = ''
     menuentry 'llm.asm — bare-metal Qwen3-0.6B (Multiboot)' {
-      search --no-floppy --fs-uuid --set=root ${config.fileSystems."/".device}
+      # search --fs-uuid takes the BARE uuid — NixOS strips the
+      # /dev/disk/by-uuid/ prefix in its own entries; pass it raw and
+      # grub_search_fs_uuid says "no such device" (live 2026-12-14).
+      search --no-floppy --fs-uuid --set=root ${
+        lib.removePrefix "/dev/disk/by-uuid/" config.fileSystems."/".device
+      }
       multiboot ${kernel}/asm-llm-os.elf
       module  ${model}
     }
