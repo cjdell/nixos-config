@@ -165,6 +165,12 @@
     };
     users.groups.podman = { };
 
+    # Brave Search key: this host has no sops, so the default
+    # /run/secrets/brave_api_key (users/cjdell/opencode.nix) can never exist.
+    # The key is a one-time locally-installed file (chmod 600, cjdell-owned,
+    # never in the repo or the Nix store); point the brave MCP server at it.
+    home-manager.users.cjdell.programs.opencode.braveApiKeyFile = "/home/cjdell/.config/brave/api_key";
+
     programs.nushell.enable = true;
     programs.zsh.enable = true;
 
