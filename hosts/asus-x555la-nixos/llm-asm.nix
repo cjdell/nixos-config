@@ -96,8 +96,11 @@ in
   # generation (on a systemd-boot → GRUB move the first `switch` skipped
   # `do_install_bootloader` silently and `boot` never runs it), so write
   # the removable/fallback path `EFI/BOOT/BOOTX64.EFI`, which the
-  # firmware already knows as Boot0004 "UEFI OS".
+  # firmware already knows as Boot0004 "UEFI OS". The assertions require
+  # efiSupport = true and canTouchEfiVariables = false (see
+  # hardware-configuration.nix) for this mode.
   boot.loader.grub.device = "nodev";
+  boot.loader.grub.efiSupport = true;
   boot.loader.grub.efiInstallAsRemovable = true;
 
   boot.loader.grub.extraEntries = ''

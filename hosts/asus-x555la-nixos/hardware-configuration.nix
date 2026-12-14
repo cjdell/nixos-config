@@ -30,7 +30,10 @@
     (modulesPath + "/installer/scan/not-detected.nix")
   ];
 
-  boot.loader.efi.canTouchEfiVariables = true;
+  # GRUB's efiInstallAsRemovable mode (./llm-asm.nix) asserts this off:
+  # the firmware boots its existing Boot0004 "UEFI OS" fallback path
+  # instead of a written NVRAM entry.
+  boot.loader.efi.canTouchEfiVariables = false;
 
   # rtsx_usb_sdmmc is the Realtek RTS5121 card reader (the USB2.0-CRW device)
   # and sr_mod the HL-DT-ST DVD±RW — both loaded in the initrd so a disc or an
