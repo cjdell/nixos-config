@@ -16,6 +16,12 @@
 # both files load from the ext4 root instead, and `extraEntries` puts
 # llm.asm below the NixOS entries in the menu.
 #
+# The `search --fs-uuid` line inside the entry is load-bearing: NixOS
+# emits it in every generated menuentry, and without it `multiboot
+# /nix/store/...` resolves against GRUB's embedded prefix (the ESP,
+# which has no /nix/store) — `file not found`, then `module` dies with
+# "you need to load the kernel first" (live failure 2026-12-14).
+#
 # The model is `Qwen/Qwen3-0.6B-GGUF` `Qwen3-0.6B-Q8_0.gguf` re-packed by
 # the repo's own `export_gguf_qwen3.py` (integer copy, no requantizing,
 # so the fixed-output hash is stable): `.asmbin` v2 Q8_0, 643,469,504 B,
@@ -24,7 +30,12 @@
 # Measured 2026-12-14: `make os FAST_Q8=1` builds with nasm + ld +
 # objcopy only (zero C toolchain); QEMU KVM boots the kernel + module and
 # answers a batch prompt on this very laptop.
-{ pkgs, lib, ... }:
+{
+  config,
+  pkgs,
+  lib,
+  ...
+}:
 
 let
   # Pinned main as of 2026-12-14 ("fix(export): reject duplicate tensor
@@ -105,6 +116,7 @@ in
 
   boot.loader.grub.extraEntries = ''
     menuentry 'llm.asm — bare-metal Qwen3-0.6B (Multiboot)' {
+      search --no-floppy --fs-uuid --set=root ${config.fileSystems."/".device}
       multiboot ${kernel}/asm-llm-os.elf
       module  ${model}
     }
