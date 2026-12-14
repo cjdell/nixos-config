@@ -90,9 +90,15 @@ let
 in
 {
   boot.loader.grub.enable = true;
-  # UEFI-only install into the existing ESP; the firmware entry is written
-  # because hardware-configuration.nix keeps canTouchEfiVariables = true.
+  # UEFI-only install. This ASUS firmware is in the "don't trust NVRAM
+  # boot-order" camp — and the 26.11 switch-to-configuration installs the
+  # bootloader only when its path *changes* between the booted and new
+  # generation (on a systemd-boot → GRUB move the first `switch` skipped
+  # `do_install_bootloader` silently and `boot` never runs it), so write
+  # the removable/fallback path `EFI/BOOT/BOOTX64.EFI`, which the
+  # firmware already knows as Boot0004 "UEFI OS".
   boot.loader.grub.device = "nodev";
+  boot.loader.grub.efiInstallAsRemovable = true;
 
   boot.loader.grub.extraEntries = ''
     menuentry 'llm.asm — bare-metal Qwen3-0.6B (Multiboot)' {
