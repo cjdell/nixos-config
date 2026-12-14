@@ -311,6 +311,13 @@ in {
         # and the UPS block.  Read from common/hosts.nix so the list cannot
         # disagree with the rest of the flake about where a server lives.
         #
+        # The same dial carries the Servers tab's Uptime column (since
+        # 2026-12-14): `status-dashboard`'s `/api/status` body opens with
+        # `host.uptime`, the box's own `uptime -p`, and `servers.rs` reads it
+        # from the reply the verdict is already made from rather than dialling a
+        # second time.  A refused dial has no body, so those rows carry no uptime;
+        # the NAS is one of them by construction.
+        #
         # Which of these the dial reaches is a fact about the *other* boxes:
         # `common/status-dashboard.nix` binds `:8088` to loopback unless a
         # machine opens it, and measured from here on 2026-11-29 only services2

@@ -10,7 +10,12 @@
 //!     one in the window,
 //!   * the box's own status dashboard (`crates/status-dashboard`, `GET
 //!     /api/status` on `:8088`) — that the box *answers*, with what its units
-//!     are doing, and nothing else,
+//!     are doing, and nothing else. The same reply also carries `host.uptime`,
+//!     that box's own `uptime -p`: it is the Servers tab's Uptime column, parsed
+//!     by `uptime.rs`. It is the box's claim about its own runtime, not a router
+//!     measurement, and it rides on the dial the verdict is already made from —
+//!     a refused dial has no body, so those rows show no uptime rather than a
+//!     guessed one.
 //!   * the UPS, here — why an outage was decided (a fact about this box's own
 //!     load), shown as its own block, never as a per-server verdict,
 //!   * the box's own node_exporter (`:9100/metrics`, `health.rs`) — load and
@@ -71,6 +76,7 @@ use crate::leases;
 use crate::net::{self, Dial};
 use crate::nets::Localness;
 use crate::probe::now_ts;
+use crate::uptime;
 use crate::ups::{ups_block, UpsBlock};
 use crate::wake;
 use common_json::quoted;
@@ -252,6 +258,10 @@ pub struct ServerView {
     pub status_url: Option<String>,
     /// what the row may offer to do about a dark box, and why not.
     pub wake: WakeInfo,
+    /// How long the box says it has been up, read from the status dashboard's
+    /// reply (`uptime.rs`) — `None` when the dial did not answer, because there
+    /// is no reply to read a claim out of.
+    pub uptime: Option<uptime::UptimeInfo>,
     /// Load and RAM from the box's own exporter, or `None` when the health
     /// channel is off (`--health-port 0`) — a null says "not asked", and the
     /// page must not read it as "asked, nothing there".
@@ -440,7 +450,9 @@ pub fn build(
                 // has no route to ask for.
                 url.as_ref().map(|_| {
                     let ip = t.ip;
-                    s.spawn(move || net::dial(ip, port, timeout))
+                    // The body is kept, not discarded: the verdict comes from
+                    // the status line, the Uptime column from the reply's head.
+                    s.spawn(move || net::get(ip, port, "/api/status", timeout, uptime::BODY_BUDGET))
                 })
             })
             .collect();
@@ -454,10 +466,20 @@ pub fn build(
         }
         let mut rows_out = Vec::new();
         for ((target, reachable, status_url, lease, seen), handle) in staged.iter().zip(dials) {
-            let dial = match handle {
-                Some(h) => h.join().unwrap_or_else(|_| Dial::crashed()),
-                None => Dial::not_attempted(),
+            let got = match handle {
+                Some(h) => h
+                    .join()
+                    .unwrap_or_else(|_| net::Got {
+                        dial: Dial::crashed(),
+                        body: Vec::new(),
+                    }),
+                None => net::Got {
+                    dial: Dial::not_attempted(),
+                    body: Vec::new(),
+                },
             };
+            let dial = got.dial;
+            let uptime_info = dial.ok.then(|| uptime::from(&got.body));
             let health = if health_port > 0 {
                 Some(health::serve(health_cache, target.ip, *reachable, now))
             } else {
@@ -472,6 +494,7 @@ pub fn build(
                 traffic: seen.map(|ts| (ts, now.saturating_sub(ts))),
                 status_url: status_url.clone(),
                 wake: wake_for(wake_targets, local_nets, &target.name, target.ip),
+                uptime: uptime_info,
                 health,
             });
         }
@@ -543,7 +566,7 @@ pub fn json(view: &ServersView) -> String {
         );
         let _ = write!(
             out,
-            "{{\"name\":{},\"ip\":{},\"verdict\":{},\"dial\":{},\"lease\":{},\"traffic\":{},\"status_url\":{},\"wake\":{},\"health\":{}}}",
+            "{{\"name\":{},\"ip\":{},\"verdict\":{},\"dial\":{},\"lease\":{},\"traffic\":{},\"status_url\":{},\"wake\":{},\"uptime\":{},\"health\":{}}}",
             quoted(&s.name),
             quoted(&s.ip.to_string()),
             quoted(s.verdict.as_str()),
@@ -552,6 +575,7 @@ pub fn json(view: &ServersView) -> String {
             traffic,
             json_str_opt(&s.status_url),
             wake_json(&s.wake),
+            uptime::row_json(&s.uptime),
             health::row_json(s.health.as_ref()),
         );
     }
@@ -715,7 +739,13 @@ mod tests {
         // report a failure, not invent a status.  (The primitive itself lives
         // in `net.rs` and its own test is there; this one pins that the row's
         // verdict channel still reads a refusal as a refusal.)
-        let d = net::dial("127.0.0.1".parse().unwrap(), 1, Duration::from_millis(200));
+        let d = net::get(
+            "127.0.0.1".parse().unwrap(),
+            1,
+            "/api/status",
+            Duration::from_millis(200),
+            uptime::BODY_BUDGET,
+        ).dial;
         assert!(d.attempted);
         assert!(!d.ok);
         assert!(d.http_status.is_none());
@@ -903,8 +933,11 @@ mod tests {
             "{body}"
         );
         // A disabled health port nulls the cell on every row: "not asked",
-        // never "asked and nothing there".
+        // never "asked and nothing there". The uptime cell is null for the same
+        // reason here: `status_port` is 0, so no dial was made and there is no
+        // reply to read a claim from.
         assert!(body.contains("\"health\":null"), "{body}");
+        assert!(body.contains("\"uptime\":null"), "{body}");
     }
 
     #[test]

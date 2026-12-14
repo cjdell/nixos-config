@@ -7,8 +7,9 @@
 //! wrong exactly when it matters: the 2026-11-28 outage left every lease in the
 //! file live and every hop out of the router failing, so an "all servers down"
 //! page would have been a lie told by a working dashboard. Hence the columns:
-//! the dial it tried (named, per row), the contact age, the lease handout, and
-//! the verdict beside them rather than in place of them.
+//! the dial it tried (named, per row), the uptime the box itself reported on
+//! that same reply, the contact age, the lease handout, and the verdict beside
+//! them rather than in place of them.
 //!
 //! The second rule is a fact about the page rather than a nicety: **no power,
 //! restart or fleet control lives here.** The UPS block is a statement about this
@@ -98,6 +99,25 @@ fn contact_str(s: &ServerRow, _now: i64) -> String {
     match &s.traffic {
         Some(t) => format!("{} ago", fmt_dur(Some(t.age))),
         None => "never".to_string(),
+    }
+}
+
+/// The Uptime cell: the box's own `uptime -p`, read off the status-dashboard
+/// reply the verdict is already made from. A dash is not zero — the dial did
+/// not answer, so there is no claim to report. Seconds get the page's own
+/// duration format; words that will not parse are printed verbatim, because
+/// inventing a number for an answer this page cannot read is the same mistake
+/// as a placeholder MAC.
+fn uptime_cell(s: &ServerRow) -> String {
+    match &s.uptime {
+        None => "–".to_string(),
+        Some(u) => match u.secs {
+            Some(secs) => fmt_dur(Some(secs)),
+            None => match &u.text {
+                Some(t) if !t.is_empty() => t.clone(),
+                _ => "no uptime in the reply".to_string(),
+            },
+        },
     }
 }
 
@@ -392,6 +412,10 @@ pub fn ServersPanel(store: Store) -> Element {
             }
             p {
                 class: "muted",
+                "The Uptime column is the box's own `uptime -p`, read from the status-dashboard reply the verdict is made from — a claim the box makes about its own runtime, not a measurement this router took. A dial that did not answer has no body to read, and those rows show a dash; the NAS is one of them, and always will be, because TrueNAS runs no dashboard."
+            }
+            p {
+                class: "muted",
                 "Health is each box's own node_exporter on :9100 — the same socket the alert board scrapes and the same thresholds it judges by (common/health-thresholds.nix) — cached for --health-refresh seconds and re-read behind the page. A reading from an earlier window is kept and says so (rule 31); `unreadable` and `no-route` are this router's measurements, not evidence about the box; and the column is amber-only, because red here belongs to the verdict beside it."
             }
             // The scroll wrapper the other tabs use (`.conn-scroll`): between the
@@ -406,6 +430,7 @@ pub fn ServersPanel(store: Store) -> Element {
                             th { "Server" }
                             th { "Address" }
                             th { "Verdict" }
+                            th { "Uptime" }
                             th { "Health" }
                             th { "Dial" }
                             th { class: "num", "Lease left" }
@@ -419,7 +444,7 @@ pub fn ServersPanel(store: Store) -> Element {
                             tr {
                                 td {
                                     class: "muted empty",
-                                    colspan: "9",
+                                    colspan: "10",
                                     "No servers are configured — the backend has no --servers list, which is a different fact from \"none of them are up\"."
                                 }
                             }
@@ -457,6 +482,12 @@ pub fn ServersPanel(store: Store) -> Element {
                                         title: "{verdict_why(&s.verdict)}",
                                         "{s.verdict}"
                                     }
+                                }
+                                td {
+                                    class: "num muted",
+                                    "data-col": "Uptime",
+                                    title: "uptime -p on the box itself, from the status-dashboard reply the verdict reads",
+                                    "{uptime_cell(s)}"
                                 }
                                 td { "data-col": "Health", {health_cell(s, store)} }
                                 td { "data-col": "Dial", {dial_cell(s)} }

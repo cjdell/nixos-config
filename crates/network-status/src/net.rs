@@ -1,7 +1,9 @@
 //! The bounded HTTP GET primitives — one implementation, two callers.
 //!
-//! `servers.rs` dials each target's own status dashboard (`:8088/api/status`) and
-//! only needs the status line; `health.rs` pulls each box's node_exporter
+//! `servers.rs` dials each target's own status dashboard (`:8088/api/status`):
+//! the verdict from the status line, the Uptime column from the head of the body
+//! — the same dial reads both, so a row cannot make its verdict from one reply
+//! and its uptime from another. `health.rs` pulls each box's node_exporter
 //! (`:9100/metrics`) and needs the body.  The plan in `docs/follow-ups.md`
 //! (2026-12-01) asked for one bounded GET primitive with a path and a body budget
 //! rather than a second dialler, and this file is where it lives — including the
@@ -207,12 +209,6 @@ fn dechunk(data: &[u8], budget: usize) -> Vec<u8> {
     out
 }
 
-/// The status dashboard dial: attempted, answered, or refused with the OS's words.
-pub fn dial(ip: IpAddr, port: u16, timeout: Duration) -> Dial {
-    let got = get(ip, port, "/api/status", timeout, 4096);
-    got.dial
-}
-
 fn parse_status_line(line: &[u8]) -> Dial {
     let line = String::from_utf8_lossy(line);
     let mut parts = line.split_whitespace();
@@ -256,7 +252,13 @@ mod tests {
     fn dial_reports_refusal_rather_than_guessing() {
         // Nothing should be listening on this port on loopback; the dial must
         // report a failure, not invent a status.
-        let d = dial("127.0.0.1".parse().unwrap(), 1, Duration::from_millis(200));
+        let d = get(
+            "127.0.0.1".parse().unwrap(),
+            1,
+            "/api/status",
+            Duration::from_millis(200),
+            4096,
+        ).dial;
         assert!(d.attempted);
         assert!(!d.ok);
         assert!(d.http_status.is_none());

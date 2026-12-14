@@ -520,6 +520,12 @@ await run('the servers tab shows the evidence, its one wake button, and no power
   // suite runs on: `/proc/net/nf_conntrack` is world-readable, so on a box that is tracking
   // loopback the SPA's own polls are traffic.  Both answers are correct; a blank is not.
   assert.match(row, /never|\bago\b/i, 'and the contact column answers, present or not')
+  // The Uptime column.  Same rule as Contact: *which* value lands in the cell is a
+  // fact about the test box (whether something answers on :8088), not about the
+  // page.  What is pinned is the contract: the column exists, and the cell answers
+  // — a formatted duration, the box's own unparseable words verbatim, or the dash
+  // for "the dial did not answer".  A blank cell is the only wrong answer, because
+  // a missing uptime and an unreported one are different claims.
   // The health column.  Which tone the cell shows is a fact about the test
   // box — node_exporter may or may not be listening on loopback :9100 — so
   // the suite accepts the cell answering *either* way and pins only the
@@ -535,8 +541,8 @@ await run('the servers tab shows the evidence, its one wake button, and no power
   const panel0 = page.locator('[role=tabpanel]:not([hidden])');
   assert.equal(
     await panel0.locator('table.conn thead th').count(),
-    9,
-    'Server, Address, Verdict, Health, Dial, Lease left, Handout, Contact, Wake — one column added, none lost',
+    10,
+    'Server, Address, Verdict, Uptime, Health, Dial, Lease left, Handout, Contact, Wake — one column added, none lost',
   );
   await until('the two health sparklines on the row', async () =>
     (await panel0.locator('canvas.health-spark').count()) === 2 ? true : null,

@@ -667,6 +667,11 @@ pub struct ServerRow {
     /// cannot explain the same absence differently.
     #[serde(default)]
     pub wake: WakeCell,
+    /// How long the box says it has been up, read from the status dashboard's
+    /// reply — null when the dial did not answer, which the cell prints as a
+    /// dash rather than a zero.
+    #[serde(default)]
+    pub uptime: Option<UptimeBlock>,
     /// Load and RAM from the box's own node_exporter, or null when the health
     /// channel is off — "not asked", which the panel prints as such rather than
     /// as "asked and nothing there".
@@ -729,6 +734,18 @@ pub struct WakeCell {
     /// Why there is no button, when there is not.
     #[serde(default)]
     pub reason: Option<String>,
+}
+
+/// The `uptime` cell of a Servers row (`src/servers.rs`'s `UptimeInfo`): the
+/// box's own `uptime -p`, from the same dial the verdict is made from.
+#[derive(Deserialize, Clone, PartialEq, Debug, Default)]
+pub struct UptimeBlock {
+    /// Seconds, when the box's words parsed; null when they did not.
+    #[serde(default)]
+    pub secs: Option<i64>,
+    /// The box's words, verbatim, whether or not they parse.
+    #[serde(default)]
+    pub text: Option<String>,
 }
 
 /// What `POST /api/wake/<name>` answers on success — the packet's own receipt,

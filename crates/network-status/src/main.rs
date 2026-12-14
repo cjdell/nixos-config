@@ -118,6 +118,7 @@ mod render;
 mod servers;
 mod serve;
 mod ups;
+mod uptime;
 mod wake;
 
 use model::{HistoryPoint, State};
