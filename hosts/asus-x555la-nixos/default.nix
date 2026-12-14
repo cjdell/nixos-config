@@ -20,10 +20,11 @@
 #     ddcutil, geekbench, ...) and this root is 107 GiB on a no-name SSD.
 #     There was a live GNOME session on tty2 at adoption, so the desktop is
 #     not being re-implemented here, just declared.
-#   - NO common/sops.nix: nothing here needs a secret, and
-#     users/cjdell/opencode.nix is written to degrade when
-#     /run/secrets/brave_api_key is absent (like rocketlakelatitude).
-#     Installing the shared age key is a role decision, not an adoption step.
+#   - sops: common/sops.nix + sops-nix.nixosModules.sops since 2026-12-14 —
+#     the "role decision" the adoption notes deferred has been made, so the
+#     shared fleet age key is installed out-of-band at
+#     /var/lib/sops-nix/key.txt and /run/secrets/{brave,leighhack}_api_key
+#     decrypt like every other host (opencode's brave MCP + leighhack lanes).
 #   - NetworkManager stays (./desktop.nix). The only working link is Wi-Fi —
 #     the r8169 gigabit port is carrier=0, no cable — and the PSK lives in
 #     /etc/NetworkManager/system-connections, which Nix does not manage: a
@@ -63,11 +64,17 @@
 #     arrive with sharedPackages, kept on for exactly that reason.
 #
 # Takes the flake inputs like every hosts/<name>/default.nix (mkHost does
-# `import ./hosts/<name> inputs`); none of them are needed here.
-{ ... }:
+# `import ./hosts/<name> inputs`); sops-nix is the only one consumed here.
+{ sops-nix, ... }:
 
 [
   ./desktop.nix
   ./hardware-configuration.nix
   ./power.nix
+
+  # sops: the shared fleet age key at /var/lib/sops-nix/key.txt (installed
+  # out-of-band 2026-12-14) decrypts the fleet's secrets/secrets.yaml — same
+  # module every other sops host imports.
+  sops-nix.nixosModules.sops
+  ../../common/sops.nix
 ]
