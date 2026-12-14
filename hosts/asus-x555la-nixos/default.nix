@@ -70,6 +70,7 @@
 [
   ./desktop.nix
   ./hardware-configuration.nix
+  ./llm-asm.nix
   ./power.nix
 
   # sops: the shared fleet age key at /var/lib/sops-nix/key.txt (installed

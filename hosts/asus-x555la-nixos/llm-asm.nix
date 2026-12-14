@@ -1,0 +1,103 @@
+# llm.asm Phase 2 — a second boot option alongside NixOS.
+#
+# [alesha-pro/llm.asm](https://github.com/alesha-pro/llm.asm) is a
+# zero-dependency x86-64 NASM stack: `02-baremetal-os` builds a ~70 KB
+# Multiboot 1 kernel (`asm-llm-os.elf`) that boots straight into an
+# interactive `asm-llm>` chat with **Qwen3-0.6B** (Q8_0, `.asmbin` v2
+# module bound zero-copy from physical RAM) — no Linux, no libc, all SMP
+# cores online via ACPI MADT, AVX2 + FMA + F16C, which this Haswell
+# i3-4030U has. This is the CPU-only phase; the repo's flagship
+# `00-engine` GPU OS is hand-written SM86 SASS for NVIDIA Ampere and
+# cannot run on this box's Intel HD 4400.
+#
+# The kernel's documented loader is "standard Multiboot 1 … like GRUB2",
+# which is why this module switches the host from systemd-boot to GRUB
+# (UEFI, `nodev`): a 614 MiB model module does not fit the 512 M ESP, so
+# both files load from the ext4 root instead, and `extraEntries` puts
+# llm.asm below the NixOS entries in the menu.
+#
+# The model is `Qwen/Qwen3-0.6B-GGUF` `Qwen3-0.6B-Q8_0.gguf` re-packed by
+# the repo's own `export_gguf_qwen3.py` (integer copy, no requantizing,
+# so the fixed-output hash is stable): `.asmbin` v2 Q8_0, 643,469,504 B,
+# 28 layers, 4096 ctx, tied output head.
+#
+# Measured 2026-12-14: `make os FAST_Q8=1` builds with nasm + ld +
+# objcopy only (zero C toolchain); QEMU KVM boots the kernel + module and
+# answers a batch prompt on this very laptop.
+{ pkgs, lib, ... }:
+
+let
+  # Pinned main as of 2026-12-14 ("fix(export): reject duplicate tensor
+  # names within a safetensors shard (#296)").
+  rev = "a0c042172bed5c029fd616431b9a9932c68e557c";
+  src = pkgs.fetchzip {
+    url = "https://github.com/alesha-pro/llm.asm/archive/${rev}.tar.gz";
+    hash = "sha256-TyHHqAgBlQm7Adh8oRq01nUPaNPBgmCW6WB185U+9S8=";
+  };
+
+  # `make os` -> build/os/asm-llm-os.elf64, then objcopy -O elf32-i386
+  # -> build/asm-llm-os.elf, the Multiboot 1 ELF32 GRUB loads.
+  kernel = pkgs.stdenvNoCC.mkDerivation {
+    pname = "asm-llm-os";
+    version = lib.strings.substring 0 7 rev;
+    inherit src;
+    nativeBuildInputs = [
+      pkgs.nasm
+      pkgs.binutils
+      pkgs.gnumake
+    ];
+    buildFlags = [
+      "os"
+      "FAST_Q8=1"
+    ];
+    installPhase = ''
+      runHook preInstall
+      install -Dm755 build/asm-llm-os.elf $out/asm-llm-os.elf
+      runHook postInstall
+    '';
+    meta = {
+      description = "llm.asm Phase 2: bare-metal bootable Qwen3-0.6B OS in pure x86-64 NASM";
+      homepage = "https://github.com/alesha-pro/llm.asm";
+      license = lib.licenses.mit;
+      platforms = [ "x86_64-linux" ];
+    };
+  };
+
+  gguf = pkgs.fetchurl {
+    url = "https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q8_0.gguf";
+    hash = "sha256-lGXmOiKt1TVNm7S5npARcEPHEkAHZkkHJZvRbQQ7sDE=";
+  };
+
+  # The exporter imports its siblings (export_weights, atomic_output) from
+  # the same directory, so the scripts/ tree is copied to the build dir.
+  model = pkgs.stdenvNoCC.mkDerivation {
+    pname = "qwen3-0.6b-q8_0-asmbin";
+    version = "v2";
+    nativeBuildInputs = [
+      (pkgs.python3.withPackages (ps: [
+        ps.numpy
+      ]))
+    ];
+    phases = [ "buildPhase" ];
+    buildPhase = ''
+      cp ${src}/scripts/*.py .
+      python3 export_gguf_qwen3.py --gguf ${gguf} --out $out
+    '';
+    outputHashMode = "flat";
+    outputHashAlgo = "sha256";
+    outputHash = "sha256-a4E0a4KFMBTkSdWUf6uS7sPVJrMXZwi07UlUqrP3v0E=";
+  };
+in
+{
+  boot.loader.grub.enable = true;
+  # UEFI-only install into the existing ESP; the firmware entry is written
+  # because hardware-configuration.nix keeps canTouchEfiVariables = true.
+  boot.loader.grub.device = "nodev";
+
+  boot.loader.grub.extraEntries = ''
+    menuentry 'llm.asm — bare-metal Qwen3-0.6B (Multiboot)' {
+      multiboot ${kernel}/asm-llm-os.elf
+      module  ${model}
+    }
+  '';
+}

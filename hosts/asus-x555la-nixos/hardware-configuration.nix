@@ -5,8 +5,11 @@
 # points are exactly what the running system uses. Verified against the live
 # system on 2026-11-18: single SATA disk sda = KingDian S280 120GB with
 # sda1 vfat 512M (label ESP) → /boot, sda2 swap 4G (label swap), sda3 ext4
-# 107.3G (label `nixos`) → /; UEFI (64-bit efivarfs present, so
-# systemd-boot is correct and no MBR/grub path is needed).
+# 107.3G (label `nixos`) → /; UEFI (64-bit efivarfs present). The loader is
+# GRUB (UEFI, nodev) since 2026-12-14 — not because the firmware needs it
+# (systemd-boot was correct on this box too) but because ./llm-asm.nix
+# chainloads a Multiboot 1 kernel with a 614 MiB model module, which only
+# GRUB can pass and the 512 M ESP could not hold.
 #
 # Note the deviation from the rest of the fleet: this box mounts **by UUID**,
 # because its partitions are labelled ESP/nixos/swap instead of the fleet's
@@ -27,7 +30,6 @@
     (modulesPath + "/installer/scan/not-detected.nix")
   ];
 
-  boot.loader.systemd-boot.enable = true;
   boot.loader.efi.canTouchEfiVariables = true;
 
   # rtsx_usb_sdmmc is the Realtek RTS5121 card reader (the USB2.0-CRW device)
