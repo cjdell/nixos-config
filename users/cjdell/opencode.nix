@@ -42,8 +42,8 @@ in
   # /run/secrets/brave_api_key — a sops secret declared in common/sops.nix (and
   # the router's own sops.nix), mode 0440 root:wheel. On hosts without sops the
   # file does not exist and the brave MCP server fails to start there (e.g.
-  # rocketlakelatitude, 3d-printer-server); macbookair-nixos instead overrides
-  # the option to a locally-installed 0600 key at ~/.config/brave/api_key.
+  # rocketlakelatitude, 3d-printer-server); such a host can also override the
+  # option with a locally-installed 0600 key file instead.
   #
   # force = true below takes over the previously hand-maintained files:
   # home-manager moves any existing file/dir aside as <name>.backup-<n> and

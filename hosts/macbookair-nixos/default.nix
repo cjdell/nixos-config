@@ -20,7 +20,7 @@
 # the `llama-cpp` service user read `~/Models` — which is why the user below
 # keeps `homeMode = "0710"` (execute-only group mask so the ACL's `--x` on
 # `/home/cjdell` survives `update-users-groups.pl`).
-{ nixos-apple-silicon, ... }:
+{ nixos-apple-silicon, sops-nix, ... }:
 
 [
   # Asahi kernel, firmware and peripheral support (nixos-apple-silicon).
@@ -29,6 +29,12 @@
   # Rootless podman + dockerCompat + podman-compose (the standalone
   # container.nix; dive / podman-tui come from packages.nix below).
   ../../common/podman.nix
+
+  # sops: the shared fleet age key at /var/lib/sops-nix/key.txt (installed
+  # out-of-band 2026-12-14) decrypts the fleet's secrets/secrets.yaml — same
+  # module every other sops host imports.
+  sops-nix.nixosModules.sops
+  ../../common/sops.nix
 
   ./hardware-configuration.nix
   ./llama-server.nix
@@ -164,12 +170,6 @@
       ];
     };
     users.groups.podman = { };
-
-    # Brave Search key: this host has no sops, so the default
-    # /run/secrets/brave_api_key (users/cjdell/opencode.nix) can never exist.
-    # The key is a one-time locally-installed file (chmod 600, cjdell-owned,
-    # never in the repo or the Nix store); point the brave MCP server at it.
-    home-manager.users.cjdell.programs.opencode.braveApiKeyFile = "/home/cjdell/.config/brave/api_key";
 
     programs.nushell.enable = true;
     programs.zsh.enable = true;
