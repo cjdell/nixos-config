@@ -1,10 +1,10 @@
 # HELPER — function of {lib} returning the gatus endpoint tables; the data itself lives in the `let` below.
 # The gatus endpoint list — the hand-maintained half of "is this thing up".
 #
-# Kept as plain data (no `config` dependency) so the two readers of it stay
-# independent: gatus (machines/services1/services/gatus.nix) imports the list and
-# the drift guard (machines/services1/services/monitoring.nix) reads the vhost
-# side.  It used to matter *why* it could not be read off the box being checked —
+# Kept as plain data (no `config` dependency) so the reader of it stays independent
+# of the box that reads it: gatus (machines/gw/gatus.nix — the front door since
+# 2026-12-15) imports the list, and the drift guard in that same module compares the
+# https names it dials against the vhosts the door renders.  It used to matter *why* it could not be read off the box being checked —
 # gatus ran on services2 and the vhosts were on services1 — and since 2026-10-17
 # they are the same box, but the list stays hand-maintained data for the reason
 # below, not that one: generating it from `services.nginx.virtualHosts` is
@@ -14,8 +14,8 @@
 # status condition.  Auto-generating would invent checks for things that are not
 # meant to be watched and quietly change what alerts fire.
 #
-# The drift guard: every https `*.int.leighhack.org` endpoint here must be a name
-# services1's nginx serves, or a renamed/removed app leaves gatus alerting on a
+# The drift guard: every https `*.int.leighhack.org` endpoint here must be a name the
+# front door serves, or a renamed/removed app leaves gatus alerting on a
 # name that no longer exists, forever.
 #
 # Generating this list from `services.nginx.virtualHosts` is deliberately *not*
@@ -231,7 +231,7 @@
   # Two consequences, both enforced below rather than trusted: AND-ing is done by
   # writing separate entries (the row above proves it works), and the grammar check
   # now demands *exactly* three tokens, so a compound condition cannot be written
-  # at all.  `machines/services1/services/gatus.nix`'s header has the one-off
+  # at all.  `machines/gw/gatus.nix`'s header has the one-off
   # harness this was measured with.
   #
   # So the rule is that vocabulary, spelled without a regex on purpose: exactly
@@ -265,13 +265,19 @@
 
   list = [
     # --- Infrastructure ----------------------------------------------
-    # The machines themselves.  gatus now runs on services1, so the check that is
-    # worth having is the *other* box: services2, whose RAM is strata's and whose
-    # own status dashboard is what survives the engine thrashing (see
-    # machines/services1/services/gatus.nix for the trade-off).  A ping of the box
-    # gatus lives on can only ever catch a hung nginx, never a dead box, so the
-    # Services1 entry that used to be here is gone rather than kept as a check
-    # that can never fail.
+    # The machines themselves, from the box that terminates every name on the board.
+    # A ping of the box the checker runs on can only ever be green, so the `Router` row
+    # is gone rather than kept as a check that cannot fail — the same argument that
+    # removed services1's self-ping on 2026-10-17 (the trade-off is in
+    # machines/gw/gatus.nix).  What is worth pinging from here is every box *behind* the
+    # door: services2, whose RAM is strata's, aibox, and services1, measured from
+    # outside itself for the first time (`docs/follow-ups.md`, "Nothing measures services1
+    # from outside itself").
+    (mkPing {
+      name = "Services1";
+      url = HOSTS.services1;
+      group = "Infrastructure";
+    })
     (mkPing {
       name = "Services2";
       url = HOSTS.services2;
@@ -280,11 +286,6 @@
     (mkPing {
       name = "Aibox";
       url = HOSTS.aibox;
-      group = "Infrastructure";
-    })
-    (mkPing {
-      name = "Router";
-      url = HOSTS.router;
       group = "Infrastructure";
     })
 
@@ -660,9 +661,10 @@
   ];
 in
   # The gate itself: a condition gatus would refuse is refused here, at *eval*, on every box
-  # that reads this table (services1's gatus module and its monitoring module both import it,
-  # and so does `nix flake check`), instead of at activation on the one box whose job is to
-  # say when something is broken.
+  # that reads this table (the front door's gatus module is the only importer, and `nix flake
+  # check` evaluates every machine's config, so it reaches it too — but `just check` skips that
+  # step on `gw` out loud, so on the router the gate is the deploy's own evaluation),
+  # instead of at activation on the one box whose job is to say when something is broken.
   assert conditionProblems == []; {
     inherit httpsHost;
     inherit list;

@@ -109,11 +109,12 @@ check-eval:
     echo "=== markdown lint (hard wraps, forced breaks, glued blocks, table shape)"
     nix eval --impure --raw -f common/check-markdown.nix
     # The gatus endpoint guard is a module assertion in
-    # machines/services1/services/monitoring.nix, so `check`'s `nix flake check` step
-    # already runs it: every https *.int endpoint in common/monitoring-endpoints.nix
-    # must be a vhost services1 serves.  Worth naming here because the guard now
-    # lives on a different machine from gatus itself, so it is easy to forget which
-    # eval catches a drift.
+    # machines/gw/gatus.nix now that the checks run on the front door, so `check`'s
+    # `nix flake check` step already runs it: every https *.int endpoint in
+    # common/monitoring-endpoints.nix must be a vhost the door serves.  Worth naming
+    # here because the guard lives on the machine that dials the names, and `just check`
+    # skips the flake step on gw — on the router the assertion is reached by the deploy
+    # that evaluates gw, not by the gate you can always run.
     # The voice assistant's device boundary: no host, URL, vendor name or child process in
     # the turn logic, and the adapters still there to own those facts instead.  This is what
     # keeps "a new microphone is a new driver, not a refactor" true after the next person

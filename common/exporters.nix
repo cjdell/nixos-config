@@ -8,8 +8,9 @@
 # they bind 0.0.0.0 — a scrape from another box cannot reach a loopback bind.
 #
 # What the move costs: since 2026-10-17 the scraper and services1's own exporters
-# live on the same box, so a dead services1 stops reporting itself (see
-# machines/services1/services/gatus.nix for the trade-off).
+# live on the same box, so a dead services1 stops reporting itself.  gatus does not
+# share that blindness any more — it moved to the front door (`machines/gw/gatus.nix`)
+# on 2026-12-15 — but Prometheus still does, and Prometheus has no receiver.
 #
 # Exporters bind 0.0.0.0 by default, which is what makes cross-machine scraping
 # possible — the scrape targets in machines/services1/services/observability.nix

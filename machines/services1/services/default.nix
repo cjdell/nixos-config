@@ -34,10 +34,10 @@
     ./door-entry-management-system.nix
     ./filestore.nix
     ./frigate.nix
-    # Gatus — the endpoint checks and the Slack alerting.  Moved here from
-    # machines/services2/gatus.nix on 2026-10-17; the endpoint list is data in
-    # common/monitoring-endpoints.nix and the vhost is ./monitoring.nix.
-    ./gatus.nix
+    # Gatus is not here any more: the endpoint checks and the Slack alerting moved to the
+    # front door (`machines/gw/gatus.nix`) on 2026-12-15, which is the first time any of
+    # this box's services are checked by a process that is not on it.  The list itself is
+    # data in common/monitoring-endpoints.nix.
     ./gocardless-dashboard.nix
     # Moved off `apps1` here on 2026-11-16; `10.3.1.30:8123` now forwards to it and
     # logs whoever still dials the old address. Read its header before touching the
@@ -50,11 +50,10 @@
     ./librespeed.nix
     ./matrix.nix
     ./mattermost.nix
-    # The observability vhosts + the gatus drift guard.  The apps themselves are
-    # ./gatus.nix and ./observability.nix — since 2026-10-17 both the apps and the
-    # vhosts are on this box (services2 keeps only strata), so the vhosts proxy to
-    # a loopback bind.  The dashboards are ./monitoring-dashboards.nix, pulled in
-    # by ./observability.nix rather than from this list.
+    # The observability vhosts for Prometheus and Grafana, both of which run on this box
+    # (./observability.nix), so these proxy to a loopback bind.  gatus's vhost went with
+    # gatus.  The dashboards are ./monitoring-dashboards.nix, pulled in by
+    # ./observability.nix rather than from this list.
     ./monitoring.nix
     ./mqtt.nix
     # The nightly investigator: the facts a query cannot answer, read from this box's exporters, the

@@ -614,7 +614,11 @@ in {
       upstream = "origin";
     };
     "gatus.int.leighhack.org" = {
-      upstream = "origin";
+      # The status page is served by this box: gatus itself moved here on 2026-12-15
+      # (`machines/gw/gatus.nix`), so the door proxies to the checker's own loopback bind
+      # rather than across the LAN.  It is a row and not a `page` because the UI is the
+      # binary's, not a generated file.
+      upstream = "http://127.0.0.1:8999";
     };
     "grafana.int.leighhack.org" = {
       upstream = "origin";

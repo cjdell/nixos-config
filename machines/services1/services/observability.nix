@@ -9,12 +9,11 @@
 # here; the names are rows in `common/front-door.nix` and the origin vhosts live in
 # ./monitoring.nix.  `gw` terminates TLS, not this box.
 #
-# What that costs is the one check that used to be worth having: gatus and
-# Prometheus now run on the box they watch, so a dead services1 goes down with
-# its own monitor and reports nothing.  What still works from here is everything
-# that measures the *other* boxes — the exporters, the scrape of services2 and
-# aibox, and gatus's ping of 10.3.1.21 — and services2's own status dashboard,
-# which is the thing that keeps running while strata is thrashing.
+# What that still costs is the one check that used to be worth having: Prometheus runs
+# on the box it watches, so a dead services1 goes down with its own dashboards and
+# nothing here notices.  gatus no longer has that blind spot — it moved to the front door
+# on 2026-12-15 (`machines/gw/gatus.nix`) and pings this box from outside — but the scrape
+# rows in this file are still services1's own, and they have no receiver.
 #
 # Dashboards are declarative: see ./monitoring-dashboards.nix; edit there and
 # `just switch` on services1.

@@ -116,6 +116,12 @@
     # ./conntrack-reader.nix defines, so it is imported after it for the reader's
     # sake rather than for the module system's.
     ./lease-reader.nix
+    # The status board: every endpoint the network is expected to answer, checked once a
+    # minute, with the Slack alerting. It moved here from services1 on 2026-12-15 because
+    # this box is the door every `*.int` name on the board is dialled at — the header is the
+    # decision, its costs and the harness for measuring a condition without touching the
+    # running instance.
+    ./gatus.nix
     ./openvpn.nix
     ./sops.nix
     ./uplink.nix
