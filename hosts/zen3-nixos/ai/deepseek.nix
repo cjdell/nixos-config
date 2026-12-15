@@ -86,7 +86,9 @@ let
   # The five IQ2_XS shards + the Engram set the pack indexes (the "-of-00006"
   # name is an artifact: the repository ships five).  The mmproj is deliberately
   # NOT here and NOT in the pack: Maya needs `vision_pack.py`'s folder for
-  # pictures, not llama.cpp's mmproj, so this lane is text-only (--vision off).
+  # pictures, not llama.cpp's mmproj.  vision_pack.py built the tower into
+  # /models-nvme/vision/ and pack_gguf.py indexed it into the pack; the engine
+  # borrows the 0.97 GiB tower only while a picture is read (--vision on).
   weightFiles = [
     "${models}/DeepSeek-V4.1-Flash-1017-GSQ-RCO-IQ2_XS-00001-of-00006.gguf"
     "${models}/DeepSeek-V4.1-Flash-1017-GSQ-RCO-IQ2_XS-00002-of-00006.gguf"
@@ -126,7 +128,7 @@ let
         "--dspark"
         dspark
         "--vision"
-        "off"
+        "on"
       ];
       allowed_hosts = [
         "strata.ai.chrisdell.info"
