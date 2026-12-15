@@ -146,7 +146,7 @@
     "Network Switches" = ":twisted_rightwards_arrows: Network Switches";
   };
   # Every group the board actually uses, sorted for comparison.
-  boardGroups = lib.sort builtins.compare (
+  boardGroups = lib.sort (a: b: a < b) (
     lib.unique (map (e: e.group or "") (builtins.filter (e: (e.group or "") != "") ENDPOINTS.list))
   );
 
@@ -178,7 +178,7 @@ in {
       '';
     }
     {
-      assertion = boardGroups == lib.sort builtins.compare (lib.attrNames groupTitles);
+      assertion = boardGroups == lib.sort (a: b: a < b) (lib.attrNames groupTitles);
       message = ''
         gatus: the Slack attachment titles and the board's groups have drifted.
 
