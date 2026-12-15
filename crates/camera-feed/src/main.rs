@@ -20,12 +20,14 @@
 //! is the run book for this binary.
 
 mod chain;
+mod dedupe;
 mod frigate;
 mod health;
 mod mqtt;
 mod slack;
 
-use chain::{Chain, Deduper, SharedChain};
+use chain::{Chain, SharedChain};
+use dedupe::Deduper;
 use common_service as svc;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -254,6 +256,14 @@ fn main() {
             if dedup.seen_event(&d.id) {
                 continue;
             }
+            // Recorded here, once per event id, whichever path delivered it. This is what the
+            // "detections" link measures: an event the feed saw, even if cooldown chose not to post
+            // it. Recording only MQTT deliveries made an API-recovered detection invisible to the
+            // gap check, so a quiet subscription read as a dead one forever.
+            post_chain
+                .lock()
+                .unwrap()
+                .note_event(&d.id, &d.camera, &d.label, d.start_time, &d.via);
             if dedup.cooled(&d.camera, &d.label, cooldown) {
                 println!(
                     "cooldown: {} on {} within {} s, not posting",
@@ -275,9 +285,9 @@ fn main() {
                 common_ctime::epoch_date(d.start_time as u64)
             );
             if d.via == "api" {
-                // It reached the channel through the reconciliation pass, not the subscription: the
-                // gap the "detections" link is about, made visible as a count.
-                post_chain.lock().unwrap().note_recovered(1);
+                // It reached the channel through the reconciliation pass, not the subscription. The
+                // count is taken in `note_event` above; this line is only the visible trace.
+                println!("recovered {} on {} via the API", d.label, d.camera);
             }
 
             // Two pictures per detection: the whole frame with the box drawn on it, then the crop

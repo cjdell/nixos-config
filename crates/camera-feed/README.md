@@ -50,6 +50,12 @@ curl -s http://127.0.0.1:8101/metrics     # Prometheus text
 
 There are seven links, not five. `slack` answers "can this bot reach Slack and did a message land"; `attachment` answers "did the **picture** land", counted from `attached` and `attach_failed`. They are separate because on 2026-12-12 the first was true and the second was false, and a monitor that only asked the first one reported a working feed. And a detection now carries two pictures — the full frame and the crop — so `attachment` ("a picture arrived") is not the same claim as `full frame` ("the frame the channel is for arrived"); both can be true of a message that has a thumbnail in it.
 
+**`broken` is present tense.** A link is broken when its *streak* of consecutive failed attempts is non-zero, not when its lifetime failure counter is. On 2026-12-14 one upload to `files.slack.com` failed at 18:44 and `full_missing_other > 0` held `/health` at 503 for the rest of the process's life, gatus paging every minute on a feed that had posted 76 flawless frames since. The totals are still printed in the detail — they are facts — but they cannot set the state. `docs/camera-slack-feed.md` owns the whole story.
+
+Uploads are retried: three attempts, 2 s and 4 s apart, and only when the request never got an answer (transport error, 5xx, 429). A Slack that says `invalid_arguments` is refused on the first try.
+
+`detections` counts an event **once per id, from whichever path delivered it**. The reconciliation pass is a safety net, not a rival: an event that arrived over the API and was posted is an event the feed got. Recording only MQTT deliveries made every API recovery look like a missing one, and once the subscription went quiet the gap check read Frigate's newest event against "nothing, ever" and held the link broken while the channel filled with pictures.
+
 ## Reading it without the binary
 
 The heartbeat is retained, so a `mosquitto_sub` on the box is a readable answer at any moment:
@@ -61,7 +67,7 @@ sudo podman exec mqtt mosquitto_sub -t 'camera-feed/heartbeat' -C 1
 ## Tests
 
 ```bash
-cargo test -p camera-feed      # 23 tests: payload parsing, verdict rules, dedupe, cooldown, the window, the health socket, the channel-id cache
+cargo test -p camera-feed      # 33 tests: payload parsing, verdict rules, dedupe, cooldown, the window, the health socket, the channel-id cache, which failures are worth retrying, and that a recovered detection is not a gap
 ```
 
-The verdict rules are the part worth testing, because they are the part a reader can disagree with: `frigate_has_a_recent_event_we_never_received` is the failure this crate was written for, and `an_event_outside_the_window_is_not_evidence_of_a_gap` is the false positive that rule would produce if it were written naively.
+The verdict rules are the part worth testing, because they are the part a reader can disagree with: `frigate_has_a_recent_event_we_never_received` is the failure this crate was written for, `an_event_outside_the_window_is_not_evidence_of_a_gap` is the false positive that rule would produce if it were written naively, and `a_transient_full_frame_failure_recovers_on_the_next_detection` is the latch that paged for six hours on 2026-12-14.

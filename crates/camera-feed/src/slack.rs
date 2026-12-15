@@ -45,6 +45,10 @@ use std::time::Duration;
 
 const SLACK_API: &str = "https://slack.com/api";
 
+/// How many times a file upload is attempted before the detection is posted without it. See
+/// [`Slack::upload_file`] for why the number is three and not one.
+const UPLOAD_ATTEMPTS: u32 = 3;
+
 /// A discovered channel id is worth keeping: the id is learned from a post (see [`post_text`]), so a
 /// process that forgets it makes the *first* detection after every restart text-only. A file is the
 /// whole of the persistence.
@@ -230,7 +234,37 @@ impl Slack {
 
     /// Upload one file and return its id. Split out because a detection is now two files in one
     /// message, and the step that can fail is this one, per file.
+    ///
+    /// Retried, with a short backoff. On 2026-12-14 a detection lost its full frame to one
+    /// `error sending request` against `files.slack.com` — the CDN answered in 50 ms a minute
+    /// later, so the loss was a blip and the feed had no way to ask again. Three attempts, 2 s and
+    /// 4 s apart: bounded, so a Slack that is genuinely down fails in a few seconds rather than
+    /// hanging the post thread. The `upload_url` is re-requested on every attempt because the one
+    /// that failed is not guaranteed to be reusable.
     fn upload_file(&self, filename: &str, bytes: &[u8]) -> Result<String, String> {
+        let mut last = String::new();
+        for attempt in 0..UPLOAD_ATTEMPTS {
+            match self.upload_once(filename, bytes) {
+                Ok(id) => return Ok(id),
+                Err(e) => {
+                    if !is_transient(&e) {
+                        return Err(e);
+                    }
+                    last = e;
+                    if attempt + 1 < UPLOAD_ATTEMPTS {
+                        println!(
+                            "upload of {filename} failed (attempt {} of {UPLOAD_ATTEMPTS}): {last}; retrying",
+                            attempt + 1
+                        );
+                        std::thread::sleep(Duration::from_secs(2 + 2 * attempt as u64));
+                    }
+                }
+            }
+        }
+        Err(format!("{last} (after {UPLOAD_ATTEMPTS} attempts)"))
+    }
+
+    fn upload_once(&self, filename: &str, bytes: &[u8]) -> Result<String, String> {
         let u = self.post_form(
             "files.getUploadURLExternal",
             &[
@@ -402,9 +436,45 @@ fn json_or_error(path: &str, resp: rw::Response) -> Result<j::Json, String> {
     j::parse(&body).map_err(|e| format!("{path}: response was not JSON ({e})"))
 }
 
+/// A failure worth trying again is one where the request never got an answer: a transport error or
+/// a 5xx from Slack or its CDN. `invalid_arguments`, `channel_not_found` and a 4xx are the feed
+/// being wrong, and repeating them three times buys nothing but a slower feed and three orphaned
+/// uploads.
+fn is_transient(error: &str) -> bool {
+    if error.contains("error sending request")
+        || error.contains("connection reset")
+        || error.contains("timed out")
+        || error.contains("timeout")
+    {
+        return true;
+    }
+    // "upload to files.slack.com: HTTP 503" — a 5xx is the other side being briefly unavailable.
+    match error.find("HTTP ") {
+        Some(i) => {
+            let code = &error[i + 5..];
+            code.starts_with('5') || code.starts_with("429")
+        }
+        None => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_blip_is_worth_retrying_and_a_refusal_is_not() {
+        // The 2026-12-14 lost frame was a transport error against files.slack.com; the failures
+        // that must not be retried are Slack telling the feed it is wrong.
+        assert!(is_transient("upload to files.slack.com: error sending request for url (https://files.slack.com/upload/v1/xyz)"));
+        assert!(is_transient("files.slack.com: reading response: timed out"));
+        assert!(is_transient("upload to files.slack.com: HTTP 503"));
+        assert!(is_transient("upload to files.slack.com: HTTP 429"));
+        assert!(!is_transient("getUploadURLExternal: invalid_arguments"));
+        assert!(!is_transient("files.completeUploadExternal: channel_not_found"));
+        assert!(!is_transient("upload to files.slack.com: HTTP 400"));
+        assert!(!is_transient("upload rejected by files.slack.com: Bad Request"));
+    }
 
     #[test]
     fn a_non_ok_slack_response_is_an_error_not_a_success() {

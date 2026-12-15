@@ -134,13 +134,11 @@ fn handle_publish(
         return;
     }
     if let Some(mut d) = crate::frigate::from_mqtt(payload) {
-        // Noting the event *here* is what the "detections" link measures: the subscription delivered
-        // it. The poster thread is where it is deduped and posted.
+        // The detection is handed to the queue; the poster thread is where it is recorded, because
+        // that is where dedupe decides whether it is a detection the feed has actually seen. Noting
+        // it here counted an event that the reconciliation pass had already posted as "received over
+        // MQTT", which is the wrong answer to the question the detections link asks.
         d.via = "mqtt".into();
-        chain
-            .lock()
-            .unwrap()
-            .note_event(&d.id, &d.camera, &d.label, d.start_time);
         let _ = tx.send(d);
     }
 }
@@ -216,9 +214,14 @@ mod tests {
             &chain,
             &tx,
         );
-        assert_eq!(chain.lock().unwrap().events_seen, 1);
+        // Not counted here on purpose. The subscription delivers; the poster thread is where an
+        // event is deduped and recorded, so "received" means "this feed has this detection", not
+        // "a message arrived on the topic". Counting at delivery made a detection the
+        // reconciliation pass had already posted look like one the subscription got.
+        assert_eq!(chain.lock().unwrap().events_seen, 0);
         let d = rx.recv().unwrap();
         assert_eq!(d.camera, "rack_corridor");
+        assert_eq!(d.via, "mqtt");
     }
 
     #[test]

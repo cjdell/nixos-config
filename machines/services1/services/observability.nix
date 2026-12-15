@@ -182,11 +182,16 @@
               }
               {
                 alert = "CameraFeedFullFrameMissing";
-                expr = "camera_feed_full_frame_failures_total > 0";
-                for = "15m";
+                # A **rate**, not a lifetime total. `camera_feed_full_frame_failures_total > 0` is
+                # true forever after the first blip: on 2026-12-14 one upload to files.slack.com
+                # failed at 18:44 and this rule would have pageed for the remainder of the process's
+                # life, alongside gatus doing the same on `/health`. A detection that failed and
+                # whose successor succeeded is not a missing frame.
+                expr = "increase(camera_feed_full_frame_failures_total[15m]) >= 2";
+                for = "10m";
                 labels.severity = "warning";
                 annotations.summary = "The camera feed is posting detections without the annotated full frame";
-                annotations.description = "Frigate was asked for the whole frame and did not answer, or Slack refused the upload. `just camera-feed-links` shows the full-frame line; the journal has the URL that failed. Events Frigate has no snapshot for are counted separately and do not fire this.";
+                annotations.description = "Two or more full frames failed to reach the channel in the last 15 minutes. `just camera-feed-links` shows the full-frame line and how many are in a row; the journal has the URL that failed. Events Frigate has no snapshot for are counted separately and do not fire this. The upload is retried three times before a frame is counted as lost, so this means the retries failed too.";
               }
               {
                 alert = "CameraFeedPicturesNotArriving";

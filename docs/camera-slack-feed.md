@@ -100,6 +100,41 @@ thumbnail.jpg               4557 bytes   175x175, Frigate's stored crop, no box
 
 **The recovery was measured, not assumed.** Stopping `podman-mqtt.service` for 20 seconds made `/health` answer **503** with `mqtt broker` and `frigate publisher` both broken; starting it again brought the answer back to 200 with the *same process* — `camera-feed` never restarted, `connects` went from 1 to 2, and the subscription re-established itself. The retained heartbeat is what proves the second part: 30 published, 31 received, the extra one being the heartbeat the broker held for it across the gap.
 
+## The alert of 2026-12-14: a verdict that is a tally is not a verdict
+
+Six hours after the feed went live, gatus started paging on `Camera feed (Frigate to Slack)` — "failed 3 time(s) in a row" — and the status page stayed red. The feed was not broken. It had posted 76 detections with both pictures; the reason `/health` answered 503 was that it had, once, at 18:44:08, failed to upload one file to `files.slack.com`:
+
+```text
+Dec 14 18:44:08 camera-feed: partial attachment: frigate-cam8-1797273842.141856-qjq650-full.jpg: upload to files.slack.com: error sending request for url (https://files.slack.com/upload/v1/…)
+Dec 14 18:44:08 camera-feed: posted person on cam8 (1797273842.141856-qjq650) with 1 of 2 pictures (1 missing)
+```
+
+Prometheus shows the flip and the forever after it:
+
+```text
+18:43:20  camera_feed_broken_links  0
+18:44:20  camera_feed_broken_links  1     ← and every scrape from then on
+```
+
+The rule that produced it was `state: broken if full_missing_other > 0`. `full_missing_other` is a **lifetime** counter: it goes up and never comes down, so the link became broken permanently — for the remaining life of the process — because of a single network blip that the very next detection proved was not a fault. Same rule, same bug, on the two links above it: `post_failed > 0` and `attach_failed > 0`.
+
+This is the exact shape the crate exists to prevent, applied to itself. "A link is broken" is a claim about **now**. A counter is a claim about **the whole run**. Gatus does not care about the difference, and neither did the code.
+
+**The fix is a streak, not a total.** Every link that can fail now carries `*_streak`: how many attempts in a row have failed, most recent first. A success zeroes it. `broken` means the streak is non-zero — the last thing this process tried is failing — and the lifetime totals stay in the detail, because they are facts worth reading during an incident. `full_missing_frigate` (the event had no snapshot at all) touches neither: it is a fact about an event, not about the feed.
+
+Two consequences of that decision, both deliberate:
+
+- **A transient failure still shows up, once.** The detection that lost its frame makes `/health` 503 until the next detection lands. That is the honest reading: the link is not known to work. It self-clears in the normal course of the evening, which is what an alert should do.
+- **The Prometheus rule had to change too.** `camera_feed_full_frame_failures_total > 0` for 15 minutes is the same bug in an alert file: it is true forever after the first blip. It is now `increase(camera_feed_full_frame_failures_total[15m]) >= 2` — two failures inside the window, so a single blip that the next detection recovers from does not page, and a run of them does.
+
+**And the upload is retried.** A frame lost to one `error sending request` is a frame the feed could have got. `upload_file` now tries three times, 2 s and 4 s apart, and retries only when the request never got an answer — a transport error, a 5xx, a 429. `invalid_arguments` and `channel_not_found` return immediately: repeating a refusal three times buys nothing but a slower feed and three orphaned uploads, each of which Slack has already accepted and will never post.
+
+**The second bug that day was the same bug in a different link.** After the streak fix shipped, `/health` still answered 503, now on `detections`. Its gap check compares Frigate's newest event in the reconciliation window against `last_event_time` — and `last_event_time` was only ever written by the MQTT handler. Every detection the reconciliation pass recovered was posted to the channel and never recorded as received, so after the subscription went quiet the comparison read `newest_api - 0`: an unmeasurably huge gap, forever, while the channel filled with pictures. The link was measuring *which path delivered a detection*, and reporting it as *whether any delivery happened*.
+
+Recorded once per event id in the poster thread, after dedupe, whichever path brought it: that is the moment the feed demonstrably has the detection. `via` is kept as a counter and a log line, because "the subscription stopped delivering and the API pass is covering for it" is a useful thing to see — it is just not a failure. A gap is only a gap when **neither** path has the event.
+
+Measured afterwards: the two upload failures that day were the only two in 82 detections, `files.slack.com` answered a plain `GET` in 50–80 ms immediately afterwards, and `camera_feed_full_frame_failures_total` has not moved since. The alert cleared as soon as the verdict stopped latching.
+
 ## Slack upload: the sequence, and the three traps
 
 `files.upload` is dead — it answers `{"ok":false,"error":"method_deprecated"}` — and `files.upload_v2` does not exist (404, measured from this box). The working sequence, proven against this workspace on 2026-12-13:
@@ -143,7 +178,7 @@ curl -s http://127.0.0.1:8101/metrics     # Prometheus, scraped by job `camera-f
 
 `common/monitoring-endpoints.nix` checks `/health` every 60 s, so a 503 pages in Slack the way every other outage here does.
 
-The same numbers reach Grafana and Prometheus. `machines/services1/services/observability.nix` scrapes job `camera-feed` on 8101 every 60 s; `machines/services1/services/monitoring-dashboards.nix` has a "Cameras · the Frigate to Slack feed" board at `grafana.int.leighhack.org/d/cameras` with the chain gauge, the broken-link count, detections seen, pictures attached, posts-without-a-picture, and a broker-reconnect line. The rules file carries two alerts: `CameraFeedChainBroken` on `camera_feed_broken_links > 0` for 5 minutes, and `CameraFeedPicturesNotArriving` on `camera_feed_posts_total > 5 and camera_feed_attachments_total == 0` for 30 minutes — the 2026-12-12 shape, stated as an expression.
+The same numbers reach Grafana and Prometheus. `machines/services1/services/observability.nix` scrapes job `camera-feed` on 8101 every 60 s; `machines/services1/services/monitoring-dashboards.nix` has a "Cameras · the Frigate to Slack feed" board at `grafana.int.leighhack.org/d/cameras` with the chain gauge, the broken-link count, detections seen, pictures attached, posts-without-a-picture, and a broker-reconnect line. The rules file carries the alerts: `CameraFeedChainBroken` on `camera_feed_broken_links > 0` for 5 minutes, `CameraFeedPicturesNotArriving` on `camera_feed_posts_total > 5 and camera_feed_attachments_total == 0` for 30 minutes — the 2026-12-12 shape, stated as an expression — and `CameraFeedFullFrameMissing` on `increase(camera_feed_full_frame_failures_total[15m]) >= 2`, a rate rather than a total for the reason in the section above.
 
 **Why the alert is on `camera_feed_broken_links` and not `camera_feed_chain_ok`.** `chain_ok` is 1 only when the verdict is `ok`, so it is 0 on a quiet day when nothing has been detected — an empty building is `idle`, not a fault. Alerting on it would page every night. `broken_links` counts links whose verdict is actually `broken`, which is the only state that means something is wrong. Both are exported; the rule uses the second.
 
