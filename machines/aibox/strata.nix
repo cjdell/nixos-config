@@ -167,6 +167,11 @@
   # it only with a measurement behind it.
   context = 262144;
 
+  # `--kv` for the serve argv: `int8` is the engine's own advice ("same quality as
+  # fp16, faster prompt reading") and the fit table's 2.9 GiB line; `fp16` doubles
+  # that line to ~5.8 GiB and is the A/B upstream's #8438 benchmark (a discrete
+  # gfx1030, Qwen4) reported as beating int8 on decode. Measured through the door
+  # on the 0.1.80 engine 2026-12-15: see ./STRATA.md; the boot config stays int8.
   # The key clients must present on /v1/* (`Authorization: Bearer <key>`, or
   # `x-api-key`; serve/server.py _authorized).  Upstream's startup warning for not
   # having one is "WARNING: no API key - anyone on your network can use this model",
@@ -207,7 +212,7 @@
         "--max-ctx"
         (toString context)
         "--kv"
-        "int8"
+        cfg.kvType
       ];
       cwd = "/var/lib/strata";
       # The serve layer's default tokenizer path is `<engine pkg>/share/strata/pack/full/tokenizer`,
@@ -317,6 +322,12 @@ in {
   options = {
     services.strata = {
       enable = lib.mkEnableOption "Strata (Qwen4-35B-A3B, strata-q4-lite) on aibox's Radeon iGPU";
+
+      kvType = lib.mkOption {
+        type = lib.types.enum ["int8" "fp16"];
+        default = "int8";
+        description = "The --kv argument passed to the strata-q4-lite serve layer.";
+      };
 
       displaceLlamaServer = lib.mkOption {
         type = lib.types.bool;
