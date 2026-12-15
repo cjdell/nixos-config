@@ -1,4 +1,4 @@
-# Monster — bringing the VMs back after a power cut (verified 2026-09-30)
+# Monster — bringing the VMs back after a power cut (verified 2026-09-30; NAS-ordering drop-in and HA self-heal timer added 2026-12-15)
 
 Moved out of `AGENTS.md` on 2026-10-08; the short version and the landmines stay there. Read this before touching a stopped VM.
 
@@ -13,7 +13,7 @@ systemd-analyze blame | head  # host boot: ~44 s, of which pve-guests ~8 s on NF
 ```
 
 1. **Wait for the NAS export.** `pvesm status` / `mount | grep nas2-nfs` must show it online. NAS = `nas2` (10.3.1.6). `leigh-admin@10.3.1.6` is keyed with the machine-hop-key and has **passwordless sudo** (since 2026-10-13, as the middleware user record `sudo_commands_nopasswd`, not a hand edit — see the NAS entry in docs/nas-and-borg.md), so `zpool status` and SMART work from the shell. Its shell is zsh: never `echo ===` (zsh reads `===` as command expansion).
-2. **Clear HA error state — disable, *wait*, then start.** Doing both back to back in one loop races: the start is rejected with `service 'vm:127' in error state, must be disabled and fixed first`.
+2. **Clear HA error state — disable, *wait*, then start.** Since 2026-12-15 `pve-ha-lrm` is ordered after the NAS mount and the `monster-ha-heal` timer runs this same disable → wait → start sequence every 10 minutes for anything still parked in `error`, so after a power cut the VMs should mostly recover by themselves; this manual sequence is the fallback when they do not. Doing disable and start back to back in one loop races: the start is rejected with `service 'vm:127' in error state, must be disabled and fixed first`.
 
    ```bash
    for i in 108 109 127 128; do ha-manager set vm:$i --state disabled; done

@@ -16,18 +16,27 @@ Handy commands: `qm list`, `qm config <vmid>`, `qm start <vmid>`, `ha-manager st
 
 Storage `nas2-nfs` = `10.3.1.6:/mnt/sas-10k/proxmox-monster-ds1`, mounted at `/mnt/pve/nas2-nfs`. (`nas1-nfs` → 10.3.1.5 is disabled; `nas1` does not answer ping.)
 
-**If the NAS is still booting after a power cut, every VM start fails with `TASK ERROR: storage 'nas2-nfs' is not online`** — visible in `ha-manager status` as `service vm:<id> (monster1, error)` and in `/var/log/pve/tasks/active`. The fix is to wait for the export and retry. Check `pvesm status` / `mount | grep nas2-nfs` before blaming the VMs, and do **not** treat the failed start tasks as a VM-level fault. All VM disks are `cache=direct` qcow2s on this mount, so boots take many minutes even when nothing is wrong (measurements and the full reasoning are in the runbook).
+**If the NAS is still booting after a power cut, every VM start fails with `TASK ERROR: storage 'nas2-nfs' is not online`** — visible in `ha-manager status` as `service vm:<id> (monster1, error)` and in `/var/log/pve/tasks/active`. The fix is to wait for the export and retry. Since 2026-12-15 the host itself mitigates this race: `pve-ha-lrm` waits for the NAS mount and a self-heal timer clears parked error states — see [The NAS boot race](#the-nas-boot-race--mitigated-on-the-host-2026-12-15). Check `pvesm status` / `mount | grep nas2-nfs` before blaming the VMs, and do **not** treat the failed start tasks as a VM-level fault. All VM disks are `cache=direct` qcow2s on this mount, so boots take many minutes even when nothing is wrong (measurements and the full reasoning are in the runbook).
 
 ## The VM inventory
 
 | VMID | Name | HA-managed | `onboot` |
 | --- | --- | --- | --- |
-| 107 | mx1 | no | 1 |
-| 108 | authentik | **yes** | 1 |
+| 107 | mx1 | no | 0 — retired 2026-12-15, `qm stop` + `onboot: 0` |
+| 108 | authentik | **yes** — parked `stopped`, must stay stopped | 0 |
 | 109 | apps1 | **yes** | 1 |
 | 127 | web1 | **yes** | 1 |
-| 128 | mercury | **yes** | 1 |
+| 128 | mercury | **yes** — parked `stopped` since the 2026-11-16 PBX move | 1 |
 | 132 | Terraria | no | 1 |
+
+## The NAS boot race — mitigated on the host (2026-12-15)
+
+All VM disks are qcow2s on `nas2-nfs`, and `pve-ha-lrm` used to start guests the moment it came up, before systemd had mounted that export. Every start then failed with `storage 'nas2-nfs' is not online`; after `max_restart` attempts (5, or 3 on VM 128) HA parked each service in `error` — silently, and the park **survives reboots**: the next boot's journal says only `service vm:109 is in an error state and needs manual intervention` and nothing retries (measured 2026-12-15: 3,491 `not online` journal lines, an error park from the 2026-12-12 boot still unhealed when the host booted on 2026-12-15). Two host-local fixes, neither from this flake:
+
+1. **Ordering** — `/etc/systemd/system/pve-ha-lrm.service.d/nas-first.conf` puts `pve-ha-lrm` `After=mnt-pve-nas2\x2dnfs.mount` and adds an `ExecStartPre` that waits up to 10 minutes for the mountpoint (with `Restart=on-failure`/`RestartSec=30`, so the daemon retries rather than staying dead if the NAS never answers).
+2. **Self-heal** — `monster-ha-heal.timer` / `/usr/local/sbin/monster-ha-heal` run every 10 minutes: if `pvesm status` says `nas2-nfs` is active and any HA service sits in `error`, it runs the runbook sequence (disable → wait → start). Services parked as `stopped` (108 authentik, 128 mercury) are never touched, and the script does nothing while the storage is offline.
+
+**Re-verify after the next power cut:** `journalctl -u pve-ha-lrm --since "$(uptime -s 2>/dev/null || echo today)" | grep -c "not online"` should be 0, `ha-manager status` should show no `error`, and `systemctl status monster-ha-heal.timer` should be active.
 
 **That table is the configuration, not the state, and on 2026-11-16 the two had drifted completely.** Measured (`qm list`, `ha-manager status`, and the last write to each VM's own qcow2): only **109 `apps1`** and **127 `web1`** were running. 108 `authentik` is correctly stopped since the 2026-10-28 cutover (HA `stopped`, `onboot: 0`, and it must stay stopped — see `common/dns-records.nix`'s note). 128 `mercury` was in HA `error` (below). 107 `mx1` and 132 `Terraria` had not written to disk since 2026-10-07; 125 `unifi` since 2026-06-01, superseded by `machines/services1/services/unifi-os-server.nix`; and **every lab VM on the host had last written between 2023-10 and 2025-04**. There are **no backup jobs and no snapshots** on this host — `/etc/pve/jobs.cfg` is empty, `/mnt/pve/nas2-nfs/dump/` is empty — so a qcow2 on `nas2-nfs` is the only copy of anything. Read ["Decommissioning"](#decommissioning-what-is-actually-used-measured-2026-11-16) before assuming a VM in that table is a VM somebody is using.
 
@@ -39,7 +48,7 @@ Why it needed this write-up: **it had been down for ten days and nobody knew.** 
 
 ## Decommissioning: what is actually used (measured 2026-11-16)
 
-Asked and answered once, so it is not re-derived per VM. Short version: **`web1` (VM 127, 10.3.1.39) is the only thing on this host with real traffic** — it answers the three public front-door rows `webhooks.leighhack.org` (a webhook receiver: 1.79 GB in / 31 MB out over 10.3 days, ~420 inbound connections/day), `web-test.leighhack.org` (per-branch previews of the hackspace website) and `retro.leighhack.org` (a Hugo copy of the site; the canonical `www.leighhack.org` is on GitHub Pages). `apps1` (VM 109) has three front-doored origins and its own Prometheus, and almost nothing dials it — a 120-second SYN capture found only gatus health checks and Home Assistant's IPP poll; its Grafana had zero requests in 24 h and its Prometheus had 10 of 34 targets up and no alert rules. `mx1` being off has already broken mail from `apps1` (its `relayhost` is a name that no longer resolves). `unifi` is superseded. The rest is three years of dormant disk.
+Asked and answered once, so it is not re-derived per VM. Short version: **`web1` (VM 127, 10.3.1.39) is the only thing on this host with real traffic** — it answers the three public front-door rows `webhooks.leighhack.org` (a webhook receiver: 1.79 GB in / 31 MB out over 10.3 days, ~420 inbound connections/day), `web-test.leighhack.org` (per-branch previews of the hackspace website) and `retro.leighhack.org` (a Hugo copy of the site; the canonical `www.leighhack.org` is on GitHub Pages). `apps1` (VM 109) has three front-doored origins and its own Prometheus, and almost nothing dials it — a 120-second SYN capture found only gatus health checks and Home Assistant's IPP poll; its Grafana had zero requests in 24 h and its Prometheus had 10 of 34 targets up and no alert rules. `mx1` being off has already broken mail from `apps1` (its `relayhost` is a name that no longer resolves); `mx1` itself was formally retired on 2026-12-15 (`qm stop` + `onboot: 0`). The mail that actually matters — authentik's password-reset mail — never went through `mx1`: the worker on services1 dials `smtp-relay6.gmail.com:465` unauthenticated, because Google's SMTP relay trusts the network's IP and has no `AUTH` command (an `AUTH` attempt against it drops the connection). Verified by a relay test-send on 2026-12-15; `unifi` is superseded. The rest is three years of dormant disk.
 
 Two things that file `AGENTS.md` says and that matter here: monster1 is excluded from the fleet-shutdown list (`machines/gw/ups.nix`), and `docs/monster-powercut-runbook.md` is the procedure for bringing this host's VMs back — not for deciding which ones deserve to come back.
 
