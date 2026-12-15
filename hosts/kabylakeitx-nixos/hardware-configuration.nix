@@ -129,7 +129,11 @@
   };
 
   swapDevices = [
-    #    { device = "/dev/disk/by-uuid/6f808fe4-0c13-4cf2-85d1-1d5cec20ca82"; }
+    # The old swap partition's UUID died with the single-partition re-layout;
+    # the box then silently booted with zero swap (2026-12-15: a CUDA build
+    # with parallel nvcc froze it hard — no OOM-killer, no swap). Runtime
+    # `/swapfile` created with fallocate/mkswap/chmod 600; swapon at boot.
+    { device = "/swapfile"; }
   ];
 
   # Enables DHCP on each ethernet and wireless interface. In case of scripted networking
