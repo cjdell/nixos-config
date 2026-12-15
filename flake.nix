@@ -757,6 +757,14 @@
       # `hosts.nix` answers, `localPrefixes` is non-empty and both `addn-hosts` bodies
       # parse.  A malformed row would make a verdict *wrong* rather than the build fail,
       # which is the failure `common/check-census-rows.nix`'s header argues for refusing.
+      # AGENTS.md rules 8 and 21: no `builtins.getFlake` fed a path literal in any `*.nix` or
+      # `*.just` in the tree — a `path:` flake reference copies the whole 7.7 GB working tree
+      # into the store while holding the big lock, which is the exact cost measured on
+      # 2026-12-15 when one was typed by hand for an attribute that did not exist. The store-path
+      # escape hatch from `docs/nix-dev-workflow.md` matches none of the needles; the guard's
+      # header owns the receipt and what a green run does not prove (it cannot police a shell).
+      eval-hygiene = asCheck "eval-hygiene" (import ./common/check-eval-hygiene.nix);
+
       census-rows = asCheck "census-rows" (import ./common/check-census-rows.nix);
 
       # The Night Warden's rule table and action table as rendered from the tables: a rule that can

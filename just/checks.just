@@ -81,6 +81,13 @@ check-eval:
     # import as `machine-lists`.
     echo "=== machine lists (hosts.nix <-> the just whitelists, --servers, scrape rows, the hop)"
     nix eval --impure --raw -f common/check-machine-lists.nix
+    # AGENTS.md rules 8 and 21: no `builtins.getFlake` fed a path literal anywhere in the
+    # tree's `*.nix`/`*.just` — a `path:` flake reference copies the 7.7 GB working tree into
+    # the store while holding the big lock (the measured 2026-12-15 receipt, and the attribute
+    # it reached for did not even exist).  The guard's header states what it refuses, why
+    # comment lines are exempt, and what a green run does not prove: it cannot police a shell.
+    echo "=== eval hygiene (no builtins.getFlake of a path in committed tooling — rule 8)"
+    nix eval --impure --raw -f common/check-eval-hygiene.nix
     # The 802.15.4 radios: zigbee2mqtt's coordinator and a Thread border router are
     # two stacks that each get one dongle, and the kernel numbers USB serial ports in
     # plug order, so a reboot can make the Thread radio the Zigbee coordinator — with
