@@ -54,9 +54,20 @@
   # alerting/alert/alert.go) — yaml.v3 ignores unknown keys, so the
   # `condition: ALERT_COUNT == 2` this file used to carry was silently dead config
   # and the effective threshold was the default 3. Debouncing means the thresholds.
+  #
+  # What the message *says* is hard-coded: the Slack provider writes
+  # "An alert for *<name>* has been triggered/resolved …" and the ✅/❌ condition list
+  # itself, with no template (alerting/provider/slack/slack.go, v5.38.0 — the same
+  # on master). A caller controls exactly two fields: the attachment title, per group
+  # via `alerting.slack.overrides` (set in machines/gw/gatus.nix), and the alert
+  # description, which is appended after the sentence as a blockquote. The description
+  # used to be the word "down" — nothing the header had not already said — while the
+  # one fact the message never carried, *what is being dialled*, was nowhere in it.
+  # The helpers below put the dial itself in the description (`GET https://…`,
+  # `ping cam9.int.leighhack.org`, `tcp 10.3.1.20:1883`), so a page names the target
+  # and not just the row label.
   slackAlert = {
     type = "slack";
-    description = "down";
     failure-threshold = 3;
     success-threshold = 2;
     send-on-resolved = true;
@@ -130,7 +141,9 @@
         status
         ++ extraConditions
         ++ ["[RESPONSE_TIME] < 5000"];
-      alerts = [alert];
+      # The description is the dial (see the `slackAlert` comment): gatus's own
+      # sentence never contains the URL, and "down" said nothing.
+      alerts = [(alert // {description = "GET ${url}";})];
     }
     // (lib.optionalAttrs insecure {
       client."insecure-skip-verify" = true;
@@ -153,8 +166,10 @@
       icmp = {};
       interval = "60s";
       timeout = "10s";
-      conditions = ["[RESPONSE_TIME] < ${max}"];
-      alerts = [alert];
+      # `[CONNECTED] == true` is the half that can fail; the ceiling alone is the
+      # tautology measured above.
+      conditions = ["[CONNECTED] == true" "[RESPONSE_TIME] < ${max}"];
+      alerts = [(alert // {description = "ping ${url}";})];
     };
 
   # TCP port check. `url` is host:port (the tcp:// scheme is required for gatus to
@@ -172,8 +187,10 @@
       tcp = {};
       interval = "60s";
       timeout = "10s";
-      conditions = ["[RESPONSE_TIME] < 1000"];
-      alerts = [alert];
+      # The ceiling alone is the tautology measured above; `[CONNECTED] == true` is what
+      # actually says the port answered.
+      conditions = ["[CONNECTED] == true" "[RESPONSE_TIME] < 1000"];
+      alerts = [(alert // {description = "tcp ${url}";})];
     };
 
   # --- the grammar gatus accepts, asserted here rather than hoped for ----------
@@ -246,6 +263,26 @@
   # WHAT IT DOES NOT PROVE: that the *value* means anything to gatus, that the endpoint's URL
   # answers, or that `cards` is the substring worth pinning. It is a grammar check over the
   # vocabulary above, and the run-time facts stay in gatus's own log.
+  # MEASURED 2026-12-15 on gw, same binary and harness, on what each check reports when
+  # the *connection itself* fails:
+  #
+  #   tcp://127.0.0.1:9998  (nothing listening)  `[RESPONSE_TIME] < 1000`   **true**
+  #   tcp://127.0.0.1:8999  (gatus, open)        `[RESPONSE_TIME] > 0`      false — a LAN connect is 0 ms
+  #   tcp://…:9998                             `[CONNECTED] == true`      false
+  #   tcp://…:8999                             `[CONNECTED] == true`      true
+  #   tcp://<NXDOMAIN>:80                      `[CONNECTED] == true`      false
+  #   icmp://192.0.2.1    (no answer)           `[RESPONSE_TIME] < 1000`   false (it times out)
+  #   icmp://<NXDOMAIN>                        `[RESPONSE_TIME] < 1000`   **true** — RT 0
+  #   icmp://<NXDOMAIN>                        `[CONNECTED] == true`      false
+  #
+  # So `[RESPONSE_TIME] < N` written *alone* is not a liveness check: a refused TCP
+  # connection reports a response time that sails under the ceiling, which means every
+  # mkTcp row (NAS2's SSH, the MQTT broker) has been permanently green whatever the port
+  # did — the "measured from outside" claim in machines/gw/gatus.nix's header was only
+  # ever half true. A name that does not resolve reports 0 ms for ICMP too, so a camera
+  # whose dnsmasq entry vanished pages as healthy. `[CONNECTED] == true` is false in
+  # every failure shape above and true in every live one, so every ping and TCP row now
+  # carries it beside the ceiling.
   comparators = ["==" "!=" ">=" "<=" ">" "<"];
   goodCondition = c: let
     parts = lib.strings.splitString " " c;

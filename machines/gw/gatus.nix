@@ -33,6 +33,9 @@
 #      rows (`10.3.1.20:1883`, `:8443`, `:8101`, `:8472`) are dials of an address, not
 #      hairpins through the door, so they say something about that box alone.  This is
 #      the fix for the follow-up above; the ping of services1 joins the machine pings.
+#      (The TCP half only became true on 2026-12-15: the TCP rows' sole condition was a
+#      tautology that refused connections pass, so those two rows could never page — the
+#      measurement is in the grammar block of `common/monitoring-endpoints.nix`.)
 #   2. **the HTTP half of the board is now a mirror of the door.**  An `https://*.int`
 #      row is this nginx proxying onward, so a door failure turns every one of them
 #      red at once — which is the honest reading (nothing is reachable) but means the
@@ -70,6 +73,25 @@
 #   systemctl show gatus.service -p ExecStart -p EnvironmentFile --value
 #   curl -s -o /dev/null -w '%{http_code}\n' https://gatus.int.leighhack.org   # 200
 #   sudo journalctl -u gatus --since "-10 min" | tail -20                       # success= lines
+#
+# ## The Slack message: only two fields are ours
+#
+# The provider's prose is hard-coded in gatus (`alerting/provider/slack/slack.go`,
+# v5.38.0, unchanged on master): "An alert for *<name>* has been triggered/resolved
+# …", the ✅/❌ condition list, the colour. A caller controls exactly two fields — the
+# attachment **title**, per group via `alerting.slack.overrides`, and the alert
+# **description**, appended after the sentence as a blockquote. So the description in
+# `common/monitoring-endpoints.nix` names the dial itself (`GET https://…`,
+# `ping cam9.int.leighhack.org`, `tcp 10.3.1.20:1883`) instead of the word "down",
+# and every group on the board gets its own title here. The drift guard below refuses a
+# group with no title (pages under the generic header, untriageable) and a title with
+# no group (dead config — yaml.v3 ignores keys, and gatus's `Validate` only rejects
+# *duplicate* overrides).
+#
+# Measured on this box with the harness above, `webhook-url` pointed at
+# `http://127.0.0.1:9999` instead of Slack and `nc -l 127.0.0.1 9999` capturing the
+# POST: one endpoint `tcp://127.0.0.1:9998`, `group: Cameras`, `failure-threshold: 1`,
+# `interval: 1s` — the only way to read the message text without paging the channel.
 #
 # ## The bind
 #
@@ -113,6 +135,21 @@
     inherit lib;
   };
 
+  # Slack attachment title per board group. The prose of the message is fixed by the
+  # provider (see the header); this is the only field that can say *which part* of the
+  # network is talking, before the reader opens the row.
+  groupTitles = {
+    Infrastructure = ":construction: Infrastructure";
+    Inference = ":brain: Inference";
+    Cameras = ":camera: Cameras";
+    Fabrication = ":hammer_and_wrench: Fabrication";
+    "Network Switches" = ":twisted_rightwards_arrows: Network Switches";
+  };
+  # Every group the board actually uses, sorted for comparison.
+  boardGroups = lib.sort builtins.compare (
+    lib.unique (map (e: e.group or "") (builtins.filter (e: (e.group or "") != "") ENDPOINTS.list))
+  );
+
   # The drift guard, which used to sit on services1 because that is where the checks
   # ran.  It travels with the runner: every https `*.int` endpoint in the table is a
   # name this nginx serves (the door answers the whole of `common/int-dns.nix`, which
@@ -140,6 +177,16 @@ in {
         common/int-dns.nix and common/front-door.nix in the same commit — rule 14).
       '';
     }
+    {
+      assertion = boardGroups == lib.sort builtins.compare (lib.attrNames groupTitles);
+      message = ''
+        gatus: the Slack attachment titles and the board's groups have drifted.
+
+        Groups on the board: ${builtins.toJSON boardGroups}; titles cover ${builtins.toJSON (lib.attrNames groupTitles)}.
+        A new group in common/monitoring-endpoints.nix needs a title in `groupTitles` here,
+        and a title for a group no row uses is dead config.
+      '';
+    }
   ];
 
   # `SLACK_URL` for the unit's EnvironmentFile; see the section above on why the
@@ -154,9 +201,20 @@ in {
     settings = {
       web.address = "127.0.0.1";
       web.port = 8999;
-      # Literal: `$SLACK_URL` is expanded by gatus from the unit's environment at load
-      # time, never by Nix (a `$` only interpolates in Nix when it is followed by `{`).
-      alerting.slack.webhook-url = "$SLACK_URL";
+      alerting.slack = {
+        # Literal: `$SLACK_URL` is expanded by gatus from the unit's environment at load
+        # time, never by Nix (a `$` only interpolates in Nix when it is followed by `{`).
+        webhook-url = "$SLACK_URL";
+        # Rows with no group keep the provider's own header; every group on the board
+        # overrides it via the guard above.
+        title = ":helmet_with_white_cross: Gatus";
+        overrides =
+          map (group: {
+            inherit group;
+            title = groupTitles.${group};
+          })
+          boardGroups;
+      };
 
       endpoints = ENDPOINTS.list;
     };
