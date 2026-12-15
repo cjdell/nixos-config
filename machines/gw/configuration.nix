@@ -16,7 +16,7 @@
   imports = [../../common/base.nix];
 
   # The router is a single-purpose box: one process group (dnsmasq, pppd,
-  # openvpn, nft, network-status) and no operator on a console.  It still gets
+  # openvpn, nft, network-status, gatus) and no operator on a console.  It still gets
   # `leigh-admin` from common/users.nix — the inter-machine ssh key is what
   # `just deploy gw` and every debugging session reach it with, and that is the
   # whole reason the login exists. Root
