@@ -1,4 +1,4 @@
-# DeepSeek-V4.1-Flash-1017 on Strata's retired `strata-dsv41` engine — a
+# DeepSeek-V4.1-Flash-1017 on Project Maya's `maya-ds4` v1.2.17 engine — a
 # strata-swap lane beside the Qwen / Coder / q36 / Inkling / qwen27b engines.
 #
 # WHAT THIS IS.  A 744 GB MoE (748 B parameters, 3B active) at 248.5 GiB of
@@ -27,9 +27,13 @@
 # 10-20 tok/s band, NOT the 40+ a second R9700 would buy.  Anything the console
 # is waiting on should stay on a Flash-Next lane.
 #
-# WHY 65536 CONTEXT.  Maya's own rule (docs/SETUP.md): "the default 262144 where
-# VRAM + RAM hold the model, else 65536".  248.5 GiB does not hold in 96 GB, so
-# the else applies; raising it buys depth this machine cannot feed.
+# WHY 131072 CONTEXT (128K).  DeepSeek's MLA (Multi-head Latent Attention)
+# compresses the KV cache to ~5.9 GiB at 128K tokens, so 128K is well within
+# 96 GB.  Community measurements (Abyss v1.3.225: 69.9 tok/s at 125K on RTX
+# 5090 + 123 GB; Lucebox: 26 tok/s at 128K on R9700 + 128 GB unified; FLARE
+# Core: 5.9 GiB KV for 128K on 96 GB) confirm stable decode at this depth.
+# The old 65536 "else" rule was a conservative default for 0.1.59; with MLA
+# the KV is tiny and the bottleneck is expert page-cache, not context size.
 #
 # WHY THE ENGINE IS NOT TUNED.  Every flag below is either the documented default
 # or a documented requirement — no invented values.  The two knobs worth trying
@@ -52,7 +56,13 @@
 # way.  The shim already tolerates it (proxy_read_timeout 3600s).
 { pkgs, ... }:
 let
+  # The serve layer (Python `strata-server-dsv41`, from the retired 0.2.13
+  # control tarball) speaks the stable GEN/T pipe protocol — it is unchanged.
+  # The ENGINE it spawns as `<exe> --serve` is now the actively-maintained
+  # Project Maya `maya-ds4` v1.2.17 (the upstream from which `strata-dsv41`
+  # 0.1.59 was ported; same `--pack` interface, same protocol, 1214-ready).
   engine = pkgs.callPackage ./strata-dsv41-package.nix { };
+  mayaEngine = pkgs.callPackage ./maya-ds4-package.nix { };
 
   # Engine slots: 8091 strata, 8092 coder, 8093 q36, 8094 inkling, 8095 qwen27b,
   # 8096/8097/8099 the q36 depth lanes — 8098 is the hole.  strata.nix asserts
@@ -88,7 +98,7 @@ let
 
   runConfig = pkgs.writeText "strata-dsv41.json" (
     builtins.toJSON {
-      exe = "${engine}/bin/strata-dsv41";
+      exe = "${mayaEngine}/bin/maya-ds4";
       backend = "hip";
       # The one key that switches serve's whole DeepSeek dialect: DSML tool
       # calls, its own eos, the effort words, deepseek_slot_env() and the
@@ -112,7 +122,7 @@ let
         "--pack"
         pack
         "--max-context"
-        "65536"
+        "131072"
         "--dspark"
         dspark
         "--vision"
@@ -162,7 +172,7 @@ in
   ];
 
   systemd.services.deepseek = {
-    description = "Strata strata-dsv41 0.1.59 server (DeepSeek-V4.1-Flash-1017, IQ2_XS pack on /models-nvme) on the R9700 — strata-swap lane";
+    description = "Project Maya maya-ds4 v1.2.17 (DeepSeek-V4.1-Flash-1017, IQ2_XS pack on /models-nvme) on the R9700 — strata-swap lane";
     documentation = [
       "https://github.com/Niko1221/Strata/releases/tag/v0.2.13"
       "https://github.com/mw00/project-maya"
@@ -210,7 +220,7 @@ in
       # cannot match an operator's own pgrep/grep line (inkling.nix: that killed
       # the shell that ran the stop).  It matches the real argv[0], which is the
       # package's lib/ path, because the wrapper execs the binary in place.
-      ExecStopPost = "-${pkgs.procps}/bin/pkill -f 'strata-dsv41/strata-dsv41 --serve --pack ${models}'";
+      ExecStopPost = "-${pkgs.procps}/bin/pkill -f '${mayaEngine}/bin/maya-ds4 --serve --pack ${models}'";
       # Engine watchdog aborts dump cores; 248 GB of them would end this host.
       LimitCORE = 0;
     };

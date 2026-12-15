@@ -632,6 +632,16 @@
         (mkPkgs nixpkgs).callPackage ./hosts/zen3-nixos/ai/strata-dsv41-package.nix
           { };
 
+      # Project Maya's maya-ds4 v1.2.17 (HIP/gfx1201) — the active upstream
+      # engine the retired strata-dsv41 0.1.59 was ported from.  Builds from
+      # source: nix build .#maya-ds4
+      # (hosts/zen3-nixos/ai/deepseek.nix uses this as the engine binary while
+      # keeping strata-server-dsv41 as the serve layer; the same pack, same
+      # --pack interface, 128K context, 1214-ready).
+      packages.x86_64-linux.maya-ds4 =
+        (mkPkgs nixpkgs).callPackage ./hosts/zen3-nixos/ai/maya-ds4-package.nix
+          { };
+
       # Build the Qwen4-35B-A3B engine (PR Niko1221/Strata#7774 on the
       # v0.2.25 tree, -DSTRATA_GEOMETRY=q4_lite, HIP/gfx1201, engine 0.1.73)
       # + serve + the qwen4_split_gguf/make_profile --n-layer/mtp_qwen4_rt
