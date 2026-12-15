@@ -14,7 +14,9 @@
 # which is why this module switches the host from systemd-boot to GRUB
 # (UEFI, `nodev`): a 614 MiB model module does not fit the 512 M ESP, so
 # both files load from the ext4 root instead, and `extraEntries` puts
-# llm.asm below the NixOS entries in the menu.
+# llm.asm below the NixOS entries in the menu — two entries, Qwen3-0.6B
+# and Qwen3-1.7B (1.71 GiB: the largest .asmbin that clears the
+# Multiboot 1 <4 GiB load window on this firmware's memory map).
 #
 # The same pinned source also builds the Phase 1 Linux engine
 # (`asm-llm`, `make inference`): `asm-llm-4b` runs Qwen3-4B Q8_0 from
@@ -162,6 +164,34 @@ let
     outputHash = "sha256-YJ7O7K68ayJzhVtIe3DAKRVMGUfbTa0i32Qu9slzVEc=";
   };
 
+  # 1.7 B is the realistic bare-metal ceiling: 1.71 GiB module, which
+  # clears the Multiboot 1 <4 GiB load window with ~1.4 GiB of low-RAM
+  # headroom (the 4 B file's 3.99 GiB does not — GRUB/QEMU cannot place
+  # it under the PCIe MMIO hole). QEMU KVM verified 2026-12-15:
+  # '1753 MiB @ 0x00453000, 28L, ctx=4096', 4.6 tok/s decode, 4 cores.
+  gguf17 = pkgs.fetchurl {
+    url = "https://huggingface.co/Qwen/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q8_0.gguf";
+    hash = "sha256-BhtU2q3gdrXTNi2sJSZ40X2oxo8HVgvnCBjKzmWQyxo=";
+  };
+
+  model17 = pkgs.stdenvNoCC.mkDerivation {
+    pname = "qwen3-1.7b-q8_0-asmbin";
+    version = "v2";
+    nativeBuildInputs = [
+      (pkgs.python3.withPackages (ps: [
+        ps.numpy
+      ]))
+    ];
+    phases = [ "buildPhase" ];
+    buildPhase = ''
+      cp ${src}/scripts/*.py .
+      python3 export_gguf_qwen3.py --gguf ${gguf17} --out $out
+    '';
+    outputHashMode = "flat";
+    outputHashAlgo = "sha256";
+    outputHash = "sha256-uBH+clx46v6SzBg2yCix1noalvFcTehAX9VPhFZ8Zac=";
+  };
+
   # --pretok: exact HuggingFace-parity pre-tokenizer splits (Linux
   # engine only). -c 4096 = the .asmbin header context; -t 3 = the
   # 2c/4t box's cpus-1 default would leave a single worker.
@@ -198,6 +228,15 @@ in
       # default is 2048, this model's .asmbin header says 4096. The KV
       # pool is paged and grows on demand (~7 MiB per 32-token block),
       # so ctx is a ceiling, not reserved RAM.
+      append  "ctx=4096"
+    }
+
+    menuentry 'llm.asm — bare-metal Qwen3-1.7B (Multiboot)' {
+      search --no-floppy --fs-uuid --set=root ${
+        lib.removePrefix "/dev/disk/by-uuid/" config.fileSystems."/".device
+      }
+      multiboot ${kernel}/asm-llm-os.elf
+      module  ${model17}
       append  "ctx=4096"
     }
   '';
