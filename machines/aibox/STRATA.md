@@ -873,6 +873,8 @@ Cold prefill clears the top of the old band by ~15 % — the `STRATA_HIP_PROMPT_
    | `fp16` (0.1.80 arm) | **49.5 / 49.4** | 12.2 | **58 / 1 GiB** |
 
    A prefill tie inside the re-measurement noise, at ~2 GiB of a 3 GiB margin (the fit table's doubled 2.9 → 5.8 GiB line arriving exactly as written) — and #8438's decode win did not show (12.2 vs 12.0). `int8` stays; the option stays as the dial.
+
    **The abandoned path is the finding:** the first attempt stopped `strata.service` and raced a scratch `systemd-run` serve on the same config — the unit **respawned in 53 s** (`mkNeverGiveUp`'s `Restart = always`, with `/run/infra-offload` set and the watchdog correctly skipping: it restarts when the *state* names the unit's pack, which `ensure qwen4-35b-a3b-ultra` had just done), its `int8` engine won `:8080`, and the scratch serve's `fp16` engine died (`EngineDied`, no RAM for a second engine). A second race: `pkill -f 'strata-server --engine strata'` matched the *caller's own* `bash -c` line and killed the shell before the scratch config was ever written (`exit 143` — the bracket-trick pattern is mandatory). Per-request: a child-swap A/B that must beat a `Restart = always` unit needs the declarative switch, not a hand-launched twin.
+
 3. `STRATA_RG=15` + `STRATA_Q4_OPT=1` (the `rdna2-leap` int8 prompt GEMMs; `native_expert_i8` refuses Q4_K down on gfx1030 without `STRATA_Q4_OPT`, #9647) as a scratch `--override-input` arm on the flash pack.
 4. Unchanged by this bump: the `q4_gemm_q8` 8,809-token fault hunt, the Vision readiness line, and the huge-page experiment.
