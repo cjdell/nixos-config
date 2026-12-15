@@ -37,7 +37,11 @@ What it deliberately does NOT check:
     one commit is a diff nobody can review — some of them wrong.  A new fenced block should still
     name its language (`bash`, `nix`, `text`).
   * **prose style** — sentence spacing, mood, heading capitalisation.  Not measurable by a regex,
-    and the parts that are measurable are not findings.
+    and the parts that are measurable are not findings.  `docs/simplified-technical-english.md` owns
+    prose style (AGENTS.md rule 36), so its measurable part — words per sentence — is not checked
+    here either.  The tree is not compliant yet, so a style gate is red on the first run and reads as
+    noise.  It becomes a gate as a named baseline that can only go down, the shape
+    `just check-source-size` uses, once the count is low enough for a finding to mean something.
   * **anything inside** a fenced block: it is a transcription of a terminal, and reformatting one
     falsifies the receipt.  Every rule skips fenced regions.
 */

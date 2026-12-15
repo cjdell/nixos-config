@@ -197,3 +197,4 @@ Every `.md` in this tree, including `AGENTS.md` and this file, is stored as **on
 | `grep-dropin.md` | `grep` as ugrep in compat mode: the four classes of difference from gnugrep, and the receipt behind each |
 | `ups-and-fleet-shutdown.md` | The UPS, `upssched`'s countdown, the fleet shutdown order, and the wall notice that did not arrive on 2026-11-28 |
 | `mail.md` | How mail leaves the space: authentik's reset path to Google's relay, why no credentials are needed, and what `mx1` was |
+| `simplified-technical-english.md` | The style for text a human reads: the sentence limits, the words not approved, and the counting script |
