@@ -1,10 +1,15 @@
-# kabylakeitx-nixos — Kaby Lake ITX desktop (i7-7700 4c/8t, 32 GiB,
+# kabylakeitx-nixos — Kaby Lake ITX headless node (i7-7700 4c/8t, 32 GiB,
 # RTX 2060 6 GB Turing), 192.168.49.55. Converted 2026-11-03 from the legacy
-# inline module list in flake.nix + machines/kabylakeitx. The module set is
-# the same one that was inlined there — full desktop, NFS, no-sleep, Sunshine
-# with NVENC — the one behavioural change being folding@home: the
-# linuxserver *container* (whose image on this box was 14 months old) is
-# replaced by the fleet's native v8 client, ./folding.nix.
+# inline module list in flake.nix + machines/kabylakeitx. Converted again
+# 2026-12-16 to HEADLESS: common/desktop.nix (SDDM + Plasma 6 + PipeWire +
+# Bluetooth + NetworkManager) and the two Sunshine modules are dropped, so
+# the box boots to multi-user.target and the whole 6 GiB card belongs to the
+# ./llm.nix lease (gpu-mode llm|fah, ./gpu-mode.nix). Sunshine went with it:
+# its unit is a *user session* service that captures a logged-in graphical
+# display — with no display manager there is nothing to stream.
+# Networking was already systemd-networkd (./networking.nix builds the br0
+# bridge the router's .55 lease is pinned to), so losing desktop.nix's
+# NetworkManager changes nothing.
 #
 # mkHost (flake.nix) already supplies common/system.nix, users/cjdell,
 # home-manager + homeManagerPrefs and commonModules, and sets
@@ -36,9 +41,6 @@
   sops-nix.nixosModules.sops
   ../../common/sops.nix
 
-  ../../common/desktop.nix
   ../../common/nfs.nix
   ../../common/nosleep.nix
-  ../../common/sunshine.nix
-  ../../common/sunshine-nvidia.nix
 ]

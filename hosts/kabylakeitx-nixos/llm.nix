@@ -33,20 +33,40 @@ let
     llamaVersion = "0.0.0";
   };
 
-  # The validated benchmark run line (RESULTS.md): 65K + vision fits
-  # with ~250 MiB to spare (5493/5751 MiB measured); 131K text-only
-  # fits at 5401 MiB but is the marginal envelope — treat 65K+vision
-  # as the reliable default.
+  # The validated benchmark run line (RESULTS.md, 768 MiB cache: 5493/5751
+  # MiB measured). `--moe-cache-mib 896` is the safe use of the spare VRAM:
+  # nvidia-smi's 6144-5533=611 'free' is optimistic — llama reports 5751
+  # usable, so at 768 the real headroom was ~258 MiB and +128 lands at
+  # ~5621/5751. A larger cache raises the hot-expert hit rate, and the
+  # sustained-decode number rides that rate (at 512 MiB the measured
+  # unique_key_hit_rate was 3.21 % — nearly every token's experts streamed
+  # over PCIe 3.0). 1024 would sit at 5749/5751: the razor edge — do not.
+  # Headless since 2026-12-16 (no SDDM/Plasma in default.nix), so no display
+  # server is competing for the card.
+  # -ctx-ckpt-i 2048 (default 512): ik_llama.cpp stamps context checkpoints
+  # from llama_kv_cache_seq_pos_max, which lags on this recurrent-hybrid
+  # (Gated DeltaNet) path, so at interval 512 the entries come out
+  # zero-width (pos_min == pos_max) and the validity rule
+  # (pos_min < pos_next - n_swa) drops every one near the prompt end —
+  # measured 28 'forcing full prompt re-processing' resets in 20 min of
+  # live play, each re-prefilling the whole prompt at ~100 t/s (an 11.7K
+  # turn cost ~2 min). With interval 2048 the surviving older checkpoint
+  # clears the threshold and restores in ~1 ms. Do NOT set <=0 to
+  # 'disable' it: apply_checkpoint is called unconditionally at
+  # server-context.cpp:4475, an empty checkpoint list hits the same
+  # do_reset branch, and EVERY partial-cache reuse would re-prefill —
+  # strictly worse.
   serve = pkgs.writeShellScript "llama-qwen4-run" ''
     exec ${ik-llama-cuda}/bin/llama-server \
       -m /home/cjdell/models/qwen4/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf \
       --mmproj /home/cjdell/models/qwen4/mmproj-F16.gguf \
       -ngl 99 -ncmoe 40 -c 65536 \
       -ctk q8_0 -ctv q4_0 -fa 1 \
-      --moe-cache-mib 768 \
+      --moe-cache-mib 896 \
       --jinja --host 0.0.0.0 --port 8181 \
       --temp 0.6 --presence-penalty 1.0 \
-      --metrics
+      --metrics \
+      -ctx-ckpt-i 2048
   '';
 in
 {

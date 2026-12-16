@@ -97,6 +97,9 @@ mode_llm() {
     echo "handing the RTX 2060 to Qwen4 (stopping folding@home — the WU returns to FAH)..."
     $SUDO systemctl stop "$FAH"
   fi
+  # The ad-hoc `systemd-run --unit=llama-qwen4-play` unit (the original play
+  # URL) binds the same :8181 — stop it if present so the managed service can.
+  $SUDO systemctl stop llama-qwen4-play 2>/dev/null || true
   $SUDO systemctl start "$LLM"
   wait_health 1200 || return 1
   cat <<EOF

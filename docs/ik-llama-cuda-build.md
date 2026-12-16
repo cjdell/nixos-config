@@ -105,6 +105,20 @@ safe even with modest swap.
   if pinned CPU weights crowd the 32 GiB RAM.
 - **Folding:** `sudo systemctl stop fah-client` before measuring (the GPU slot
   contends for VRAM); `start` afterwards.
+- **Runtime trap — context-checkpoint resets (`-ctx-ckpt-i`):** the server logs
+  `slot apply_checkp: … forcing full prompt re-processing due to lack of cache
+  data` when every context checkpoint got invalidated. On this
+  recurrent-hybrid (`qwen4exp`) path the checkpoint stamp
+  (`llama_kv_cache_seq_pos_max`) lags the token cache, so at the default
+  interval 512 the entries come out zero-width (`pos_min == pos_max`) and the
+  validity rule (`pos_min < pos_next - n_swa`, `server-context.cpp:3972`)
+  drops all of them near the prompt end — measured 28 resets in 20 min of
+  live play, each re-prefilling the whole prompt at ~100 t/s (an 11.7K turn
+  cost ~2 min of dead latency). Fix: `-ctx-ckpt-i 2048` — the surviving older
+  checkpoint clears the threshold and restores in ~1 ms. Do **not** set `<=0`
+  to "disable" it: `apply_checkpoint` is called unconditionally
+  (`server-context.cpp:4475`) and an empty checkpoint list hits the *same*
+  `do_reset` branch, re-prefilling every partial-cache reuse — strictly worse.
 
 ## Measured results (2026-12-16, `UD-IQ2_XS`, `-ngl 99 -ncmoe 40 -fa 1`)
 
