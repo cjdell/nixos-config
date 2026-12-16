@@ -64,6 +64,33 @@ The local fallback on this box did not OOM-fail — it **hard-froze the machine*
 - Declarative: commit `e0ccee6` — `swapDevices = [ { device = "/swapfile"; } ];`
   in `hosts/kabylakeitx-nixos/hardware-configuration.nix` with the backstory.
 
+## Trap 4 — CUDA 13.4 + gcc 16 can't *link* the 636-TU `libggml.so` (relocation overflow)
+
+After Traps 1–3 the compile itself reaches `[560/636] Linking CXX shared library
+ggml/src/libggml.so` and dies:
+
+```
+/nix/store/…-glibc-…/lib/crti.o: in function `_init':
+(.init+0xb): relocation truncated to fit: R_X86_64_REX_GOTPCRELX against undefined symbol `__gmon_start__'
+ggml.c:(.text+0x1aaa): relocation truncated to fit: R_X86_64_PC32 against `.bss'
+ggml/src/libggml.so: PC-relative offset overflow in PLT entry for `__printf_chk@@GLIBC_2.3.4'
+collect2: error: ld returned 1 exit status
+```
+
+Why: on the fleet pin the CUDA packages resolve to **cuda13.4** (`cuda_nvcc-13.4.92`,
+`libcudart_static` with a large `.bss`) under **gcc 16.2**; the 636
+`mmq-*/fattn-*` template TUs plus CUDA 13's static runtime push the GOT/PLT and
+`.bss` beyond the PC32 ±2 GiB reach when binutils separates code segments.
+Proof it is the toolchain and not the source: the *working* binary
+(`nix-store -q --deriver` → `nix log`) was built by **ik_llama.cpp's own flake
+pin — CUDA 12.8** (`cuda12.8-cuda_nvcc-12.8.93`), which links fine.
+
+Fix (in `hosts/kabylakeitx-nixos/sm75-arch.patch`): pass
+`-DCMAKE_EXE_LINKER_FLAGS=-Wl,-z,noseparate-code` and
+`-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-z,noseparate-code` — compacting the segment
+layout brings the offsets back into range. (Do **not** "fix" this with
+`-mcmodel=medium`: it is illegal in a shared object.)
+
 ## The working recipe
 
 `--impure --expr` overrides of the flake's internal `llamaPackagesCuda` scope are a
