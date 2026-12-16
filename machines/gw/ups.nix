@@ -44,7 +44,16 @@
 # apc`, not an empty `--failed` list, is the proof the UPS is alive.
 #
 #
-# ## Who decides what
+# # --- `wall`, and the pager that reaches an empty building --------------------------
+#
+# The notices below go to terminals. A building with nobody in it reads none of them, so the same
+# text has a second audience: `ups-alert.service`, in this file, posts it to the network's alert
+# channel through the webhook `./sops.nix` renders to `/run/secrets/slack_url`. §3b of
+# `docs/ups-and-fleet-shutdown.md` owns why the pager is its own unit, why it is not a gatus row,
+# and why it must never be a dependency of anything that powers a machine off. The assertion below
+# refuses a unit that `wants` or `requires` it.
+#
+## Who decides what
 #
 # | Question | Owner | Why there |
 # | --- | --- | --- |
@@ -52,6 +61,7 @@
 # | for how long before acting? | `upssched`, in the generated `upssched.conf` below | it is the one component that survives a restart, and `AT ONLINE * CANCEL-TIMER` is the semantics we want: a two-minute flicker must never take the building down |
 # | does the box still have mains *now*? | `ups-watchdog`'s re-check (advisory, `crates/ups-watchdog/src/plan.rs`) | a lost `ONLINE` notification must not be a power-off; and a broken `upsc` must not be a battery-to-zero |
 # | whom do we tell, in what order? | `ups-watchdog`, from `shutdownTargets` below | NUT has never heard of the rest of the network |
+# | what a person who is not at a keyboard sees | `ups-alert.service`, from the same text the dispatcher writes | `wall` reaches a terminal only. The pager posts a state once, until the state changes. §3b owns the two rules. |
 # | does the UPS drop its load? | NUT's `ups-killpower.service` at shutdown, armed by POWERDOWNFLAG | see `powerDownFlag` |
 #
 # **There is deliberately one timer in this design, and it is not in Rust.** A
@@ -88,6 +98,8 @@
 #     sudo systemctl status upsdrv upsd upsmon upssched   # the NUT chain is up
 #     sudo upsc apc@localhost                              # the UPS answers
 #     sudo upsc apc@localhost ups.status                   # OL, or OB
+#     just ups-alert-status                                # what the pager last posted, and what it reads now
+#     just ups-alert-test                                  # one message to the channel, for real
 #     just ups-drill                                       # the whole sequence, run for real
 #                                                          # except that it switches nothing off
 #     cat /run/current-system/etc/systemd/system/ups-fleet-shutdown.service
@@ -109,10 +121,15 @@
   HOSTS = import ../../common/hosts.nix;
   VLANS = import ../../common/vlans.nix;
 
-  # The name in `/etc/nut/ups.conf`, and therefore in `upsc <name>@localhost`,
-  # `upsmon`'s MONITOR line and every log line this feature produces.  One
-  # string, one place.
-  upsName = "apc";
+  # The event names, the pager's words, the two directories and the pager's unit name: one table
+  # (`./ups-events-data.nix`), read by the file that writes them from `CMDSCRIPT` and by the file that
+  # reads them and posts them. The assertion below refuses the day the names this file builds are not
+  # exactly the keys of that table.
+  DATA = import ./ups-events-data.nix;
+
+  # The name in `/etc/nut/ups.conf`, and therefore in `upsc <name>@localhost`, `upsmon`'s MONITOR line
+  # and every log line this feature produces. One string, one place, in the table both files read.
+  upsName = DATA.upsName;
 
   # Every event this box answers, named once here.  `upssched.conf` EXECUTEs these
   # names (or starts a timer that expires into one) and `upsTrigger` has a `case`
@@ -220,7 +237,11 @@
   # building back and what is still unmeasured about it.
   powerDownFlag = "/run/killpower";
 
-  stateDir = "/run/ups-watchdog";
+  stateDir = DATA.eventDir;
+
+  # --- the pager ---------------------------------------------------------------
+  #
+  # The pager is `./ups-alert.nix`, and the names, the words and the two directories it works from are `./ups-events-data.nix`. The two files meet in `stateDir`: `CMDSCRIPT` writes the event and the notice there, and the pager reads both back. `docs/ups-and-fleet-shutdown.md` §3b owns why the pager is a unit of its own, why it is not a gatus row, and why a state is posted once until the state changes. The table of what a reader sees is in `./ups-alert.nix`.
 
   # The dispatcher: NUT's one entry point into the fleet.
   #
@@ -313,8 +334,15 @@
       exit 1
     fi
 
+    # The pager's two inputs, in the directory the notice already lives: which event this is,
+    # and the text for it. `ups-alert.service` reads both back, so one composition serves two
+    # audiences. The pager is started `--no-block` and nothing `requires` it: a webhook that
+    # cannot be dialled must not stop a sync, and an assertion below refuses the day it becomes a
+    # dependency of the shutdown path (docs/follow-ups.md states that rule).
+    ${pkgs.coreutils}/bin/mkdir -p ${stateDir}
+    printf '%s\n' "$event" > ${stateDir}/event
+
     if [ -n "$notice" ]; then
-      ${pkgs.coreutils}/bin/mkdir -p ${stateDir}
       # `|` is the line separator: the notice file's first line is the headline
       # and the rest is the body (`ups-watchdog`'s notice_text does the split).
       printf '%s\n' "$notice" | ${pkgs.coreutils}/bin/tr '|' '\n' > ${stateDir}/notice
@@ -333,6 +361,10 @@
         | ${pkgs.systemd}/bin/systemd-cat -t ups-watchdog -p "$priority"
       ${pkgs.systemd}/bin/systemctl start --no-block ${fleetUnit}.service
     fi
+
+    # Both audiences, after both decisions are recorded. The pager answers for a building that
+    # has nobody in it, so it gets the event even when there is nothing to `wall`.
+    ${pkgs.systemd}/bin/systemctl start --no-block ${DATA.unit}.service
   '';
 
   upsTrigger = pkgs.writeShellScript "ups-trigger" upsTriggerText;
@@ -542,6 +574,16 @@ in {
       message = ''machines/gw/ups.nix: `upssched.conf` and the `ups-trigger` dispatcher disagree. The conf fires ${builtins.concatStringsSep ", " confEventNames}; the dispatcher has arms for ${builtins.concatStringsSep ", " eventNames}; the expected set is ${builtins.concatStringsSep ", " expectedConfEvents} plus ${evShutdown} from SHUTDOWNCMD. A name with no arm is an event that does nothing, silently — read the header of eventNames in this file before editing either side.'';
     }
     {
+      # The names this file builds and the words the pager posts are one fact, split by job (rule 26), so
+      # this is the guard that keeps them one fact. A name the dispatcher writes that the pager's table
+      # does not have is a message the pager answers with a state word instead, and a key with no arm
+      # here is an event that posts nothing at all.
+      assertion =
+        builtins.sort builtins.lessThan eventNames
+        == builtins.sort builtins.lessThan (builtins.attrNames DATA.events);
+      message = ''machines/gw/ups.nix: `eventNames` is ${builtins.toJSON eventNames} and `machines/gw/ups-events-data.nix` has ${builtins.toJSON (builtins.attrNames DATA.events)}. The two are not the same set.'';
+    }
+    {
       # `nutPasswordFile` lives in the world-readable store, which is only
       # acceptable while nothing outside this box can be asked to present it.
       assertion = config.power.ups.upsd.listen == [];
@@ -694,13 +736,15 @@ in {
     schedulerRules = toString upsschedConf;
   };
 
-  # `ups-trigger` writes the reason file into /run, and `ups-watchdog` reads it
-  # back. 0755 root:root because both are root and nothing else needs it.
+  # `ups-trigger` writes the reason, the event and the notice into `stateDir`, and both audiences read it
+  # back: the notice unit here, the pager in `./ups-alert.nix`. 0755 root:root because both are root and
+  # nothing else needs it. The pager's own directory is its module's rule, because that is the half that
+  # survives a boot.
   systemd.tmpfiles.rules = ["d ${stateDir} 0755 root root -"];
 
   environment.systemPackages = [upsWatchdog];
 
-  # --- the two units -----------------------------------------------------------
+  # --- the units ---------------------------------------------------------------
   #
   # Neither is `WantedBy`: nothing starts them on boot, and that is the point —
   # a oneshot that runs at boot would be a fleet shutdown triggered by a reboot.

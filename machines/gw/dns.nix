@@ -268,6 +268,15 @@ in {
       # read from its generated dnsmasq.conf on 2026-10-17; it is a tailnet address,
       # so re-read it from the box rather than trusting it forever.
       #
+      # `/grafton.lan/192.168.49.1` is the second conditional forward: the Grafton
+      # site's own router is authoritative for `grafton.lan`, and `.lan` is not in the
+      # public root, so the plain upstreams answered every `*.grafton.lan` name
+      # NXDOMAIN (measured from `gw`, 2026-12-16).  The address is reachable because
+      # ./uplink.nix accepts the `grafton-hackspace-client` subnet route
+      # (docs/router-and-dns.md), and its answers are RFC1918, so `stop-dns-rebind`
+      # needs the same exception as `ts.leighhack.org` — see `rebind-domain-ok`
+      # below.
+      #
       # A list, because nixpkgs' dnsmasq module makes `server` a real option (a list
       # of strings) rather than a freeform key, and a string here is a type error at
       # eval.
@@ -286,8 +295,13 @@ in {
         "1.1.1.1"
         "8.8.4.4"
         "/ts.leighhack.org/100.100.100.100"
+        "/grafton.lan/192.168.49.1"
       ];
-      rebind-domain-ok = "/ts.leighhack.org/";
+      # Both conditional forwards need this: `stop-dns-rebind` refuses an upstream
+      # answer naming a private address, and `ts.leighhack.org` answers with a
+      # tailnet address while `grafton.lan` answers with `192.168.49.0/24`.  A list,
+      # because the freeform renderer emits one `rebind-domain-ok=` line per item.
+      rebind-domain-ok = ["/ts.leighhack.org/" "/grafton.lan/"];
 
       addn-hosts = [
         "/etc/dnsmasq-records.hosts"

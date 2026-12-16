@@ -108,8 +108,8 @@ ups-events:
     echo "=== /etc/nut/upssched.conf (the countdown, and what each event does)"
     grep -vE '^\s*(#|$)' /etc/nut/upssched.conf
     echo
-    echo "=== the three units an outage starts"
-    for u in ups-notice ups-fleet-shutdown ups-fleet-shutdown-dry; do
+    echo "=== the four units an outage starts"
+    for u in ups-notice ups-fleet-shutdown ups-fleet-shutdown-dry ups-alert; do
         printf '%-26s %s\n' "$u" "$(systemctl is-enabled $u.service 2>&1) / $(systemctl is-active $u.service 2>&1)"
     done
     echo
@@ -117,4 +117,52 @@ ups-events:
     pgrep -a upssched || echo "no upssched daemon: no timer armed (that is the idle state)"
     echo
     echo "=== the last thing each of them did"
-    journalctl -u ups-watchdog -u ups-notice -u ups-fleet-shutdown --no-pager -n 30 || true
+    journalctl -u ups-watchdog -u ups-notice -u ups-fleet-shutdown -u ups-alert --no-pager -n 30 || true
+
+# What the pager last posted, and what it reads now. Nothing here posts anything.
+#
+# Two numbers, and only one of them is a fact about the mains. The stamp in `/var/lib` is the last
+# state the pager posted, because that path is the only one in this feature that survives a boot.
+# The second line is the reading taken now. The pager posts when the two disagree, so reading them
+# is reading its next message. The third block prints that message through the same script the unit
+# runs, with `dry-run`, so the channel stays quiet.
+ups-alert-status:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    echo "=== the last state the pager posted (survives a boot)"
+    sudo cat /var/lib/ups-alert/posted 2>/dev/null || echo "nothing posted yet on this install"
+    echo
+    echo "=== the reading taken now: exit 0 battery, 10 mains, 20 cannot tell"
+    sudo ups-watchdog status --ups apc@localhost --upsc-bin "$(command -v upsc)"
+    printf 'exit %s\n' "$?"
+    echo
+    echo "=== the message it would post now"
+    sudo $(systemctl cat ups-alert.service | sed -n 's/^ExecStart=//p') dry-run
+    echo
+    echo "=== the last few it did post"
+    journalctl -u ups-alert -t ups-alert --no-pager -n 15 || true
+
+# Post one message to the channel, for real.
+#
+# This is the only way to read the one fact this repo does not have. A Slack incoming webhook is
+# bound to one channel, and no file here records which channel `slack_url` is bound to. Run this
+# once and look: if the message lands in `#infra-alerts`, the pager is already wired to the right
+# place. If it lands somewhere else, re-bind the webhook in Slack. The flake cannot state a channel
+# for a webhook, because the binding is Slack's, so a channel name written here would be a fact
+# that rots.
+#
+# It writes the same two files `ups-trigger` writes, and starts the same unit, so what appears in
+# the channel is what an outage will say. It also writes the stamp for the state it read, so the
+# pager's next run is quiet for that state.
+ups-alert-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    printf '%s\n' 'apc-observing' | sudo tee /run/ups-watchdog/event > /dev/null
+    printf '%s\n' \
+        'UPS ALERT TEST (not an outage)' \
+        'This is the pager on gw posting to the alert channel by hand.' \
+        'Nothing is happening to your power; the sender is machines/gw/ups.nix.' \
+        | sudo tee /run/ups-watchdog/notice > /dev/null
+    sudo systemctl start ups-alert.service
+    echo "=== sent. Read the channel, and this box's journal:"
+    systemctl status ups-alert.service --no-pager --lines 20 || true

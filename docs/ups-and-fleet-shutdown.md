@@ -54,7 +54,25 @@ Delivery details that are decisions rather than incidental:
 * **Every recipient is tried; a missed one is not fatal.** A notice is not a permission slip. `broadcast` mode exits non-zero so `systemctl is-failed ups-notice` answers "was everybody told", and the journal names who was not — but `run` continues, because a box that cannot be told is still going to be told that it went down.
 * **The recipients of the notice and the targets of the poweroff are one generated list** (`sharedArgs` in `machines/gw/ups.nix`), so a server cannot be powered off without being able to be warned, or warned without being in the sequence.
 
-## 4. The sequence, end to end
+## 3b. The pager: the same text, to a room with nobody in it
+
+**`wall` reaches a terminal, and an empty building reads no terminal.** No person who was not at a keyboard has read one of §3's notices (`docs/follow-ups.md`). So the same text has a second audience. `machines/gw/ups.nix` posts it to `#infra-alerts` through `/run/secrets/slack_url`, the webhook gatus already pages on (`machines/gw/gatus.nix`, `machines/gw/ra-watch.nix`). One pager, one channel, one credential. The dispatcher composes one text, and two units read the same file, so the channel cannot say something the terminals did not.
+
+**Two rules decide when it speaks, and both are a dedupe.** Post a state once, until the state changes. `machines/gw/ra-watch.nix` learned this the hard way: one ongoing fault reported every run and put about 70 messages in the channel over five hours. The stamp holds the state, not the text, because a wobbly set re-posts a wobble. The stamp is written only when Slack accepted the message, so a post that failed is still owed and the next run posts it. `ok` is the only status that means anything in a Slack answer (`docs/camera-slack-feed.md`).
+
+**Say which of the two you are serving** (`AGENTS.md` rule 31). A run that finds no event file is the first run in this boot, so it knows only that the state differs from the last state it posted. The message says that, and it names the gap instead of claiming an instant it did not see. Exit codes are the record: 0 posted or nothing owed, 30 the post failed.
+
+**Why a unit on `gw`, and not a gatus row.** `machines/gw/gatus.nix`'s header says this box cannot check itself, and names the watch timers as the answer for facts about the router, because they page on Slack directly. A gatus row also carries the wrong meaning. A row is red when something is broken, and on battery is not broken. The row reads red while every service works, and a row that is permanently red is worse than no row.
+
+**Why the webhook, and not the bot token.** `chat.postMessage` needs the bot in the channel, and the bot token sits on services1. `docs/camera-slack-feed.md` measures that `conversations.list` does not show a private channel, so the channel id is either discovered or carried by the flake. The UPS is on this box's USB port, so this box writes the message. A pager behind a box an outage can take down goes with that box (§7b, §7c).
+
+**Why the pager is a shell unit, not a crate.** Three reasons, each a fact about this box. It asks `ups-watchdog status` for the verdict, so NUT's status grammar stays in `crates/ups-watchdog/src/plan.rs` and nobody forks it here. A new workspace member changes `crates/Cargo.lock`, and crane keys every service's dependency derivation on that file, so a crate here costs every box a rebuild (`crates/Cargo.toml`, the `voice-wake` reason). The post is one bounded `curl`, and the only Slack client in this tree is a bot-token client.
+
+**What the pager cannot do.** During the 2026-11-28 outage, `gw` had no LAN and no egress for seven minutes (`wan-manager: none (no non-tunnel egress, tunnel down)` at 12:13:34). So the pager can deliver a message minutes later, or after a boot. It is not a queue: it posts what it reads, the stamp holds what it delivered, and a failed post leaves the state owed.
+
+**Run it, and read the one fact this repo does not have.** `just ups-alert-status` prints the stamp, the reading, and the message it would post. `just ups-alert-test` posts one message for real. A Slack incoming webhook is bound to one channel, and no file in this repo records which one `slack_url` is bound to, so the test post is the only way to read it. If the message lands in a different channel, re-bind the webhook in Slack. Do not add a channel option to the flake, because the binding is Slack's.
+
+**Re-verify with:** `systemctl show ups-alert.service -p ExecStart --value` (rule 10: read the rendered unit, not the module), `systemctl is-failed ups-alert`, `sudo cat /var/lib/ups-alert/posted`, `journalctl -u ups-alert -t ups-alert --since "-10 min"`, and `systemctl list-timers ups-alert.timer`. A `-` under `NEXT` is the timer-with-no-base fault (`machines/gw/ra-watch.nix`, "The watcher's own failure mode").
 
 ```
 mains lost → usbhid-ups sets OB → upsmon notifies ONBATT

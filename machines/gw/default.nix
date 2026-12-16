@@ -140,6 +140,11 @@
     # texts and the target list all live there; `docs/ups-and-fleet-shutdown.md`
     # has the battery maths and what is measured rather than assumed.
     ./ups.nix
+    # The pager: the same notice to the channel, for a building with nobody at a keyboard. It reads the
+    # files `./ups.nix` writes and posts them once per change, through the webhook `sops.nix` renders.
+    # `machines/gw/ups-events-data.nix` is the table both files read, and §3b of
+    # `docs/ups-and-fleet-shutdown.md` is the reason this is a unit rather than a gatus row.
+    ./ups-alert.nix
 
     # The guard over common/int-dns.nix read from *this box's nginx*: the same table
     # ./dns.nix answers with, compared against the vhosts ./http.nix declares.  It is
