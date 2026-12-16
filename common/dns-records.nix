@@ -474,6 +474,20 @@
     macs = ["74:3f:c2:69:7d:5f"];
     clientIds = [];
   };
+  # The workshop corridor's camera, added 2026-12-16: it held a dynamic
+  # lease at 10.3.14.253, the last address of the .150-.253 pool, and the
+  # `./lib/check-network-tables.nix` guard refuses a reservation inside
+  # that range, so the address is the next free in the block's statics
+  # (.11-.14).  The MAC was read off the router's own lease line for
+  # 10.3.14.253.  Frigate pulls its RTSP as `workshop_corridor`; the feed
+  # table is `cameras/README.md`.
+  workshop-corridor = {
+    vlan = 227;
+    ipv4 = "10.3.14.15";
+    ipv6 = [];
+    macs = ["58:50:ed:73:dd:7e"];
+    clientIds = [];
+  };
   # This MAC arrived in the table as `linksys` at 10.3.1.8 on VLAN 225, a row the
   # migration inherited from the old router's `<Hostwatch>`-era XML.  The box
   # answers as `CS-VLAN` and appears on VLAN 227 (measured 2026-12-06: dynamic
