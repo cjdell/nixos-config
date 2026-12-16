@@ -107,7 +107,6 @@ impl Default for Triage {
                 "klipper",
                 "camera",
                 "cameras",
-                "cam1",
                 "cam5",
                 "cam7",
                 "cam8",

@@ -11,8 +11,8 @@
 # thingino two — same VLAN, the same recipes, a different payload, and the build/verify and
 # the two deploy ceremonies at the end of this file are theirs.  All four are rows in
 # `common/dns-records.nix` (10.3.2.10/.12/.17/.11, pinned by MAC), which is the table these
-# recipes read — there is no second copy of the addresses to drift.  `cam1` (10.3.2.6) is on
-# the same VLAN but is neither firmware, so `cam-check-all` leaves it out.
+# recipes read — there is no second copy of the addresses to drift.  `cam1` (10.3.2.6) was on
+# the same VLAN but was neither firmware; it was retired 2026-12-17, and `cam-check-all` never touched it.
 # They run no NixOS and no
 # systemd: their whole state is files under `/etc` on a **jffs2 volume on the flash's
 # own settings partition** (`/dev/mtdblock4 on /overlay`, 704 KB) with `/` an `rw`
@@ -82,9 +82,9 @@ cam-check-all:
     #!/usr/bin/env bash
     set -euo pipefail
     # Every OpenIPC-or-thingino camera that `cam-key` can key — the four the fleet owns,
-    # not the three this recipe was written for.  `cam1` (10.3.2.6) is deliberately not
-    # here: it runs Xiongmai-family application firmware, so `cameras/inventory.sh` does not
-    # apply to it (cameras/README.md, "not proven").  On the thingino two the OpenIPC-specific
+    # not the three this recipe was written for.  `cam1` (10.3.2.6) was deliberately not
+    # here: it ran Xiongmai-family application firmware, so `cameras/inventory.sh` does not
+    # apply to it (cameras/README.md, "not proven"); it was retired 2026-12-17.  On the thingino two the OpenIPC-specific
     # lines come back empty — no `/tmp/webui/signature.txt`, no `OPENIPC_VERSION` — which is the
     # report telling the truth about a different firmware, not a fault.
     for c in cam5 cam7 cam8 cam9; do echo "===== $c"; just cam-check "$c"; done

@@ -625,11 +625,13 @@
     # no signal, and this one was standing in for nothing: what cam1 is *for* is its
     # picture, and `rack_corridor`'s state is visible in Frigate and as HA's
     # `camera.rack_corridor` entity, which is where anyone who cares would look.
-    # Only the ICMP page went away — the MAC-pinned reservation in
-    # `common/dns-records.nix`, the `cam1.int` name and frigate's `ffmpeg:` feed are
-    # untouched, because it is still a device on VLAN 226.  It is not *fixed*, and
-    # its faults (including the anonymous RTSP) are still open: `cameras/README.md`
-    # fault 13 and `docs/follow-ups.md` §Cameras.  Re-add an `mkPing` row here if the
+    # Only the ICMP page went away then — the MAC-pinned reservation in
+    # `common/dns-records.nix`, the `cam1.int` name and frigate's `ffmpeg:` feed were
+    # untouched, because it was still a device on VLAN 226.
+    # **Updated 2026-12-17: the device was retired** — `rack_corridor`'s frigate feed
+    # and the `cam1` reservation are gone, so fault 13's anonymous RTSP feeds nothing;
+    # `cameras/README.md` fault 13 and `docs/follow-ups.md` §Cameras carry the record.
+    # Re-add an `mkPing` row here if the
     # device is repaired or replaced with something worth watching.
     (mkPing {
       name = "Cam 9 - Social Space";

@@ -290,13 +290,6 @@
     macs = ["78:e3:6d:e4:05:f8"];
     clientIds = [];
   };
-  cam1 = {
-    vlan = 226;
-    ipv4 = "10.3.2.6";
-    ipv6 = [];
-    macs = ["10:a4:be:03:0d:36"];
-    clientIds = [];
-  };
   cam5 = {
     vlan = 226;
     ipv4 = "10.3.2.10";

@@ -43,7 +43,7 @@ pub fn register_tools(srv: &mut common_mcp::Server, src: &Arc<Sources>) {
         object_schema(
             vec![
                 ("hours", param("integer", "How far back to count detections. Default 12, maximum 168.")),
-                ("camera", param("string", "Optional camera name or substring, e.g. main_space, woodwork, workshop, pi_room, social_space, rack_corridor, cnc, cam8.")),
+                ("camera", param("string", "Optional camera name or substring, e.g. main_space, woodwork, workshop, pi_room, social_space, workshop_corridor, cnc, cam8.")),
             ],
             Vec::new(),
         ),
