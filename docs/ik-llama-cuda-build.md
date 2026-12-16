@@ -91,6 +91,17 @@ Fix (in `hosts/kabylakeitx-nixos/sm75-arch.patch`): pass
 layout brings the offsets back into range. (Do **not** "fix" this with
 `-mcmodel=medium`: it is illegal in a shared object.)
 
+⚠️ **A committed patch is not an applied patch** (2026-12-16, learned twice):
+the first `llm.nix` committed `sm75-arch.patch` to the repo but never passed
+it to `fetchFromGitHub`/`applyPatches` — the file was dead code, and both
+switches dutifully built the bare all-major CUDA 13.4 tree. Tell-tales: the
+**identical failed drv hash** across runs (inputs unchanged → same hash) and
+no `-Wl,-z,noseparate-code` on the ninja link line. Wire-up:
+`pkgs.applyPatches { src = ik-src; patches = [ ./sm75-arch.patch ]; }`.
+Pre-launch proof, no build needed:
+`nix eval …systemPackages --apply …` and grep `pkg.cmakeFlags` for
+`CMAKE_CUDA_ARCHITECTURES=75` + `noseparate-code`.
+
 ## The working recipe
 
 `--impure --expr` overrides of the flake's internal `llamaPackagesCuda` scope are a
