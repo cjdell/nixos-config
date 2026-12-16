@@ -28,7 +28,17 @@ let
   # Upstream's .devops/nix/package.nix defaults useCuda from `config`
   # (the flake's nixpkgs config) — callPackage injects pkgs.config
   # instead, which has no cudaSupport option, so pass it explicitly.
-  ik-llama-cuda = pkgs.callPackage (ik-src + /.devops/nix/package.nix) {
+  # NOTE (2026-12-16, learned twice): this MUST apply ./sm75-arch.patch — a
+  # committed-but-unreferenced patch file is dead code: two switches built
+  # the bare all-major CUDA 13.4 tree (identical failed drv hash 5jqjf7…,
+  # and no -Wl,-z,noseparate-code on the link line). Verify before launch:
+  # `nix derivation show <drv> | grep -o 'CMAKE_CUDA_ARCHITECTURES=[^ ]*'`.
+  ik-llama-cuda = pkgs.callPackage (
+    pkgs.applyPatches {
+      src = ik-src;
+      patches = [ ./sm75-arch.patch ];
+    } + /.devops/nix/package.nix
+  ) {
     useCuda = true;
     llamaVersion = "0.0.0";
   };
