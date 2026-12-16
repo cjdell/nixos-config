@@ -281,4 +281,10 @@ in {
   # A first run in a boot adds one sentence, because the pager did not see the moment of the change: the
   # change is between the last post and the reading, and the instant is not measured. Exit codes of the
   # unit itself: 0 posted or nothing owed, 30 the post failed.
+  #
+  # A junk post cannot be cleaned up by this app's token. Measured 2026-12-16: `chat.delete` answers
+  # `cant_delete_message` and `chat.update` answers `cant_update_message` for a webhook post, even though
+  # the token carries `chat:write` and `auth.test` reports the bot a member of the channel. `chat:write`
+  # covers only what the bot posted *through the API*; there is no API that deletes an incoming webhook's
+  # message. A human deletes them in the Slack client, one message at a time.
 }
