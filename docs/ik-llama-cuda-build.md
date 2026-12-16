@@ -106,6 +106,29 @@ safe even with modest swap.
 - **Folding:** `sudo systemctl stop fah-client` before measuring (the GPU slot
   contends for VRAM); `start` afterwards.
 
-## Measured results
+## Measured results (2026-12-16, `UD-IQ2_XS`, `-ngl 99 -ncmoe 40 -fa 1`)
 
-*Pending — append after the `sm_75` build lands and `run-bench.sh all` completes.*
+Model auto-detected as `qwen4exp 35B.A3B IQ2_XS - 2.3125 bpw`, 22.33 GiB / 55.52 B params. Usable VRAM **5751 MiB** (not the nominal 6144). `NVFP4 W4A4 MMQ: unavailable` on Turing.
+
+| Configuration | Metric | Result | Post's claim (2060 SUPER 8 GiB) |
+| --- | --- | --- | --- |
+| bench, 32K, `--moe-cache-mib 1024`, q8_0/q8_0 | pp512 / pp4096 / tg128 | 93.6 / 93.1 / **42.9 ± 0.5** | 580–830 pp / 50–70 tg |
+| bench, 131K, `--moe-cache-mib 512`, q8_0/q8_0 | pp512 / pp1024 / tg128 | 94.3 / 87.3 / **35.1 ± 0.4** | — |
+| server, 131K, text-only, cache 512 | sustained 600-token decode | **22.9 t/s** | 47–51 at 75–85K |
+| server, 65K + `mmproj-F16`, cache 768 | sustained 600-token decode | **29.9 t/s** @ 5493/5751 MiB | — |
+| server, 131K + `mmproj-F16` (once) | peak VRAM | **5401 MiB — loaded & served** | 128K zero-OOM (8 GiB) |
+| cold turn TTFT | wall | ~1.0 s | — |
+| tools (`--jinja`) | function call | ✅ `{"city":"London"}` | tool calling ✅ |
+| vision turn (1×1 PNG, 40-token budget) | wall | ~2.4 s (incl. generation) | 3.1 s screenshot |
+| needle recall @ ~8K depth, temp 0 | extraction | ✅ `zebra-lantern-741` | 32K needle ✅ |
+| 8K-token prompt (server) | pp rate | ~88 t/s (91.5 s) | — |
+
+**Verdict on the post's claims, from a 2 GiB-smaller card:** the shape reproduces — long-context 35B-A3B *serving* on a 6 GiB Turing card works (128K loads, vision loads, tools work, recall is correct), and warm decode lands at 55–75 % of the Super's range in proportion to the smaller hot-expert cache. The decode gap is mechanistic, not a mystery: the server log shows `unique_key_hit_rate=3.21%` at `ubatch <= 8` — at 512 MiB of expert cache a *sustained* 600-token turn streams nearly every token's top-8 experts over PCIe 3.0, while `llama-bench`'s `tg128` rides the pp-warmed LRU. Same cliff, one tier down.
+
+**Prefill is where the post's numbers do NOT transfer: ~94 t/s vs 580–830.** With `-ncmoe N`, every prefill ubatch streams up to ~570 MiB/layer of IQ2 experts through the ~15.75 GB/s PCIe 3.0 x16 bus — the post's own "PCIe is the ceiling" observation, read from the other side: triple-digit prefill on this architecture belongs to the Strata/PolyStrata resident-budget path, not llama.cpp CPU-expert mode. On an old card, pick the engine by prefill, exactly as `docs/qwen4-35b.md` already advises for the fleet.
+
+**`turbo4` lineage correction:** mainline `ikawrakow/ik_llama.cpp` has **no `turbo*` cache types** — its parser accepts only `f32/f16/bf16/q8_0/q4_0/q4_1/q5_0/q5_1/q6_0/iq4_nl` (`turbo4` → `Invalid cache type`, and the ggml type table's `tqk6/tqk7/tqp5..7` names are not accepted as cache types either). The `turbo*` naming belongs to the IceFog72/turboquant fork lineage. Reproduced as `-ctk q8_0 -ctv q4_0`, which matches the post's KV arithmetic: 131K measured `KV self size = 522 MiB` (K q8_0 341 + V q4_0 181) + 201 MiB f16 **indexer** cache (the QSA layers' separate K-cache — an unaccounted 200 MiB in the post's 1.04 GB figure).
+
+**Gotchas hit during the run (each cost one pass):** `llama-server` logs **`HTTP server listening`**, not llama.cpp's `server is listening` — a correct 131K+vision server was SIGTERMed by its own readiness poller twice before the marker was fixed; tool calls need **`--jinja`** (else `500: tools param requires --jinja flag`); hand-typed base64 PNGs kept coming out corrupt (generate with stdlib `zlib` instead); a `[ -s file ] ||` guard resurrected the stale invalid PNG across one rerun. The 131K+vision combo sits at ~350 MiB of headroom on 5751 usable — it loaded once and transiently refused on a later run; treat 65K+vision / 131K-text as the reliable envelopes on 6 GiB.
+
+Reproduce: `/tmp/opencode/q4/run-bench.sh {bench|chain}` (`NO_VISION=1` for text-only; `SERVER_WAIT` for cold-load ceilings; `RESULTS.md` beside it).
