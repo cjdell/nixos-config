@@ -27,6 +27,7 @@
   ./cpu-cap.nix
   ./folding.nix
   ./hardware-configuration.nix
+  ./llm.nix
   ./networking.nix
 
   # sops: the shared fleet key at /var/lib/sops-nix/key.txt decrypts

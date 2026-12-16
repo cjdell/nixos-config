@@ -1,0 +1,26 @@
+From e6cfa44982a37a6ce1a75772d1edffc7f3b0e8af Mon Sep 17 00:00:00 2001
+From: Chris Dell <cjdell@gmail.com>
+Date: Wed, 16 Dec 2026 00:24:27 +0000
+Subject: [PATCH] nix: pin CMAKE_CUDA_ARCHITECTURES to 75 (Turing) for local
+ build
+
+---
+ .devops/nix/package.nix | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/.devops/nix/package.nix b/.devops/nix/package.nix
+index 2ea0776..80acf43 100644
+--- a/.devops/nix/package.nix
++++ b/.devops/nix/package.nix
+@@ -186,7 +186,7 @@ effectiveStdenv.mkDerivation (
+         (
+           with cudaPackages.flags;
+           cmakeFeature "CMAKE_CUDA_ARCHITECTURES" (
+-            builtins.concatStringsSep ";" (map dropDot cudaCapabilities)
++            builtins.concatStringsSep ";" [ "75" ] # local patch: Turing-only (was cudaPackages.flags "all-major")
+           )
+         )
+       ]
+-- 
+2.56.0
+
