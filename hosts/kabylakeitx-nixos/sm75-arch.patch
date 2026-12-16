@@ -1,18 +1,18 @@
-From e6cfa44982a37a6ce1a75772d1edffc7f3b0e8af Mon Sep 17 00:00:00 2001
+From bcb6777e06b5084bc3c1aca131102053af6ec827 Mon Sep 17 00:00:00 2001
 From: Chris Dell <cjdell@gmail.com>
 Date: Wed, 16 Dec 2026 00:24:27 +0000
 Subject: [PATCH] nix: pin CMAKE_CUDA_ARCHITECTURES to 75 (Turing) for local
  build
 
 ---
- .devops/nix/package.nix | 2 +-
- 1 file changed, 1 insertion(+), 1 deletion(-)
+ .devops/nix/package.nix | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
 
 diff --git a/.devops/nix/package.nix b/.devops/nix/package.nix
-index 2ea0776..80acf43 100644
+index 2ea0776..0c69f5e 100644
 --- a/.devops/nix/package.nix
 +++ b/.devops/nix/package.nix
-@@ -186,7 +186,7 @@ effectiveStdenv.mkDerivation (
+@@ -186,9 +186,17 @@ effectiveStdenv.mkDerivation (
          (
            with cudaPackages.flags;
            cmakeFeature "CMAKE_CUDA_ARCHITECTURES" (
@@ -20,7 +20,17 @@ index 2ea0776..80acf43 100644
 +            builtins.concatStringsSep ";" [ "75" ] # local patch: Turing-only (was cudaPackages.flags "all-major")
            )
          )
++        # local patch: CUDA 13.4's libcudart_static .bss + 636 template TUs push
++        # the GOT/PLT of libggml.so past the PC32 +/-2 GiB reach under gcc 16
++        # (ld: "relocation truncated to fit: R_X86_64_REX_GOTPCRELX",
++        # "PC-relative offset overflow in PLT entry"). -z noseparate-code
++        # compacts the segment layout so the distances fit; CUDA 12.8 (older
++        # nixpkgs, the flake's own pin) links fine without it.
++        (cmakeFeature "CMAKE_EXE_LINKER_FLAGS" "-Wl,-z,noseparate-code")
++        (cmakeFeature "CMAKE_SHARED_LINKER_FLAGS" "-Wl,-z,noseparate-code")
        ]
+       ++ optionals useRocm [
+         (cmakeFeature "CMAKE_HIP_COMPILER" "${rocmPackages.llvm.clang}/bin/clang")
 -- 
 2.56.0
 
