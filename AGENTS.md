@@ -515,6 +515,30 @@ The pinned nixpkgs ships **patchelf 0.19.2**, which mangles NVIDIA's prebuilt bi
 
 Full details: **`docs/patchelf.md`**.
 
+## nixpkgs `cudaPackages` compiles every CUDA arch (`all-major`) — pin `sm_75` on old cards
+
+Building `github:ikawrakow/ik_llama.cpp#packages.x86_64-linux.cuda` (or any flake
+llama.cpp with CUDA) resolves `-DCMAKE_CUDA_ARCHITECTURES=75;80;86;89;90;100;120` —
+all 636 `mmq-instance-*`/`fattn-mma-*` TUs run `cicc` **7×** (3–4 GB spikes on the
+`fattn-mma` ones). Consequences proven live 2026-12-15 on kabylakeitx-nixos: the
+build OOM-killed on **zen3** (`exit 9` at `[182/636]` — Nix then retried remotely and
+fell back to local, which is what the doubled `building … on ssh-ng://…` log lines
+mean, not a misconfiguration), and the local fallback **hard-froze the box** because
+that host had silently booted with **zero swap** (`hardware-configuration.nix`
+`swapDevices` held only a commented-out, dead partition UUID — `swapon --show` is
+the only reliable check; fixed in `e0ccee6` with `/swapfile`).
+
+- **The flake scope cannot be overridden from the CLI** — `legacyPackages.x86_64-linux`
+  does not expose `cudaPackages` (`? cudaPackages` → `false`), so `overrideScope`
+  can't re-inject it. Fix: clone the pin, hardcode `[ "75" ]` in
+  `.devops/nix/package.nix`, `git add` (staged or invisible), `git+file://`, and
+  `--option builders ''` — ~7× faster, ~20 min on 4 cores.
+- **Community context:** the "Qwen4-35B-A3B on an 8 GB 2060 SUPER, 50–70 tok/s,
+  128K" posts are *real* (`--moe-cache-mib` hot experts + `-ctk q8_0 -ctv turbo4`;
+  PolyStrata #616 measured 75.2 tok/s on exactly that card).
+
+Full write-up + the working recipe: **`docs/ik-llama-cuda-build.md`**.
+
 ## Web fetching (context safety)
 
 `fetch` returns the **entire page** into the conversation with no size cap — a single large fetch can overflow the model's context window. Follow this order:
