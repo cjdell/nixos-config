@@ -58,7 +58,13 @@
         STAMP=${DATA.stampDir}/posted
         SECRET=/run/secrets/slack_url
         limit=${toString pagerTimeout}
-        WD=$(command -v ups-watchdog)
+        # The absolute system path, not `command -v`. The first deployed version used `command -v`, and the
+        # unit's `PATH` does not carry `/run/current-system/sw/bin`, so `$WD` was empty and `timeout` died
+        # with 127 (`command not found`): every reading answered `unknown` — measured 2026-12-16, the
+        # `Reading: -- … (exit 127)` lines in the channel. `environment.systemPackages` puts the crate
+        # here, and the same reasoning as `./ups.nix`'s units applies: an absolute store path, because a
+        # unit's PATH is not the login shell's.
+        WD=/run/current-system/sw/bin/ups-watchdog
 
         # A run that finds no marker in `$STATE` is the first run in this boot. That is the fact the message
         # has to carry: the pager did not see the moment of the change, so the change is *between the last
@@ -157,14 +163,21 @@
         conf="$STATE/curl.conf"
         payload="$STATE/payload.json"
         # `jq -Rs` is the only writer of the JSON here, so a newline or a quote in the message cannot break
-        # it. Every Slack answer is HTTP 200, so `ok` is the only status that means anything
-        # (docs/camera-slack-feed.md): a webhook that accepted the bytes and refused the post reads as
-        # success without that check.
+        # it. Every Slack answer is HTTP 200, so the body is the only status (docs/camera-slack-feed.md).
+        # The body's shape is measured, not assumed: an *incoming webhook* answers the plain text `ok`, while
+        # the bot API answers `{"ok":true}`. The first deployed version required `"ok":true`, called every
+        # accepted post a failure, never wrote the stamp, and re-posted the same state from the timer every
+        # two minutes — the spam this fixes. Accept both shapes; refuse anything else.
         printf '%s\n' "$msg" | $JQ -Rs '{"text": .}' > "$payload"
         printf 'url = "%s"\n' "$($CAT "$SECRET")" > "$conf"
         resp=$($CURL -sS -m "$limit" -K "$conf" -H 'Content-Type: application/json' --data-binary "@$payload" 2>&1)
         $CO/rm -f "$conf" "$payload"
-        if [ -z "$resp" ] || ! printf '%s' "$resp" | $GREP -q '"ok":true'; then
+        accepted=0
+        case "$resp" in
+          ok) accepted=1 ;;
+          *'"ok":true'*) accepted=1 ;;
+        esac
+        if [ "$accepted" = 0 ]; then
           printf '%s\n' "note — the webhook did not accept the message: $resp. The stamp is not written, so the next run posts it again." \
             | $CAT2 -t ups-alert -p err
           exit 30
