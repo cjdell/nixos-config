@@ -143,4 +143,3 @@ in {
 # chmod og-rwx server.key
 # systemctl restart postgresql
 # journalctl -u postgresql.service
-

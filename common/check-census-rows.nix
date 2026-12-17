@@ -295,10 +295,10 @@ let
       else []
     )
     ++ builtins.concatLists (map (n:
-      if isCidr n
-      then []
-      else ["localPrefixes rendered a malformed prefix: ${n}"])
-    rows.networks)
+        if isCidr n
+        then []
+        else ["localPrefixes rendered a malformed prefix: ${n}"])
+      rows.networks)
     ++ (
       if !isAddress rows.dns
       then ["hosts.nix router is not a parsable address"]
@@ -314,16 +314,16 @@ let
     )
     ++ builtins.concatLists
     (map (line:
-      if line == ""
-      then []
-      else badHostsLine line)
-    (builtins.filter (l: builtins.isString l && l != "") (builtins.split "\n" rows.recordsHosts)))
+        if line == ""
+        then []
+        else badHostsLine line)
+      (builtins.filter (l: builtins.isString l && l != "") (builtins.split "\n" rows.recordsHosts)))
     ++ builtins.concatLists
     (map (line:
-      if line == ""
-      then []
-      else badHostsLine line)
-    (builtins.filter (l: builtins.isString l && l != "") (builtins.split "\n" rows.intVhostHosts)))
+        if line == ""
+        then []
+        else badHostsLine line)
+      (builtins.filter (l: builtins.isString l && l != "") (builtins.split "\n" rows.intVhostHosts)))
     ++ builtins.concatLists (map badReservation (builtins.attrNames RECORDS))
     ++ builtins.concatLists (map badDoorAddress rows.doorAddresses)
     # The rendered artefacts, not the tables they came from — see `badRenderedKey`.
@@ -348,10 +348,10 @@ let
     # the proof the weaker rule was wrong: it is `answeredBy` and `legacy`, not `exempt`,
     # and the door's own guard on `names` is `machines/gw/int-dns.nix`.)
     ++ builtins.concatLists (map (n:
-      if builtins.elem n INT.names
-      then ["int-dns.nix ${n} is both a door `names` row and an `answeredBy` socket — the census would declare the fact twice"]
-      else [])
-    (builtins.attrNames INT.answeredBy));
+        if builtins.elem n INT.names
+        then ["int-dns.nix ${n} is both a door `names` row and an `answeredBy` socket — the census would declare the fact twice"]
+        else [])
+      (builtins.attrNames INT.answeredBy));
 
   okIfEmpty = errs:
     if errs == []

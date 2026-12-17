@@ -6,7 +6,8 @@
   modulesPath,
   ...
 }:
-with lib; let
+with lib;
+let
   # Create the directory that contains the Nix store.
   #
   # NOTE: `./make-store-dir.nix` does not exist and never did in this tree — it is

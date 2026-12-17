@@ -218,10 +218,10 @@ let
 
   matched = ls:
     builtins.filter (x: x != null && x != []) (map (x:
-      if x == null
-      then null
-      else builtins.head x)
-    ls);
+        if x == null
+        then null
+        else builtins.head x)
+      ls);
 
   # The kinds a following line may *continue*.  A heading, table row, fence or html tag starts a
   # block of its own, so a line of one of those kinds is never a hard wrap; `blank` ends a chunk.

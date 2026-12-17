@@ -125,4 +125,3 @@ in {
 ## Make a Authentik signed in user as admin...
 # sudo -u postgres psql matrix-synapse
 # UPDATE users SET admin = 1 WHERE name = '@cjdell:matrix.leighhack.org';
-

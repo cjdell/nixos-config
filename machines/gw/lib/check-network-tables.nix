@@ -149,11 +149,11 @@ let
   # ./network-tables.nix rather than an exported attribute, so it is spelled out
   # here.
   recordValues = builtins.attrValues (builtins.mapAttrs (name: r:
-    r
-    // {
-      inherit name;
-    })
-  RECORDS);
+      r
+      // {
+        inherit name;
+      })
+    RECORDS);
 
   # The rendered hosts file, checked as text rather than as a table: the shape of
   # the line is the fact dnsmasq cares about, and both assertions below are about

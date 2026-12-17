@@ -101,15 +101,15 @@ let
   in
     builtins.filter (x: x != "") (
       (map (w:
-        if has w src
-        then "${f}: contains the device fact \"${w}\" — that belongs in src/drivers/"
-        else "")
-      DEVICE_FACTS)
+          if has w src
+          then "${f}: contains the device fact \"${w}\" — that belongs in src/drivers/"
+          else "")
+        DEVICE_FACTS)
       ++ (map (w:
-        if has w src
-        then "${f}: spawns a process (\"${w}\") — a source or a sink is a trait so this has one home"
-        else "")
-      PROCESS_SPAWNS)
+          if has w src
+          then "${f}: spawns a process (\"${w}\") — a source or a sink is a trait so this has one home"
+          else "")
+        PROCESS_SPAWNS)
     );
 
   findings = builtins.concatMap facts CORE;
