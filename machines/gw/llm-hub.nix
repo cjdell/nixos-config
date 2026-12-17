@@ -263,6 +263,11 @@ in {
     environment.etc = {
       # Two generated files, neither of which contains a model id, a context window or a key:
       # the addresses to ask, and the `<box>/<pack>` menu to offer (rule 31).
+      # `llm-hub` reads both once at startup, so `restartTriggers` on the two derivations
+      # is the only thing that moves a changed menu into the live process — measured
+      # 2026-12-17: a switch wrote a new `/etc/llm-hub/plans.json`, `ExecMainStartTimestamp`
+      # stayed on 2026-12-14, and the router kept answering the old menu while `route.rs`
+      # refused the new row as "not offered".
       "llm-hub/endpoints.json".source = pkgs.writeText "llm-hub-endpoints.json" HUB.toJSON;
       "llm-hub/plans.json".source = pkgs.writeText "llm-hub-plans.json" PLANS.toJSON;
     };
@@ -306,6 +311,16 @@ in {
       serveFlags = commonFlags ++ routeFlags;
     in {
       description = "The inference router and inventory page (llm.int.leighhack.org)";
+      # `llm-hub` reads `/etc/llm-hub/endpoints.json` and `/etc/llm-hub/plans.json` once at
+      # startup, so `restartTriggers` on the two derivations is the only thing that moves a
+      # changed menu into the live process — measured 2026-12-17: a switch wrote a new
+      # `/etc/llm-hub/plans.json`, `ExecMainStartTimestamp` stayed on 2026-12-14, and the
+      # router kept answering the old menu while `route.rs` refused the new row as
+      # "not offered". The same silence outlives an `endpoints.json` change.
+      restartTriggers = [
+        config.environment.etc."llm-hub/endpoints.json".source
+        config.environment.etc."llm-hub/plans.json".source
+      ];
       after = [
         "network-online.target"
         "llm-hub-probe.service"
