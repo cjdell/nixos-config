@@ -37,6 +37,15 @@
   # This box is a video workbench, not a pure heater: no fah-panel and no
   # sleep-disable (the shared folding-heater.nix enables both by default).
   services.fah-panel.enable = false;
+
+  # Lease-managed like llama-qwen4 (./gpu-mode.nix): the shared module sets
+  # wantedBy=multi-user.target — correct for the pure heaters, but here it
+  # means every `nixos-rebuild switch` re-starts fah-client mid-lease (proven
+  # live 2026-12-17: a switch started it beside a loading llama-qwen4 and the
+  # FAH core grabbed 5314 MiB of the ~5751 usable). The shared pause-window
+  # guard cannot help: it checks `llama-server.service` (zen3's unit name),
+  # which does not exist here. Drop wantedBy so only `gpu-mode fah` starts it.
+  systemd.services.fah-client.wantedBy = lib.mkForce [ ];
   systemd.sleep.settings.Sleep = {
     AllowSuspend = "yes";
     AllowHibernation = "yes";
