@@ -27,6 +27,21 @@
 # `relaxed` — was wrong: nothing there had added itself to the group, which is the only
 # reason it was never affected.
 #
+# The victim here is now the fleet's pi agent, and it is still uid 1234. Every box has
+# one `leigh-admin` account (`common/users.nix`), and pi runs inside
+# `user@1234.service/tmux-spawn-*.scope`. A build that picked uid 1234 would end every
+# process that user owns on that box: the agent's shell, its tmux, and the ssh hop that
+# started the build. That is why this file guards the group twice rather than once.
+#
+# When a session dies during a build, read the group before blaming the build. Both
+# commands are read-only:
+#
+#   getent group nixbld                            # only nixbld1 … nixbld32
+#   journalctl -u nixbld-guard -o cat | tail      # the removal the timer made
+#
+# A session that dies with a clean group was not killed by a build: logind stopped
+# `user@1234.service` when the ssh session closed. `common/users.nix` owns that half.
+#
 # Nothing needs the membership, whatever that file's comment used to say:
 #
 #   * `allowed-users = *` already admits every local user to the daemon, and that

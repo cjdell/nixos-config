@@ -53,6 +53,11 @@
     #
     # With lingering on the user manager survives the session teardown, so tmux and a
     # detached build survive too.
+    #
+    # There is a second way this session dies, and it is not logind: a nix build SIGKILLs
+    # the UID it chose from the `nixbld` group, before and after every build. The agent is
+    # uid 1234, so an account here joining `nixbld` kills the agent. The assertion and the
+    # timer in ./nixbld.nix are the defence; read that header before debugging one.
     linger = true;
   };
 
