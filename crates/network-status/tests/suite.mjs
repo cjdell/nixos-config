@@ -110,7 +110,7 @@ await run('tabs render as a tablist, with the state attributes the library puts 
   const labels = (await tabs.allInnerTexts()).map(flat);
   assert.deepEqual(
     labels,
-    ['Overview', 'Uplink', 'Connections', 'DHCP leases', 'Servers', 'Interfaces & issues'],
+    ['Overview', 'Uplink', 'Connections', 'DHCP leases', 'Servers', 'Grid power', 'Interfaces & issues'],
     'one tab per question, in the order app.rs draws them',
   );
   const first = tabs.nth(0);
@@ -439,7 +439,7 @@ await run('a lease file that stopped being written banners as a snapshot, not as
 await run('every class the components emit has a rule in the sheet', async () => {
   await page.goto(BASE);
   const offenders = {};
-  for (const label of ['Overview', 'Uplink', 'Connections', 'DHCP leases', 'Servers', 'Interfaces & issues']) {
+  for (const label of ['Overview', 'Uplink', 'Connections', 'DHCP leases', 'Servers', 'Grid power', 'Interfaces & issues']) {
     const [t] = await tabsByName(label);
     await t.click();
     await until(`${label} to render`, async () => (await page.locator('[role=tabpanel]:not([hidden]) [class]').count()) > 0);
@@ -605,10 +605,32 @@ await run('the servers tab shows the evidence, its one wake button, and no power
 // lease, server and wan fixtures guarantee rows on the other three.  The viewport
 // is reset afterwards, because the painted check below asserts page width against
 // the viewport it runs in.
+await run('the grid power tab names the record, its pair, and an open drop it refuses to close', async () => {
+  const [grid] = await tabsByName('Grid power');
+  await grid.click();
+  const t = await until('a grid power row', async () => {
+    const x = await panelText();
+    return /apc-observing/.test(x) ? x : null;
+  });
+  // The pair is the backend's configuration, printed from the response — never a name the
+  // page hardcoded. If ups-events-data.nix renames the event, this sentence follows it.
+  assert.match(t, /A drop is a apc-observing line and its end is the next apc-restored/i);
+  // The fixture is one paired interval (120 s) and one open drop. The paired number is what the
+  // summary may count; the open one must be named and never measured.
+  assert.match(t, /2 min/, 'the paired interval is in the summary');
+  assert.match(t, /Mains drops[\s\S]*2/, 'both drop lines are counted');
+  assert.match(t, /Drop still open[\s\S]*\d{10}/, 'an open drop is shown with its instant, not closed at "now"');
+  // The torn tail is reported, never guessed at.
+  assert.match(t, /1 line was not a row/i, 'the half-written tail is counted as malformed');
+  // Every row names its own source, which is the provenance the record carries.
+  assert.match(t, /upssched/, 'a NUT-raised line says upssched wrote it');
+  assert.match(t, /\/ups-events\.csv/, 'and the page points at the machine-readable view');
+});
+
 await run('every table restacks into labelled cards at phone width', async () => {
   await page.setViewportSize({ width: 390, height: 844 });
   let labelledTotal = 0;
-  for (const label of ['Uplink', 'Connections', 'DHCP leases', 'Servers']) {
+  for (const label of ['Uplink', 'Connections', 'DHCP leases', 'Servers', 'Grid power']) {
     const [tab] = await tabsByName(label);
     await tab.click();
     const shape = await until(`${label} at 390px`, async () =>

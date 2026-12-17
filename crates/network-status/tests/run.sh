@@ -177,8 +177,25 @@ cat > "$WAN" <<EOF
   "repairs": []
 }
 EOF
+# The grid record, as a fixture — the same reasoning as the lease file and the WAN status:
+# `/var/lib/ups-events/log.csv` is a fact about the router's mains, and on the box that runs the
+# suite it is either absent (the tab renders nothing and the phone-width check walks an empty
+# table) or full of somebody's real outages.  The shape is the dispatcher's own — `epoch,utc,
+# event,written_by`, rows only, no header — and it carries the four states the tab exists to
+# show: a paired interval (so `on battery` and `longest` are non-zero), a second drop (so the
+# counts are not one), an *open* drop as the last line (the amber cell and the "cannot tell"
+# sentence), and a torn tail (so `malformed` is visible and never guessed at).
+UPSEV="$WORKDIR/ups-events.csv"
+T0=$((NOW - 7200))
+printf '%s\n' \
+  "$T0,$(date -u -d "@$T0" '+%Y-%m-%dT%H:%M:%SZ'),apc-observing,upssched" \
+  "$((T0 + 120)),$(date -u -d "@$((T0 + 120))" '+%Y-%m-%dT%H:%M:%SZ'),apc-restored,upssched" \
+  "$((T0 + 3600)),$(date -u -d "@$((T0 + 3600))" '+%Y-%m-%dT%H:%M:%SZ'),apc-observing,upssched" \
+  "$((T0 + 3600 + 30))," > "$UPSEV"
+
 "$BIN" --local --bind 127.0.0.1 --port "$PORT" --interval 1 \
-  --leases-file "$LEASES" --wan-status "$WAN" --vlan vlan226=10.3.2.0/24 --local-prefix 127.0.0.0/8 \
+  --leases-file "$LEASES" --wan-status "$WAN" --ups-events-file "$UPSEV" \
+  --vlan vlan226=10.3.2.0/24 --local-prefix 127.0.0.0/8 \
   --servers "testbox=127.0.0.1" --status-port 8088 --status-timeout 1 \
   --health-port 9100 --health-refresh 30 --health-load-factor 2 --health-mem-pct 10 \
   --wake "testbox=aa:bb:cc:dd:ee:ff" --wake-token "suite-token" > "$LOG_SERVER" 2>&1 &

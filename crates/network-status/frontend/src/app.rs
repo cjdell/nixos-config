@@ -29,6 +29,7 @@ use crate::charts::{BwCard, ConnChart, LoadChart};
 use crate::connections::ConnectionsPanel;
 use crate::leases::LeasesPanel;
 use crate::servers::ServersPanel;
+use crate::ups_events::UpsEventsPanel;
 use crate::panels::{Banner, Header, IfaceCards, Issues};
 use crate::state::{PANELS, Store, start};
 use crate::wan::WanPanel;
@@ -114,6 +115,9 @@ fn panel(store: Store, id: &str) -> Element {
         }
         "servers" => {
             rsx! { ServersPanel { store: store } }
+        }
+        "ups-events" => {
+            rsx! { UpsEventsPanel { store: store } }
         }
         _ => {
             rsx! { section { class: "card wide", BwCard { store: store } } }

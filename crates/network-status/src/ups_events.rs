@@ -267,7 +267,10 @@ pub fn json(args: &Args, log: &Log, now: u64) -> String {
 }
 
 /// `epoch,utc,event,written_by` — re-emitted from the parse, so a supplier's spreadsheet gets one
-/// header, four fields per row, and no torn tail.
+/// header, four fields per row, and no torn tail. The rendering of these rows for a *person* is the
+/// SPA's `Grid power` tab (`frontend/src/ups_events.rs`), and there is deliberately no second
+/// server-rendered table to keep in step with it: the JSON, the CSV and the tab are three views of one
+/// parse, not three formattings of the same summary.
 pub fn csv(log: &Log) -> String {
     let mut out = String::from("epoch,utc,event,written_by\n");
     for e in &log.rows {
@@ -277,180 +280,6 @@ pub fn csv(log: &Log) -> String {
         ));
     }
     out
-}
-
-/// `&`, `<`, `>` and `"` are the four that break markup in an attribute or a text node. `written_by`
-/// is a kernel-supplied command name and an event name is a store-built string, so none of them is
-/// attacker-controlled today — and an escape here costs nothing.
-fn esc(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            _ => out.push(c),
-        }
-    }
-    out
-}
-
-/// `0` → `0 s`, `30` → `30 s`, `1200` → `20 min`, `3720` → `1 h 2 min`.
-///
-/// Under a minute is printed in **seconds**, because the whole reason this page exists is the
-/// twenty-second dip a supplier insists did not happen: `0 min` would round a real blip away to "no
-/// time at all". The page and a person reading a screenshot need the same words, so there is one
-/// formatter.
-fn human_duration(secs: u64) -> String {
-    let h = secs / 3600;
-    let m = (secs % 3600) / 60;
-    if h == 0 && m == 0 {
-        format!("{secs} s")
-    } else if h == 0 {
-        format!("{m} min")
-    } else {
-        format!("{h} h {m} min")
-    }
-}
-
-/// The `utc` string this file wrote for `epoch`, or `—` when the epoch is absent.
-fn utc_of(rows: &[Event], epoch: Option<u64>) -> String {
-    match epoch {
-        Some(ep) => rows
-            .iter()
-            .find(|e| e.epoch == ep)
-            .map(|e| e.utc.clone())
-            .unwrap_or_else(|| ep.to_string()),
-        None => "—".to_string(),
-    }
-}
-
-/// The web view: the summary a supplier complaint is made of, then every row, newest first.
-///
-/// This is a server-rendered page, not the SPA: the record is a table with no controls, and a panel in
-/// `frontend/` would make the same rows a second rendering to keep in step (and a `dist/` to rebuild).
-/// The dark palette is `serve.rs`'s `fallback_html`'s, so the page beside the dashboard looks like it.
-pub fn html(args: &Args, log: &Log, now: u64) -> String {
-    let summary = summarize(&log.rows, &args.ups_events_drop, &args.ups_events_restore, now);
-    let all = log.rows.len();
-    let max = args.ups_events_max_rows;
-    let shown: Vec<&Event> = log.rows.iter().rev().take(max).collect();
-
-    let first_utc = utc_of(&log.rows, summary.first_epoch);
-    let last_utc = utc_of(&log.rows, summary.last_epoch);
-    let open = if summary.open_drop {
-        format!("yes — since {}", esc(&utc_of(&log.rows, summary.open_since)))
-    } else {
-        "no".to_string()
-    };
-
-    let summary_rows = [
-        ("Mains drops", jnum(summary.drops as u64)),
-        ("Mains restores", jnum(summary.restores as u64)),
-        ("Drops in the last 30 days", jnum(summary.drops_last_30d as u64)),
-        ("Drops in the last 90 days", jnum(summary.drops_last_90d as u64)),
-        ("Time on battery (paired)", human_duration(summary.on_battery_seconds)),
-        (
-            "Longest single drop",
-            human_duration(summary.longest_seconds),
-        ),
-        ("Drop still open", open),
-        ("First line", esc(&first_utc).to_string()),
-        ("Last line", esc(&last_utc).to_string()),
-        ("Unreadable lines", jnum(log.malformed as u64)),
-        ("Source file", esc(&args.ups_events_file.clone().unwrap_or_default())),
-    ];
-    let summary_html: Vec<String> = summary_rows
-        .iter()
-        .map(|(k, v)| format!("<tr><th>{}</th><td>{}</td></tr>", esc(k), v))
-        .collect();
-
-    let counts_html: Vec<String> = counts(&log.rows)
-        .iter()
-        .map(|(n, c)| format!("<tr><th>{}</th><td>{}</td></tr>", esc(n), c))
-        .collect();
-
-    let rows_html: Vec<String> = shown
-        .iter()
-        .map(|e| {
-            format!(
-                "<tr><td class=\"num\">{}</td><td>{}</td><td>{}</td><td class=\"muted\">{}</td></tr>",
-                e.epoch,
-                esc(&e.utc),
-                esc(&e.event),
-                esc(&e.written_by),
-            )
-        })
-        .collect();
-
-    let note = if summary.open_drop {
-        "<p class=\"warn\">The last line is a drop with no restore after it. The record cannot tell \
-         \"still on battery\" from \"the box died mid-outage and never wrote the end\" — the interval \
-         is not counted in the totals above.</p>"
-    } else {
-        ""
-    };
-    let truncated = if all > max {
-        format!(
-            "<p class=\"warn\">Showing the newest {max} of {all} rows. `/ups-events.csv` and \
-             `/api/ups-events` answer every row.</p>"
-        )
-    } else {
-        String::new()
-    };
-
-    format!(
-        r#"<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Grid power — every mains drop and restore on gw</title>
-<style>
-body {{ font: 15px/1.5 system-ui, sans-serif; background: #0d1117; color: #d7e0e8; margin: 0; padding: 24px; }}
-h1 {{ font-size: 22px; margin: 0 0 4px; }}
-p.lede {{ color: #8b98a5; margin: 0 0 20px; max-width: 70ch; }}
-h2 {{ font-size: 16px; margin: 28px 0 8px; color: #8b98a5; }}
-table {{ border-collapse: collapse; width: 100%; max-width: 900px; }}
-th, td {{ text-align: left; padding: 6px 10px; border-bottom: 1px solid #21262d; vertical-align: top; }}
-td:first-child {{ width: 22ch; }}
-.num {{ font-variant-numeric: tabular-nums; }}
-.muted {{ color: #8b98a5; }}
-.warn {{ color: #f0b72f; max-width: 70ch; }}
-a {{ color: #58a6ff; }}
-</style>
-</head>
-<body>
-<h1>Grid power: every mains drop and restore on <code>gw</code></h1>
-<p class="lede">One line per event, written by NUT's own notification callback at the instant it
-fired, on this box's disk, never rotated. A drop is <code>{drop}</code> and its end is the next
-<code>{restore}</code>; <code>apc-comm-lost</code> means the read itself died
-(<code>docs/ups-and-fleet-shutdown.md</code> §7a), not the mains.</p>
-<table>{summary}</table>
-{note}
-<h2>Events</h2>
-<table>{counts}</table>
-{truncated}
-<h2>The record — newest first</h2>
-<table>
-<thead><tr><th>epoch</th><th>UTC</th><th>event</th><th>written by</th></tr></thead>
-<tbody>{rows}</tbody>
-</table>
-<p class="muted">Machine-readable: <a href="/ups-events.csv"><code>/ups-events.csv</code></a> (every row)
-and <a href="/api/ups-events"><code>/api/ups-events</code></a> (JSON, with the same summary).
-Written by <code>machines/gw/ups.nix</code>, read by <code>crates/network-status/src/ups_events.rs</code>.</p>
-</body>
-</html>
-"#,
-        drop = esc(&args.ups_events_drop),
-        restore = esc(&args.ups_events_restore),
-        summary = summary_html.join(""),
-        counts = counts_html.join(""),
-        rows = rows_html.join(""),
-        note = note,
-        truncated = truncated,
-    )
 }
 
 /// `now`, in seconds since the epoch, for the 30/90-day windows.
@@ -543,19 +372,6 @@ mod tests {
     }
 
     #[test]
-    fn a_duration_reads_in_words() {
-        // Under a minute stays in seconds: a 30 s dip is the whole subject, and `0 min` would round
-        // the fact away.
-        assert_eq!(human_duration(0), "0 s");
-        assert_eq!(human_duration(30), "30 s");
-        assert_eq!(human_duration(59), "59 s");
-        assert_eq!(human_duration(60), "1 min");
-        assert_eq!(human_duration(1200), "20 min");
-        assert_eq!(human_duration(3720), "1 h 2 min");
-        assert_eq!(human_duration(7320), "2 h 2 min");
-    }
-
-    #[test]
     fn every_name_in_the_file_is_counted() {
         let rows = vec![e(1, "apc-observing"), e(2, "apc-never-seen"), e(3, "apc-restored")];
         let c = counts(&rows);
@@ -565,8 +381,4 @@ mod tests {
         assert_eq!(c[1].1, 1);
     }
 
-    #[test]
-    fn markup_in_a_field_cannot_open_a_tag() {
-        assert_eq!(esc("a<b>&\"c"), "a&lt;b&gt;&amp;&quot;c");
-    }
 }

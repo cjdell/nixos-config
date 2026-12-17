@@ -76,13 +76,15 @@ pub fn local_prefixes_json(args: &Args) -> String {
     format!("[{}]", inner.join(","))
 }
 
-/// The three views of the permanent grid record — `html`, `csv`, `json` — and the two refusals.
+/// The two views of the permanent grid record — `csv`, `json` — and the two refusals.
 ///
 /// No `--ups-events-file` is a 404 that names the flag, like every other disabled source here, and an
-/// unreadable file is a 503 with the operating system's own words: an empty table or an empty page
-/// would read as "the grid has been perfect for years", which is the one conclusion the file exists
-/// to make impossible (`ups_events.rs`). `csv` always carries every row; `html` and `json` cap at
-/// `--ups-events-max-rows` and say so (`truncated`, and a banner).
+/// unreadable file is a 503 with the operating system's own words: an empty table would read as "the
+/// grid has been perfect for years", which is the one conclusion the file exists to make impossible
+/// (`ups_events.rs`). `csv` always carries every row; `json` caps at `--ups-events-max-rows` and says
+/// so (`truncated`). The *human* rendering of these rows is the SPA's `Grid power` tab
+/// (`frontend/src/ups_events.rs`) — one table on the page, not a second server-rendered one to keep in
+/// step with it.
 pub fn ups_events_reply(args: &Args, kind: &str) -> common_web::Reply {
     let Some(path) = args.ups_events_file.as_deref() else {
         return common_web::Reply::json(
@@ -101,7 +103,6 @@ pub fn ups_events_reply(args: &Args, kind: &str) -> common_web::Reply {
                 ));
                 reply
             }
-            "html" => common_web::Reply::html(200, &ups_events::html(args, &log, ups_events::now_epoch())),
             _ => common_web::Reply::json(200, &ups_events::json(args, &log, ups_events::now_epoch())),
         },
         Err(e) => common_web::Reply::json(503, &format!(r#"{{"error":{}}}"#, quoted(&e))),
@@ -257,10 +258,9 @@ pub fn route(
             },
         },
         // The permanent grid record (`ups_events.rs`): what NUT's notification callback dated, on
-        // disk, forever — the page a person reads, the CSV a supplier receives, the JSON anything
-        // else charts. Same three refusals as `/api/leases`: no flag is a 404 naming the flag, an
-        // unreadable file is a 503 with the OS's words, and an empty table is never a 200.
-        ("GET", "/ups-events") => ups_events_reply(args, "html"),
+        // disk, forever — the CSV a supplier receives and the JSON the dashboard's `Grid power` tab
+        // renders. Same refusals as `/api/leases`: no flag is a 404 naming the flag, an unreadable
+        // file is a 503 with the OS's words, and an empty table is never a 200.
         ("GET", "/ups-events.csv") => ups_events_reply(args, "csv"),
         ("GET", "/api/ups-events") => ups_events_reply(args, "json"),
         // The Servers tab (`/api/servers`).  Empty server list means the tab is
@@ -469,7 +469,7 @@ mod tests {
 
         let no_file = args_with(true);
         assert!(no_file.ups_events_file.is_none());
-        for p in ["/ups-events", "/ups-events.csv", "/api/ups-events"] {
+        for p in ["/ups-events.csv", "/api/ups-events"] {
             let r = route("GET", p, &empty, &empty_headers(), &state, &no_file);
             assert_eq!(r.status, 404, "{p}: {}", body_of(&r));
             assert!(
@@ -542,14 +542,6 @@ mod tests {
         );
         assert_eq!(body.lines().count(), 4, "{body}");
 
-        // The page says the same things in words a person can screenshot.
-        let r = route("GET", "/ups-events", &empty, &empty_headers(), &state, &args);
-        let body = body_of(&r);
-        assert_eq!(r.status, 200, "{body}");
-        assert_eq!(r.content_type, "text/html; charset=utf-8");
-        assert!(body.contains("<td>2 min</td>"), "120 s prints as 2 min: {body}");
-        assert!(body.contains("apc-observing"), "{body}");
-        assert!(body.contains("yes — since"), "an open drop is named: {body}");
         let _ = std::fs::remove_file(&path);
     }
 

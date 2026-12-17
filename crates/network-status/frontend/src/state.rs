@@ -18,7 +18,8 @@ use js_sys::Date;
 use wasm_bindgen::prelude::*;
 
 use crate::api::{
-    self, Config, ConnResponse, History, LeaseResponse, ServersResponse, Snapshot, WanStatus,
+    self, Config, ConnResponse, History, LeaseResponse, ServersResponse, Snapshot, UpsEventsResponse,
+    WanStatus,
 };
 
 /// Rolling window, in samples. The old number, kept: the sparklines draw 90 points and
@@ -55,12 +56,13 @@ pub fn default_config() -> Config {
 /// The tabs, in order. `id` is what the URL fragment names — a bookmark of `#leases`
 /// opens on leases — and `label` is what the tab prints. The tabs are by *question*, not
 /// by widget; the reason is in `app.rs`.
-pub const PANELS: [(&str, &str); 6] = [
+pub const PANELS: [(&str, &str); 7] = [
     ("overview", "Overview"),
     ("uplink", "Uplink"),
     ("connections", "Connections"),
     ("leases", "DHCP leases"),
     ("servers", "Servers"),
+    ("ups-events", "Grid power"),
     ("network", "Interfaces & issues"),
 ];
 
@@ -120,6 +122,11 @@ pub struct Store {
     /// first poll has not answered.
     pub servers: Signal<Option<ServersResponse>>,
     pub servers_err: Signal<Option<String>>,
+    /// The permanent grid record, read from `/api/ups-events`.  `None` means the backend has no
+    /// `--ups-events-file` (the route answers 404 and the panel shows that reason) or the first
+    /// poll has not answered.
+    pub ups_events: Signal<Option<UpsEventsResponse>>,
+    pub ups_events_err: Signal<Option<String>>,
     /// Per-row health sparkline history, keyed by server name. Written only by
     /// `poll_servers`, and only when a number actually moved: the backend caches
     /// readings for `--health-refresh` seconds, and a poll between refreshes
@@ -165,6 +172,8 @@ impl Store {
             wan_err: Signal::new(None),
             servers: Signal::new(None),
             servers_err: Signal::new(None),
+            ups_events: Signal::new(None),
+            ups_events_err: Signal::new(None),
             health_hist: Signal::new(std::collections::HashMap::new()),
             snap_err: Signal::new(None),
             controls: Signal::new(ConnControls {
@@ -298,6 +307,22 @@ impl Store {
                 self.last.set(Some(s));
             }
             Err(e) => self.snap_err.set(Some(e)),
+        }
+    }
+
+    /// The permanent grid record (`/api/ups-events`): every mains drop and restore NUT's
+    /// notification callback dated, on the router's disk. It is its own endpoint and its own
+    /// error signal for the same reason the WAN status is: a file the service account cannot
+    /// open answers 503 with the OS's words here, while every other panel keeps answering — and
+    /// a backend built without `--ups-events-file` answers 404 naming the flag, which the panel
+    /// prints rather than an empty table ("the grid has been perfect for years").
+    pub async fn poll_ups(mut self) {
+        match api::get_json::<UpsEventsResponse>("/api/ups-events").await {
+            Ok(r) => {
+                self.ups_events.set(Some(r));
+                self.ups_events_err.set(None);
+            }
+            Err(e) => self.ups_events_err.set(Some(e)),
         }
     }
 
@@ -521,6 +546,7 @@ pub fn start(mut store: Store) {
             store.poll().await;
             store.poll_wan().await;
             store.poll_servers().await;
+            store.poll_ups().await;
             store.poll_conns().await;
             store.poll_leases().await;
             let n = *store.tick.peek();

@@ -348,11 +348,12 @@ in {
           UPS.upsName
           # --- the permanent grid record (`crates/network-status/src/ups_events.rs`) ---
           # Every mains drop and restore `ups.nix`'s dispatcher dated, at the instant NUT's
-          # notification fired, on disk: `/ups-events` for a person, `/ups-events.csv` for a
-          # supplier, `/api/ups-events` for anything else. The group is `conntrack-readers`, which
-          # `./lease-reader.nix` owns and `./ups.nix` puts the file in — the dashboard's read-only
-          # inputs, one member, no world read. With no `--ups-events-file` the three routes answer
-          # 404 naming the flag, never an empty table.
+          # notification fired, on disk: the SPA's `Grid power` tab renders it, `/ups-events.csv`
+          # gives it to a supplier, `/api/ups-events` answers the same summary as JSON. The group is
+          # `conntrack-readers`, which `./lease-reader.nix` owns and `./ups.nix` puts the file in —
+          # the dashboard's read-only inputs, one member, no world read. With no `--ups-events-file`
+          # the two routes answer 404 naming the flag, and the tab shows that reason, never an empty
+          # table.
           "--ups-events-file"
           UPS.logFile
           "--ups-events-drop"

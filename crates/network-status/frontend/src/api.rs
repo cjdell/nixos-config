@@ -817,3 +817,88 @@ pub struct UpsBlock {
     #[serde(default)]
     pub error: Option<String>,
 }
+
+// The permanent grid record (`/api/ups-events`): every mains drop and restore NUT's
+// notification callback dated, and the summary a supplier complaint is made of. The event
+// *names* are the backend's (`machines/gw/ups-events-data.nix`'s table, which decides which
+// name opens an interval and which closes it); the page only translates the numbers, the same
+// rule the Servers tab follows for the verdicts. Every field is `default`: an absent count is
+// zero, never a panic, because the file's rows are open-ended by design — an event name
+// nobody predicted still arrives as a row of its own.
+
+#[derive(Deserialize, Clone, PartialEq, Debug, Default)]
+pub struct UpsEventsResponse {
+    /// The file the backend read, as it was configured.
+    #[serde(default)]
+    pub file: String,
+    /// Rows the newest-first `rows` window was cut from, so `truncated` can be trusted.
+    #[serde(default)]
+    pub total_rows: usize,
+    /// The newest rows, newest first, capped at `--ups-events-max-rows`.
+    #[serde(default)]
+    pub rows: Vec<UpsEventRow>,
+    #[serde(default)]
+    pub truncated: bool,
+    /// Lines that were not a row — a tail a hard cut left half-written. Counted, never guessed at.
+    #[serde(default)]
+    pub malformed: usize,
+    #[serde(default)]
+    pub counts: Vec<UpsEventCount>,
+    #[serde(default)]
+    pub summary: UpsEventSummary,
+}
+
+#[derive(Deserialize, Clone, PartialEq, Debug, Default)]
+pub struct UpsEventRow {
+    #[serde(default)]
+    pub epoch: u64,
+    /// The UTC string the dispatcher itself wrote — the page prints this, never a re-format.
+    #[serde(default)]
+    pub utc: String,
+    #[serde(default)]
+    pub event: String,
+    /// Who caused the line: `upssched`, `upsmon`, or a person's shell. The record names its source.
+    #[serde(default)]
+    pub written_by: String,
+}
+
+#[derive(Deserialize, Clone, PartialEq, Debug, Default)]
+pub struct UpsEventCount {
+    #[serde(default)]
+    pub event: String,
+    #[serde(default)]
+    pub count: usize,
+}
+
+#[derive(Deserialize, Clone, PartialEq, Debug, Default)]
+pub struct UpsEventSummary {
+    /// Which event name opens a mains interval, as the backend was configured.
+    #[serde(default)]
+    pub drop_event: String,
+    /// Which event name closes one.
+    #[serde(default)]
+    pub restore_event: String,
+    #[serde(default)]
+    pub drops: usize,
+    #[serde(default)]
+    pub restores: usize,
+    /// A drop with no later restore. The record cannot tell "still on battery" from "the box
+    /// died before writing the end", so the page says so and shows the instant.
+    #[serde(default)]
+    pub open_drop: bool,
+    #[serde(default)]
+    pub open_since: Option<u64>,
+    /// Paired intervals only — an open one has no end to measure.
+    #[serde(default)]
+    pub on_battery_seconds: u64,
+    #[serde(default)]
+    pub longest_seconds: u64,
+    #[serde(default)]
+    pub first_epoch: Option<u64>,
+    #[serde(default)]
+    pub last_epoch: Option<u64>,
+    #[serde(default)]
+    pub drops_last_30d: usize,
+    #[serde(default)]
+    pub drops_last_90d: usize,
+}

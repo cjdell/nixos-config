@@ -125,7 +125,7 @@ ups-events:
 # at the instant NUT's notification fires — the only moment anything in this design sees the transition. The
 # journal is not this record: `upsmon` logs its own words, and a boot that a killpower cut ends stops
 # mid-sentence. The file is on disk, never rotated, and readable by `just ups-log`, by `sudo cat`, and by the
-# web view at `https://network-info.int.leighhack.org/ups-events` (`crates/network-status`).
+# dashboard's **Grid power** tab (`https://network-info.int.leighhack.org/#ups-events`, `crates/network-status`).
 #
 # A drop is an `apc-observing` line and its end is the next `apc-restored`; `apc-outage`, `apc-low-battery`
 # and `apc-shutdown` are the sequence going further, and `apc-comm-lost` is the read dying (§7a of

@@ -46,9 +46,9 @@
 //!                        `?min_age=&min_bytes=&min_bps=&q=&kind=&sort=&limit=`
 //!                        (see `flows::Query`)
 //!   GET  /api/leases     the DHCP lease table (`?q=&vlan=&net=&max_left=&sort=&limit=`)
-//!   GET  /ups-events     the permanent grid record — every mains drop and restore `gw` dated —
-//!                        as a page (`ups_events.rs`, written by `machines/gw/ups.nix`)
-//!   GET  /ups-events.csv  the same record as one row per event, every row, for a supplier
+//!   GET  /ups-events.csv  the permanent grid record — every mains drop and restore `gw` dated —
+//!                        as one row per event, for a supplier (`ups_events.rs`, written by
+//!                        `machines/gw/ups.nix`; the SPA's `Grid power` tab renders the same parse)
 //!   GET  /api/ups-events  the same record as JSON: rows, counts, and the summary
 //!                        (drops, span, longest, time on battery, an open drop named)
 //!   GET  /api/wan        the WAN supervisor's status file, verbatim
@@ -103,7 +103,8 @@
 //!     and the UPS block
 //!   * `ups` — the live UPS block: what `upsc` says about this box right now
 //!   * `ups_events` — the permanent record: `/var/lib/ups-events/log.csv`, its parse, its summary
-//!     (drops, span, longest, an open drop reported not guessed), and its three views
+//!     (drops, span, longest, an open drop reported not guessed), and its JSON and CSV views — the
+//!     human table is the SPA's `Grid power` tab (`frontend/src/ups_events.rs`)
 //!   * `health` — the Servers tab's health channel: the bounded scrape of each
 //!     box's node_exporter, its parse, the cache, and the closed tone list
 //!   * `net` — the bounded HTTP GET both of the above dial with
@@ -228,7 +229,7 @@ fn main() {
     // routes answer 404 and nobody has a record to read, and with a flag pointing at a file the
     // service account cannot open, the page is a 503 — neither is visible from the dashboard itself.
     eprintln!(
-        "  ups events: {} (drop: {}, restore: {}, page /ups-events, csv /ups-events.csv, json /api/ups-events)",
+        "  ups events: {} (drop: {}, restore: {}, tab: Grid power, csv /ups-events.csv, json /api/ups-events)",
         match args.ups_events_file.as_deref() {
             Some(p) => p.to_string(),
             None => "disabled (no --ups-events-file)".to_string(),
