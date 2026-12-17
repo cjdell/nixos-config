@@ -200,20 +200,21 @@ let
     #
     # `strata-q4-lite` pays 305–310 tok/s of dense prefill for the 262144 window, so a 63k-token
     # prompt costs three minutes before the first token. `ik_llama.cpp` (the flake's pinned
-    # `ik-llama` input, built by `machines/services2/ik-llama-package.nix`) keeps 15 of the 40
-    # MoE layers on the host and 2 GiB of them hot in VRAM, and the same prompt prefills at
-    # **555.7 tok/s** and decodes at **63.6 tok/s** — measured 2026-12-17 (`STRATA.md`, the
-    # verbatim `eval time` lines). The price is the window: 65536, because the 131072 arm
-    # thrashes the 512 MiB expert cache and decodes 51.1 tok/s at 124K — re-measure the arm
-    # before anyone promises 131K on this row. The engine reports `max_model_len: 65536` at
-    # run time; this row states the cost and the window it buys.
+    # `ik-llama` input, built by `machines/services2/ik-llama-package.nix`) runs the same GGUF
+    # pair with the routed experts streaming through a VRAM cache. The row ships the 131072
+    # arm: `-ncmoe 14`, `--moe-cache-mib 512`, a 124,414-token prompt prefilled at **569.2
+    # tok/s** and decoded at **51.1 tok/s** at 124K, on 10.6 GiB of the card — measured
+    # 2026-12-17 (`STRATA.md`). The 65536 arm (`-ncmoe 15`, 2 GiB cache) decodes **63.6** but
+    # ends its window at 65,536; the sessions need 131K, so the row pays the 20 % decode. The
+    # engine reports `max_model_len: 131072` at run time; this row states the cost and the
+    # window it buys.
     "services2/qwen4-35b-a3b-ik-iq2_xs" = {
       box = "services2";
       # Must equal the `--alias` in `machines/services2/llm-node.nix`'s argv, because that is
       # what the engine lists in `/v1/models` and `plan.rs` joins on it.
       pack = "qwen4-35b-a3b-ik-iq2_xs";
-      title = "Qwen4-35B-A3B (ik_llama.cpp, UD-IQ2_XS) on the RTX 3060 — the fast 65K row";
-      note = "CUDA 13 / sm_86 on `ik_llama.cpp` 294604f, not the Strata engine: 24 GB GGUF across two shards, 15 of 40 MoE layers on the host (`-ncmoe 15`), 2,048 MiB of them hot in VRAM (`--moe-cache-mib`), `q8_0` K / `q4_0` V, flash attention, **65536** context — 11.0 GiB of the card, 15.2 GiB of host RAM. Prefill **555.7 tok/s** on a 63,207-token prompt and **63.6 tok/s** decode on a 900-token turn (`machines/services2/STRATA.md`); the 131,072 arm fits (10.6 GiB) but decodes 51.1 at 124K, so it is not this row. `-ctv turbo4` is a mainline cache type and is invalid here. The `mmproj` is pinned on disk but not on the argv: no vision arm has been loaded on this row. `machines/services2/llm-node.nix` and `./STRATA.md`";
+      title = "Qwen4-35B-A3B (ik_llama.cpp, UD-IQ2_XS) on the RTX 3060 — the 131K row";
+      note = "CUDA 13 / sm_86 on `ik_llama.cpp` 294604f, not the Strata engine: 24 GB GGUF across two shards, 14 of 40 MoE layers on the host (`-ncmoe 14`), 512 MiB of them hot in VRAM (`--moe-cache-mib`), `q8_0` K / `q4_0` V, flash attention, **131072** context — 10.6 GiB of the card. Prefill **569.2 tok/s** on a 124,414-token prompt and **51.1 tok/s** decode at 124K (`machines/services2/STRATA.md`); the 65536 arm (`-ncmoe 15`, 2 GiB cache) decodes 63.6 but ends its window at 65,536. `-ctv turbo4` is a mainline cache type and is invalid here. The `mmproj` is pinned on disk but not on the argv: no vision arm has been loaded on this row. `machines/services2/llm-node.nix` and `./STRATA.md`";
       switchable = true;
       via = "strata-services2.int.leighhack.org";
       # The bound `llm-node ensure` allows before calling the row failed, not a measured
@@ -223,8 +224,8 @@ let
       # Declared, not measured: no engine here reports a parameter count for its GGUF, and the
       # `/v1/models` `n_params` field is not what this column means — it is the row's own
       # description of the pack on disk.
-      params = "35B params total, ~3B active per token (the A3B in the name); UD-IQ2_XS GGUF, 24 GB across two shards, 15 of 40 MoE layers on the host";
-      speed = "63.6 tok/s decode on a 900-token turn, 555.7 tok/s prefill at 65536";
+      params = "35B params total, ~3B active per token (the A3B in the name); UD-IQ2_XS GGUF, 24 GB across two shards, 14 of 40 MoE layers on the host";
+      speed = "51.1 tok/s decode at 124K, 569.2 tok/s prefill at 131072";
       speedSource = "machines/services2/STRATA.md, measured 2026-12-17 on ik_llama.cpp 294604f";
     };
 

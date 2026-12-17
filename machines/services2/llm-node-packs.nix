@@ -111,23 +111,22 @@
       sha256Mtp = "sha256-qIwV0nsnG7N5/wN1XEm+p2HVwX7FXdsLPvNuGj7ry8I=";
     };
 
-    # **Qwen4-35B-A3B (ik_llama.cpp, UD-IQ2_XS) — the fast 65K row.** The engine is
+    # **Qwen4-35B-A3B (ik_llama.cpp, UD-IQ2_XS) — the 131K row.** The engine is
     # `ik_llama.cpp` at 294604f, built by `./ik-llama-package.nix` for sm_86 / CUDA 13.0,
     # not the Strata engine: it has no `q4-lite` decode fault and its expert cache is a
-    # VRAM-resident hot set, so 15 of the 40 MoE layers stay on the CPU and 2,048 MiB of
-    # routed experts stay hot in VRAM. The measured arm (2026-12-17, `STRATA.md`) is
-    # 65,536 context, `-ncmoe 15`, `--moe-cache-mib 2048`, `q8_0` K / `q4_0` V, flash
-    # attention on: 63,207-token prompt prefill 555.7 tok/s, then a 900-token turn at
-    # 63.6 tok/s decode; 11.0 GiB of the card and 15.2 GiB of `CUDA_Host`. The 131,072 arm
-    # (`-ncmoe 14`, `--moe-cache-mib 512`) fits 10.6 GiB VRAM but decodes 51.1 tok/s at
-    # 124K, so it is a re-measured option, not this row. `-ctv turbo4` is a mainline
+    # VRAM-resident hot set. The row ships the 131,072 arm (2026-12-17, `STRATA.md`):
+    # `-ncmoe 14`, `--moe-cache-mib 512`, `q8_0` K / `q4_0` V, flash attention on — a
+    # 124,414-token prompt prefills at 569.2 tok/s and decodes 51.1 tok/s at 124K, on
+    # 10.6 GiB of the card. The 65,536 arm (`-ncmoe 15`, `--moe-cache-mib 2048`, 63.6
+    # tok/s decode, 11.0 GiB card, 15.2 GiB `CUDA_Host`) is faster but ends its window at
+    # 65,536; the sessions need the window, so this row pays the decode. `-ctv turbo4` is a mainline
     # cache type and is **invalid** here; `q4_0` is the V-side choice. Both shards are
     # pinned in `llm-node.nix`: shard 1 alone starts, and shard 2 is loaded from the
     # same `packDir` by llama-server's own split-file reader. The `mmproj` is pinned on
     # disk but not on the argv: no vision arm has been loaded on this row, so `--mmproj`
     # is not passed and the row reports text (`./STRATA.md`).
     "qwen4-35b-a3b-ik-iq2_xs" = {
-      title = "Qwen4-35B-A3B (ik_llama.cpp, UD-IQ2_XS) — fast 65K row";
+      title = "Qwen4-35B-A3B (ik_llama.cpp, UD-IQ2_XS) — the 131K row";
       default = false;
       loadMs = 60000;
       log = "/var/lib/llm-node/qwen4-ik.log";

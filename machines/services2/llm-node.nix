@@ -99,7 +99,7 @@
   q20 = P."qwen3.8-flash-next-q2_0";
   ik = P."qwen4-35b-a3b-ik-iq2_xs";
 
-  # The `ik_llama.cpp` engine for the fast 65K Qwen4 row: the flake's own pinned input
+  # The `ik_llama.cpp` engine for the 131K Qwen4 row: the flake's own pinned input
   # built by `./ik-llama-package.nix`, exactly as `.#ik-llama-cuda` builds it at the top
   # level — the same `pkgs` (services2's `cudaSupport = true` set), the same CUDA 13.0
   # package set, so one derivation and one 36-minute build, not two. Read the package
@@ -586,10 +586,12 @@
         }
         {
           id = "qwen4-35b-a3b-ik-iq2_xs";
-          # The fast 65K Qwen4 row: `ik_llama.cpp` on the same GGUF pair, not the Strata
-          # engine, so the argv is the engine's own flags — the measured arm in
-          # `./STRATA.md` (`-ncmoe 15` puts 15 of the 40 MoE layers on the host,
-          # `--moe-cache-mib 2048` keeps 2 GiB of them hot in VRAM). `-m` names shard 1
+          # The 131K Qwen4 row: `ik_llama.cpp` on the same GGUF pair, not the Strata
+          # engine, so the argv is the engine's own flags — the 131072 arm measured in
+          # `./STRATA.md` (`-ncmoe 14` puts 14 of the 40 MoE layers on the host,
+          # `--moe-cache-mib 512` keeps 512 MiB of them hot in VRAM).  The 65536 arm
+          # decodes faster (63.6 tok/s) but caps the window at 65,536; the agent
+          # sessions need 131K, so this row ships the slower, wider arm. `-m` names shard 1
           # and the engine's split-file reader loads shard 2 from the same `packDir`.
           # `--alias` is the fork's `-a` (`common.cpp:1897`, not mainline's `--model-id`)
           # and sets the `/v1/models` id to the pack id, which is what `plan.rs` joins
@@ -606,9 +608,9 @@
             "-ngl"
             "99"
             "-ncmoe"
-            "15"
+            "14"
             "-c"
-            "65536"
+            "131072"
             "-ctk"
             "q8_0"
             "-ctv"
@@ -616,7 +618,7 @@
             "-fa"
             "1"
             "--moe-cache-mib"
-            "2048"
+            "512"
             "--api-key-file"
             "${ikApiKeyFile}"
             "--jinja"
