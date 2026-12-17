@@ -614,10 +614,12 @@ await run('the grid power tab names the record, its pair, and an open drop it re
   });
   // The pair is the backend's configuration, printed from the response — never a name the
   // page hardcoded. If ups-events-data.nix renames the event, this sentence follows it.
-  assert.match(t, /a drop is a line named apc-observing and its end is the next apc-restored/i);
+  assert.match(t, /a drop is a line named apc-observing, and its end is the next apc-restored/i);
   // The fixture is one paired interval (120 s) and one open drop. The paired number is what the
   // summary may count; the open one must be named and never measured.
-  assert.match(t, /2 min/, 'the paired interval is in the summary');
+  // `fmt_dur` owns the words (the same formatter the Servers tab's uptime column uses):
+  // sub-hour durations print `2m 0s`, so a 20-second blip reads `0m 20s` — never `0 min`.
+  assert.match(t, /ON BATTERY 2m 0s/, 'the paired interval is in the summary');
   // `Mains drops` is the first cell and its value the next, so the regex cannot land on the
   // 30-day or 90-day figure that follows it in the DOM.
   assert.match(t, /Mains drops\D+2\b/, 'both drop lines are counted');
