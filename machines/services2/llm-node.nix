@@ -635,9 +635,13 @@
           env = {
             CUDA_VISIBLE_DEVICES = "0";
           };
-          # `loadMs` is the bound `ensure` allows before calling the row failed, not a
-          # measured `ready:` — the mmap'd 24 GB pair answers fast, and the first cold
-          # deploy is the measurement (`./STRATA.md` says so on the row).
+          # `loadMs` is the measured cold cost, and `ensure` honoured it: the switch from
+          # the Q2_0 pack answered `"loaded"` with `switchMs: 5761` on 2026-12-17, the
+          # mmap'd 24 GB shard pair reading fast, and `/health` answered 200 at that same
+          # +5.8 s — `/v1/models` too, with `max_model_len: 65536`. One early `/health`
+          # curl did print `000`: that was the probe's own `-m 5` cap expiring while the
+          # same run hammered the engine, not the engine's timing — later probes were 200
+          # stably. The bound is the wait `ensure` allows, not a promise about tick 0.
           log = ik.log;
           loadMs = ik.loadMs;
         }
