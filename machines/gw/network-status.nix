@@ -70,6 +70,12 @@
   # threshold drift the moment somebody retunes one of them.
   HEALTH = import ../../common/health-thresholds.nix;
 
+  # The UPS's own table: the name `upsc` answers to, the two event names that mean "the mains
+  # dropped" and "it came back", and the path `machines/gw/ups.nix` appends every transition to.
+  # Read from the one table rather than typed again here — `ups.nix` asserts its own event names
+  # against these keys, and `ups_events.rs` holds no copy of any of them (rule 2).
+  UPS = import ./ups-events-data.nix;
+
   # The SPA and the binary that embeds it — `CRANE.spaApp`, the one shape every
   # browser-served app in this fleet shares (common/crane.nix has the recipe, the pinned
   # wasm-bindgen-cli and why the bundle is a build-hook input rather than a cargo
@@ -339,7 +345,20 @@ in {
           "--status-timeout"
           "2"
           "--ups-name"
-          "apc"
+          UPS.upsName
+          # --- the permanent grid record (`crates/network-status/src/ups_events.rs`) ---
+          # Every mains drop and restore `ups.nix`'s dispatcher dated, at the instant NUT's
+          # notification fired, on disk: `/ups-events` for a person, `/ups-events.csv` for a
+          # supplier, `/api/ups-events` for anything else. The group is `conntrack-readers`, which
+          # `./lease-reader.nix` owns and `./ups.nix` puts the file in — the dashboard's read-only
+          # inputs, one member, no world read. With no `--ups-events-file` the three routes answer
+          # 404 naming the flag, never an empty table.
+          "--ups-events-file"
+          UPS.logFile
+          "--ups-events-drop"
+          UPS.dropEvent
+          "--ups-events-restore"
+          UPS.restoreEvent
         ]
         # --- the Servers tab's health column (`crates/network-status/src/health.rs`) ---
         # Load and RAM per row, from each box's own node_exporter on :9100

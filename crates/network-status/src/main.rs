@@ -46,6 +46,11 @@
 //!                        `?min_age=&min_bytes=&min_bps=&q=&kind=&sort=&limit=`
 //!                        (see `flows::Query`)
 //!   GET  /api/leases     the DHCP lease table (`?q=&vlan=&net=&max_left=&sort=&limit=`)
+//!   GET  /ups-events     the permanent grid record — every mains drop and restore `gw` dated —
+//!                        as a page (`ups_events.rs`, written by `machines/gw/ups.nix`)
+//!   GET  /ups-events.csv  the same record as one row per event, every row, for a supplier
+//!   GET  /api/ups-events  the same record as JSON: rows, counts, and the summary
+//!                        (drops, span, longest, time on battery, an open drop named)
 //!   GET  /api/wan        the WAN supervisor's status file, verbatim
 //!   GET  /api/servers    which servers are up: one row per target with a verdict
 //!                        (`answered` / `seen` / `unreachable` / `dark` / `quiet` /
@@ -96,6 +101,9 @@
 //!   * `servers` — the Servers tab: the target list, a bounded dial of each box's
 //!     status dashboard, the per-server lease, the traffic window, the verdict,
 //!     and the UPS block
+//!   * `ups` — the live UPS block: what `upsc` says about this box right now
+//!   * `ups_events` — the permanent record: `/var/lib/ups-events/log.csv`, its parse, its summary
+//!     (drops, span, longest, an open drop reported not guessed), and its three views
 //!   * `health` — the Servers tab's health channel: the bounded scrape of each
 //!     box's node_exporter, its parse, the cache, and the closed tone list
 //!   * `net` — the bounded HTTP GET both of the above dial with
@@ -118,6 +126,7 @@ mod render;
 mod servers;
 mod serve;
 mod ups;
+mod ups_events;
 mod uptime;
 mod wake;
 
@@ -215,9 +224,21 @@ fn main() {
         },
     );
 
+    // The permanent grid record, said out loud for the same reason `wake` is: with no flag the three
+    // routes answer 404 and nobody has a record to read, and with a flag pointing at a file the
+    // service account cannot open, the page is a 503 — neither is visible from the dashboard itself.
     eprintln!(
-        "  servers: {} (status port {}, health: {})",
-        if args.servers.is_empty() {
+        "  ups events: {} (drop: {}, restore: {}, page /ups-events, csv /ups-events.csv, json /api/ups-events)",
+        match args.ups_events_file.as_deref() {
+            Some(p) => p.to_string(),
+            None => "disabled (no --ups-events-file)".to_string(),
+        },
+        args.ups_events_drop,
+        args.ups_events_restore,
+    );
+
+    eprintln!(
+        "  servers: {} (status port {}, health: {})",        if args.servers.is_empty() {
             "disabled (no --servers)".to_string()
         } else {
             args.servers

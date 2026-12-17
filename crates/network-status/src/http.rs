@@ -31,6 +31,7 @@ use crate::probe;
 use crate::render::{history_json, metrics_text, snapshot_json};
 use crate::servers;
 use crate::serve::{page, serve_asset};
+use crate::ups_events;
 use crate::wake;
 use common_json::quoted;
 use std::collections::HashMap;
@@ -73,6 +74,38 @@ pub fn json_strings(items: &[String]) -> String {
 pub fn local_prefixes_json(args: &Args) -> String {
     let inner: Vec<String> = args.local_nets.specs().iter().map(|s| quoted(s)).collect();
     format!("[{}]", inner.join(","))
+}
+
+/// The three views of the permanent grid record — `html`, `csv`, `json` — and the two refusals.
+///
+/// No `--ups-events-file` is a 404 that names the flag, like every other disabled source here, and an
+/// unreadable file is a 503 with the operating system's own words: an empty table or an empty page
+/// would read as "the grid has been perfect for years", which is the one conclusion the file exists
+/// to make impossible (`ups_events.rs`). `csv` always carries every row; `html` and `json` cap at
+/// `--ups-events-max-rows` and say so (`truncated`, and a banner).
+pub fn ups_events_reply(args: &Args, kind: &str) -> common_web::Reply {
+    let Some(path) = args.ups_events_file.as_deref() else {
+        return common_web::Reply::json(
+            404,
+            r#"{"error":"no permanent grid record (no --ups-events-file); machines/gw/ups.nix writes it, crates/network-status/src/ups_events.rs reads it"}"#,
+        );
+    };
+    match ups_events::read(path) {
+        Ok(log) => match kind {
+            "csv" => {
+                let mut reply =
+                    common_web::Reply::new(200, "text/csv; charset=utf-8", ups_events::csv(&log).into_bytes());
+                reply.headers.push((
+                    "Content-Disposition".to_string(),
+                    "attachment; filename=\"gw-ups-events.csv\"".to_string(),
+                ));
+                reply
+            }
+            "html" => common_web::Reply::html(200, &ups_events::html(args, &log, ups_events::now_epoch())),
+            _ => common_web::Reply::json(200, &ups_events::json(args, &log, ups_events::now_epoch())),
+        },
+        Err(e) => common_web::Reply::json(503, &format!(r#"{{"error":{}}}"#, quoted(&e))),
+    }
 }
 
 /// The snapshot's metrics plus the connection table's.  Kept out of
@@ -223,6 +256,13 @@ pub fn route(
                 ),
             },
         },
+        // The permanent grid record (`ups_events.rs`): what NUT's notification callback dated, on
+        // disk, forever — the page a person reads, the CSV a supplier receives, the JSON anything
+        // else charts. Same three refusals as `/api/leases`: no flag is a 404 naming the flag, an
+        // unreadable file is a 503 with the OS's words, and an empty table is never a 200.
+        ("GET", "/ups-events") => ups_events_reply(args, "html"),
+        ("GET", "/ups-events.csv") => ups_events_reply(args, "csv"),
+        ("GET", "/api/ups-events") => ups_events_reply(args, "json"),
         // The Servers tab (`/api/servers`).  Empty server list means the tab is
         // not configured, and the handler answers 404 rather than `{}`.  The
         // health cache travels with it: rule 31's cache is process-wide, and
@@ -416,6 +456,101 @@ mod tests {
         // The `*` hostname is dnsmasq's "client sent none", not the name `*`.
         assert!(!body.contains("\"name\":\"*\""), "{body}");
         assert!(body.contains("\"generated\":true"), "{body}");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn the_grid_record_refuses_without_a_file_and_reads_one_with_a_torn_tail() {
+        // The permanent grid record has the same three refusals as `/api/leases`, and for the same
+        // reason: "the grid has been perfect for years" is a conclusion an empty table or an empty
+        // page would state, and it is the one thing a missing or unreadable file cannot support.
+        let state = Arc::new(State::new(&[], None));
+        let empty = HashMap::new();
+
+        let no_file = args_with(true);
+        assert!(no_file.ups_events_file.is_none());
+        for p in ["/ups-events", "/ups-events.csv", "/api/ups-events"] {
+            let r = route("GET", p, &empty, &empty_headers(), &state, &no_file);
+            assert_eq!(r.status, 404, "{p}: {}", body_of(&r));
+            assert!(
+                body_of(&r).contains("--ups-events-file"),
+                "{p} must name the flag: {}",
+                body_of(&r)
+            );
+        }
+
+        let missing = {
+            let mut a = args_with(true);
+            a.ups_events_file = Some("/nonexistent/ups-events/log.csv".into());
+            a
+        };
+        let r = route("GET", "/api/ups-events", &empty, &empty_headers(), &state, &missing);
+        assert_eq!(r.status, 503, "{}", body_of(&r));
+        assert!(
+            body_of(&r).contains("log.csv"),
+            "the OS's own reason is the receipt: {}",
+            body_of(&r)
+        );
+
+        let path = std::env::temp_dir().join("network-status-http-ups-events-test");
+        std::fs::write(
+            &path,
+            concat!(
+                "epoch,utc,event,written_by\n",
+                "1000,1970-01-01T00:16:40Z,apc-observing,upssched\n",
+                "1120,1970-01-01T00:18:40Z,apc-restored,upssched\n",
+                "1200,1970-01-01T00:20:00Z,apc-observing,bash\n",
+                "123,2026-12-17T06:54:4",
+            ),
+        )
+        .expect("temp fixture");
+        let mut args = args_with(true);
+        args.ups_events_file = Some(path.to_str().expect("utf-8 path").into());
+
+        let r = route("GET", "/api/ups-events", &empty, &empty_headers(), &state, &args);
+        let body = body_of(&r);
+        assert_eq!(r.status, 200, "{body}");
+        assert!(body.contains("\"total_rows\":3"), "{body}");
+        // The header is skipped by the same structural rule as a torn tail, and the tail is counted
+        // — never guessed at, never dropped silently.
+        assert!(body.contains("\"malformed\":1"), "{body}");
+        assert!(body.contains("\"drops\":2"), "{body}");
+        assert!(body.contains("\"restores\":1"), "{body}");
+        assert!(body.contains("\"on_battery_seconds\":120"), "{body}");
+        assert!(body.contains("\"longest_seconds\":120"), "{body}");
+        // A drop with no later restore is reported as open, with its instant — not closed at "now".
+        assert!(body.contains("\"open_drop\":true"), "{body}");
+        assert!(body.contains("\"open_since\":1200"), "{body}");
+        assert!(body.contains("\"truncated\":false"), "{body}");
+        assert!(body.contains("\"written_by\":\"upssched\""), "{body}");
+
+        // The CSV is what goes to the supplier: one header, four fields, every row, as an attachment.
+        let r = route("GET", "/ups-events.csv", &empty, &empty_headers(), &state, &args);
+        let body = body_of(&r);
+        assert_eq!(r.status, 200, "{body}");
+        assert_eq!(r.content_type, "text/csv; charset=utf-8");
+        assert!(
+            r.headers
+                .iter()
+                .any(|(k, v)| k == "Content-Disposition" && v.contains("gw-ups-events.csv")),
+            "{:?}",
+            r.headers
+        );
+        assert_eq!(
+            body.lines().filter(|l| l.starts_with("epoch,")).count(),
+            1,
+            "one header, whatever the file held: {body}"
+        );
+        assert_eq!(body.lines().count(), 4, "{body}");
+
+        // The page says the same things in words a person can screenshot.
+        let r = route("GET", "/ups-events", &empty, &empty_headers(), &state, &args);
+        let body = body_of(&r);
+        assert_eq!(r.status, 200, "{body}");
+        assert_eq!(r.content_type, "text/html; charset=utf-8");
+        assert!(body.contains("<td>120 s</td>") || body.contains("120 s"), "{body}");
+        assert!(body.contains("apc-observing"), "{body}");
+        assert!(body.contains("yes — since"), "an open drop is named: {body}");
         let _ = std::fs::remove_file(&path);
     }
 

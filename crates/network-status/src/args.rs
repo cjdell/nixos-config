@@ -90,6 +90,24 @@ pub struct Args {
     /// `/run/wan-manager/metrics.prom`, appended to `/metrics` so the same
     /// scrape that charts interfaces charts the WAN ranking.
     pub wan_metrics_file: Option<String>,
+    /// `/var/lib/ups-events/log.csv`, one CSV line per mains transition, appended by
+    /// `machines/gw/ups.nix`'s dispatcher at the instant NUT's notification fires. The permanent
+    /// grid record: `/ups-events` renders it, `/ups-events.csv` and `/api/ups-events` serve it.
+    /// `None` means this build has no record and all three answer 404 naming the flag — an empty
+    /// table would read as "the grid has been perfect for years", which is the conclusion the file
+    /// exists to make impossible.
+    pub ups_events_file: Option<String>,
+    /// Which event name means "the mains dropped" (`--ups-events-drop`). The production value comes
+    /// from `machines/gw/ups-events-data.nix`'s table, so this crate holds no authoritative copy of
+    /// the name; the default is today's name, in the same way `--ups-name` defaults to `apc`.
+    pub ups_events_drop: String,
+    /// Which event name means "the mains came back" (`--ups-events-restore`). Same reason, same
+    /// default rule.
+    pub ups_events_restore: String,
+    /// Most rows `/ups-events` and `/api/ups-events` return, newest first (`--ups-events-max-rows`).
+    /// `/ups-events.csv` always answers every row, because a supplier's spreadsheet wants the whole
+    /// history and a cap there would silently shorten the evidence.
+    pub ups_events_max_rows: usize,
     /// The servers the Servers tab covers, as `name=ip` pairs.  Empty means
     /// the tab is off and `/api/servers` answers 404.
     pub servers: Vec<servers::ServerTarget>,
@@ -195,6 +213,10 @@ pub fn parse(argv: &[String]) -> Args {
     let mut lease_max_rows: usize = 500;
     let mut wan_status_file: Option<String> = None;
     let mut wan_metrics_file: Option<String> = None;
+    let mut ups_events_file: Option<String> = None;
+    let mut ups_events_drop = "apc-observing".to_string();
+    let mut ups_events_restore = "apc-restored".to_string();
+    let mut ups_events_max_rows: usize = 2000;
     let mut servers: Vec<servers::ServerTarget> = Vec::new();
     let mut status_port: u16 = 8088;
     let mut status_timeout_secs: u64 = 2;
@@ -289,6 +311,29 @@ pub fn parse(argv: &[String]) -> Args {
             "--wan-metrics" => {
                 if let Some(v) = argv.get(i + 1) {
                     wan_metrics_file = Some(v.clone());
+                    i += 1;
+                }
+            }
+            "--ups-events-file" => {
+                if let Some(v) = argv.get(i + 1) {
+                    ups_events_file = Some(v.clone());
+                    i += 1;
+                }
+            }
+            "--ups-events-drop" | "--ups-events-restore" => {
+                if let Some(v) = argv.get(i + 1) {
+                    let name = if argv[i] == "--ups-events-drop" {
+                        &mut ups_events_drop
+                    } else {
+                        &mut ups_events_restore
+                    };
+                    *name = v.clone();
+                    i += 1;
+                }
+            }
+            "--ups-events-max-rows" => {
+                if let Some(v) = argv.get(i + 1) {
+                    ups_events_max_rows = v.parse().unwrap_or(ups_events_max_rows);
                     i += 1;
                 }
             }
@@ -472,6 +517,10 @@ pub fn parse(argv: &[String]) -> Args {
         leases_file,
         wan_status_file,
         wan_metrics_file,
+        ups_events_file,
+        ups_events_drop,
+        ups_events_restore,
+        ups_events_max_rows,
         servers,
         status_port,
         status_timeout_secs,
