@@ -128,8 +128,10 @@ pub fn summarize(rows: &[Event], drop_event: &str, restore_event: &str, now: u64
     let mut open: Option<u64> = None;
     let mut total = 0u64;
     let mut longest = 0u64;
-    let mut first_epoch = None;
-    let mut last_epoch = None;
+    // Annotated `Option<u64>` on purpose: with only `Some(f) => f.min(e.epoch)` to go on, rustc
+    // leaves the `None` initialiser as `Option<_>` and refuses (E0282, measured 2026-12-17).
+    let mut first_epoch: Option<u64> = None;
+    let mut last_epoch: Option<u64> = None;
     let mut last_30 = 0;
     let mut last_90 = 0;
 
