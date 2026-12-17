@@ -135,7 +135,7 @@ ups-log count="20":
     #!/usr/bin/env bash
     set -uo pipefail
     log=/var/lib/ups-events/log.csv
-    echo "=== ${log} — the last ${count} lines"
+    echo "=== ${log} — the last {{count}} lines"
     sudo tail -n "${args}" "$log" 2>/dev/null || echo "no log yet — the first event writes the header and the line"
     echo
     echo "=== the counts (all time, from every line, not just the ones below)"
