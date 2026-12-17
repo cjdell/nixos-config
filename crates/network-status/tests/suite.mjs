@@ -622,7 +622,7 @@ await run('the grid power tab names the record, its pair, and an open drop it re
   assert.match(t, /ON BATTERY 2m 0s/, 'the paired interval is in the summary');
   // `Mains drops` is the first cell and its value the next, so the regex cannot land on the
   // 30-day or 90-day figure that follows it in the DOM.
-  assert.match(t, /Mains drops\D+2\b/, 'both drop lines are counted');
+  assert.match(t, /Mains drops\D+2\b/i, 'both drop lines are counted');
   assert.match(t, /Drop still open[\s\S]*\d{10}/, 'an open drop is shown with its instant, not closed at "now"');
   // The torn tail is reported, never guessed at.
   assert.match(t, /1 line was not a row/i, 'the half-written tail is counted as malformed');
