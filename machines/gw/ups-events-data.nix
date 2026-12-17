@@ -5,7 +5,9 @@
 # `events` is one row per event `upssched` can fire. The key is the name `CMDSCRIPT` writes to `eventDir/event`, and the value is the word a reader sees — the pager's name for what happened, in the shape `docs/simplified-technical-english.md` requires. The names themselves are `crates/ups-watchdog`'s (its `plan.rs`, and `tests/status.sh` runs `status apc`), so `./ups.nix` asserts that the names it builds are exactly these keys.
 #
 # Two kinds of key, and the difference matters when you read a message. An event named by `upssched` (`apc-outage`, `apc-low-battery`, `apc-shutdown`, `apc-restored`, `apc-comm-lost`) is a thing that happened. A key the pager answers a *reading* with (`apc-observing`) has no event behind it when the run is a timer run, because `/run` is wiped by a boot — so the pager names the state, and the message says so.
-{
+#
+# The attrset is `rec` for one reason: `logFile` is `${logDir}/log.csv` and `dropEvent` is `${upsName}-observing`, and a plain attrset cannot name its own attribute — the first deploy of this table died the `gw` switch with `undefined variable 'logDir'`. Everything else is a literal, and the derived values stay derived from the two bases, in one file.
+rec {
   unit = "ups-alert";
 
   # The name `ups-monitor` calls this UPS, and the name `crates/ups-watchdog/tests/status.sh` runs as
@@ -22,7 +24,7 @@
   logFile = "${logDir}/log.csv";
 
   # The two names that carry a meaning beyond a label: which event opens a mains interval and which
-  # closes it. `./ups.nix` builds `evObserving`/`evRestored` from these, `./ups-alert.nix`'s `codeEvent`
+  # closes it. `./ups.nix` binds `evObserving`/`evRestored` to these, `./ups-alert.nix`'s `codeEvent`
   # answers a reading with them, and `./network-status.nix` passes them to `--ups-events-drop` /
   # `--ups-events-restore` so `crates/network-status` holds no copy — the assertion in `./ups.nix`
   # already refuses the day the names it builds are not exactly the keys of `events` below.
