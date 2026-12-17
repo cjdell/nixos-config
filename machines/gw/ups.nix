@@ -465,7 +465,18 @@
   # because `wall` writes to terminals it does not own, and `leigh-admin` has
   # passwordless sudo everywhere by `common/base.nix`.  The message itself travels
   # on stdin, so nothing user-influenced is ever interpolated into this string.
-  wallCommand = "sudo -n ${pkgs.util-linux}/bin/wall -n";
+  #
+  # The binary is named through `/run/current-system`, not `pkgs.util-linux`, and
+  # that is the whole point: this string is executed **on the far side of the hop**,
+  # where this box's store is not the authority.  Measured 2026-12-17 during the
+  # fleet-wide nixpkgs bump: gw had moved to the new pin, services2 had not, and
+  # `sudo -n /nix/store/<gw's util-linux hash>/bin/wall -n` answered `command not
+  # found` on services2 — ssh exit 1, `ups-notice` exit 30, the switch reported a
+  # failed unit, `nixos-confirm` never ran, and the router rolled back and rebooted
+  # (docs/ups-and-fleet-shutdown.md).  `/run/current-system/sw/bin/wall` is the same
+  # symlink on every box and resolves to that box's own util-linux, so a hop cannot
+  # depend on the two boxes agreeing about a hash.
+  wallCommand = "sudo -n /run/current-system/sw/bin/wall -n";
 
   # The flags both the shutdown and the notice need: how to hop, how to ask the
   # UPS, whom to hop to.  One list, because the notice and the poweroff must be
@@ -620,6 +631,13 @@ in {
       # acceptable while nothing outside this box can be asked to present it.
       assertion = config.power.ups.upsd.listen == [];
       message = ''power.ups.upsd.listen names a listener while power.ups.users.upsmon's password is a store path (see machines/gw/ups.nix): a reachable upsd turns that string into a credential, and it has to move to sops first.'';
+    }
+    {
+      # The guard for the paragraph above: a store path in the remote command is a
+      # claim about a generation the target box does not have.  During a fleet-wide
+      # bump that is the normal case, not the exception.
+      assertion = builtins.match "nix/store" wallCommand == null;
+      message = ''machines/gw/ups.nix: `wallCommand` names a store path (${wallCommand}). `ups-watchdog` runs it on the *remote* box over ssh; a box still on another generation does not have that path, the hop exits 1, `ups-notice` exits 30, the switch reports a failed unit and the unconfirmed generation rolls itself back. Name the binary as /run/current-system/sw/bin/wall instead.'';
     }
     {
       assertion = config.power.ups.openFirewall or false == false;
