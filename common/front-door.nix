@@ -299,8 +299,10 @@ in {
     # (dnsmasq runs on this box and nginx must not ask it to start itself).
     #
     # `strataBearer = true` because the engine has an `api_key` and the key is one
-    # secret (`strata_api_key`, shared by all three Strata engines by necessity — the
-    # door injects one header): the name is LAN-only, so a client on the LAN should not
+    # secret (`strata_api_key`, shared by all four engines on this port family by
+    # necessity — the door injects one header; the fourth is services2's `ik_llama.cpp`
+    # row, which takes the same key through `--api-key-file`): the name is LAN-only, so
+    # a client on the LAN should not
     # have to hold the inference key to use it, and taking the injected Bearer away
     # would 401 every request rather than open anything.  The engine's own
     # `allowed_hosts` (machines/aibox/strata.nix) lists this name, because nginx

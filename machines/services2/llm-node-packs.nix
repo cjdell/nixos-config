@@ -123,7 +123,9 @@
     # 124K, so it is a re-measured option, not this row. `-ctv turbo4` is a mainline
     # cache type and is **invalid** here; `q4_0` is the V-side choice. Both shards are
     # pinned in `llm-node.nix`: shard 1 alone starts, and shard 2 is loaded from the
-    # same `packDir` by llama-server's own split-file reader.
+    # same `packDir` by llama-server's own split-file reader. The `mmproj` is pinned on
+    # disk but not on the argv: no vision arm has been loaded on this row, so `--mmproj`
+    # is not passed and the row reports text (`./STRATA.md`).
     "qwen4-35b-a3b-ik-iq2_xs" = {
       title = "Qwen4-35B-A3B (ik_llama.cpp, UD-IQ2_XS) — fast 65K row";
       default = false;
