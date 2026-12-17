@@ -130,6 +130,33 @@ in {
     hostNames = [HOSTS.aibox];
     publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINqBPb161BuBRJTd5QvrIAdOEEvbPHmTpVmtUv592DHA";
   };
+  # The NAS, the row the 2026-12-08 wake-button item already owed and the 2026-12-12 PQ
+  # item repeats: `common/ssh-known-hosts.nix` carried no line for `10.3.1.6`, so a root
+  # ssh — the nix daemon's, and any job's — died at `Host key verification failed` while
+  # every manual hop the operator had ever typed kept working off `~/.ssh/known_hosts`,
+  # which is exactly the mutable-file shape this table exists to replace.  It is not a
+  # flake machine (no `mkSystem`, no deploy), but it is on the network, it is dialled for
+  # borg, and `common/ssh-hop.nix`'s identity stanza already offers the hop key to it — so
+  # the two halves of the hop had been keyed to different lists, and this is the half that
+  # was missing.  Three key types, not two: TrueNAS runs OpenSSH 9.2p1 and presents whichever
+  # of rsa/ecdsa/ed25519 it negotiates.  Scanned 2026-12-17 with
+  # `ssh-keyscan -T 5 -t rsa,ecdsa,ed25519 10.3.1.6` and cross-checked byte for byte against
+  # `sudo cat /etc/ssh/ssh_host_{rsa,ecdsa,ed25519}_key.pub` on the box itself (the rule the
+  # services3 entry states: a key copied from a scan alone is the thing this table exists to
+  # avoid).  The comment field reads `root@tnsbuilds01.tn.ixsystems.net`; a comment is not an
+  # identity and the bytes are unchanged by it.
+  "nas-rsa" = {
+    hostNames = [HOSTS.nas];
+    publicKey = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCwqQLiJFxpdWSQR4Ug7cEKuZdvBVPnbLWSh2iHsnVdJld91NN4s/ZJ5YPM5hDS4rfH6dT2v7DnIuxk/cIwbUHwrwPabI5vlSWh0ULc5/ysu3fazJgeYFpmy3eLD3iSYMbxRUch/Km4E6MckPaNNG1nRB6kdUKhu43iQmo9Hec/U/IaNrhNvLofeIsUI8zoQmpbo6v4B3zgmYa/E0aB5KfTA6d290CWsG1BFIqHhs72CJDUm4vBHH7oFylWynoYhwdF51rUXg+zeB6/a8HIPNwGUBHkml7cKWzY1MXCXtW3t9cvsEkxNKltQ1T4G4jE1F5QB1B54FuKng/ZFnEdVMBThb1bN1dxGmapXHRMrqqc54e1j7ttSMP5u02TcwXUpeTyHjld5OGenfWpWtaPcy79nyTVNDESfY7+fCrAVwE6l+Z2XN7seieGiHqmgzhY2aTIAPBG5LvAB9PyQ/I1SzHXEToifmc9QrrBJ/da+wsUzJvvT0UGULZHwEOjfViX/cE=";
+  };
+  "nas-ecdsa-p256" = {
+    hostNames = [HOSTS.nas];
+    publicKey = "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBFHwKL0pSGldPht0TpdZZLf7FqEl0EFSZdhofYi5C1foy4qRjZw3Y97FRr8GbR5sKnLmtZkDlPDcW+tKsCXhvCI=";
+  };
+  "nas-ed25519" = {
+    hostNames = [HOSTS.nas];
+    publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFMG+fy2/dXrSIDnoazKBujS/bu7gJc8jRs5c/C5LHus";
+  };
   # GitHub's own keys, not scanned-only: each was read off `api.github.com/meta`'s
   # `ssh_keys` on 2026-11-23 and cross-checked, byte for byte, against `ssh-keyscan
   # github.com` run from services1 over the network — the mirror of the rule the
