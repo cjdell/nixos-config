@@ -251,6 +251,16 @@ in {
     inherit (config.boot.initrd) compressor compressorArgs;
     prepend = ["${config.system.build.initialRamdisk}/initrd"];
     contents = [];
+    # Empty, and spelled out.  `pkgs.makeInitrdNG` is `callPackage` with the args
+    # "intentionally left out", so every parameter name that is also a package gets
+    # the package handed to it: nixpkgs has a `symlinks` utility, and since 2026-12-16
+    # make-initrd-ng gained a `symlinks ? { }` parameter.  The default is then a store
+    # path instead of a map, and the tool's JSON parser says `invalid type: string
+    # "/nix/store/…-symlinks-1.4.3", expected a map` — which is a failed `initrd.drv`,
+    # a failed `etc.drv`, and no aibox at all (aibox is the only box that builds this
+    # ramdisk, because its nginx serves `/boot/initrd`).  Naming the argument stops
+    # callPackage from guessing it.
+    symlinks = {};
   };
 
   boot.loader.timeout = 10;
