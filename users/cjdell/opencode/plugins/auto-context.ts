@@ -7,10 +7,12 @@ import { Model, Plugin, Provider } from "@opencode/plugin"
 //
 // For each entry in SERVERS (below) it probes that server's `/models` endpoint
 // and adds one OpenCode model per reported entry, using the server-advertised
-// ID, `meta.n_ctx` as the context limit, and `architecture.{input,output}_
-// modalities` as capabilities. Adding or removing a model on any server, or
-// changing n_ctx, is picked up on the next poll with no opencode.json edits and
-// no model or context size hardcoded here.
+// ID, `meta.n_ctx` (or `max_model_len` when the server omits it) as the
+// context limit, and `architecture.{input,output}_modalities` as
+// capabilities (or the entry's static `input`/`output` when it omits those).
+// Adding or removing a model on any server, or changing n_ctx, is picked up
+// on the next poll with no opencode.json edits and no model or context size
+// hardcoded here.
 //
 // Adding an endpoint = one entry in SERVERS. If it needs a bearer key, point
 // `secretFile` at a sops secret (materialised at /run/secrets/<name> by
@@ -39,6 +41,9 @@ type ModelsResponse = {
   data?: Array<{
     id?: string
     meta?: { n_ctx?: number }
+    // llama-server dialect: no `meta.n_ctx`, but `max_model_len` carries the
+    // live `-c` value — used as the context fallback.
+    max_model_len?: number
     architecture?: { input_modalities?: string[]; output_modalities?: string[] }
     status?: { value?: string }
   }>
@@ -52,6 +57,11 @@ type ServerConfig = {
   apiKeyEnv?: string
   stableID?: string
   setDefault?: boolean
+  // Static capability fallback for servers that omit `architecture` from
+  // /v1/models (e.g. llama-server with --mmproj: it has vision but says so
+  // nowhere the plugin can read). The server's own answer wins when present.
+  input?: string[]
+  output?: string[]
 }
 
 // The given list. Endpoints are not secret; keys are read from secretFile /
@@ -74,6 +84,18 @@ const SERVERS: ServerConfig[] = [
     endpointEnv: "LEIGHHACK_ENDPOINT",
     secretFile: "/run/secrets/leighhack_api_key",
     apiKeyEnv: "LEIGHHACK_API_KEY",
+  },
+  {
+    // kabylakeitx-nixos RTX 2060 (ik_llama.cpp, Qwen4-35B-A3B UD-IQ2_XS,
+    // :8181). Lease-managed — `gpu-mode llm` on that box must be running or
+    // the probe stays down and the provider never registers. No bearer key.
+    providerID: "rtx2060",
+    endpoint: "http://192.168.49.55:8181/v1",
+    endpointEnv: "RTX2060_ENDPOINT",
+    // llama-server /v1/models reports neither meta.n_ctx (-> max_model_len
+    // fallback above) nor architecture (-> static input below: the server
+    // runs --mmproj, so it accepts images).
+    input: ["text", "image"],
   },
 ]
 
@@ -155,13 +177,19 @@ export default Plugin.define({
             id: entry.id as string,
             ...(typeof entry.meta?.n_ctx === "number" && entry.meta.n_ctx > 0
               ? { nCtx: Math.floor(entry.meta.n_ctx) }
-              : {}),
+              : typeof entry.max_model_len === "number" && entry.max_model_len > 0
+                ? { nCtx: Math.floor(entry.max_model_len) }
+                : {}),
             ...(Array.isArray(entry.architecture?.input_modalities)
               ? { input: entry.architecture?.input_modalities }
-              : {}),
+              : s.input
+                ? { input: s.input }
+                : {}),
             ...(Array.isArray(entry.architecture?.output_modalities)
               ? { output: entry.architecture?.output_modalities }
-              : {}),
+              : s.output
+                ? { output: s.output }
+                : {}),
             loaded: entry.status?.value === "loaded",
           }))
         if (entries.length === 0) return false

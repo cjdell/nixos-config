@@ -63,7 +63,7 @@ let
       -ngl 99 -ncmoe 40 -c 65536 \
       -ctk q8_0 -ctv q4_0 -fa 1 \
       --moe-cache-mib 896 \
-      --jinja --host 0.0.0.0 --port 8181 \
+      --jinja --alias qwen4-35b-a3b --host 0.0.0.0 --port 8181 \
       --temp 0.6 --presence-penalty 1.0 \
       --metrics \
       -ctx-ckpt-i 2048
