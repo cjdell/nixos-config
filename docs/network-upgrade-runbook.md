@@ -381,16 +381,16 @@ Then the things this network specifically needs:
 - **New/renamed vhosts need the table** (rule 14): a `*.int` vhost is its `server_name` in `machines/services1/services/…` **and** its label in `common/int-dns.nix`; the second is checked against the first at eval (`machines/services1/int-dns.nix`), and the router gets it from `just deploy gw`. Public `*.leighhack.org` names are hand-added in the DigitalOcean zone, which is outside every gate this repo has. Without a record the vhost is NXDOMAIN, not 404 — a different failure.
 - **Postgres**: if the bump moved a **major** version, the existing DBs are on the old one and activation refuses — the fix is `postgresql-alt-install` / `postgresql-update-services` before the switch, and the collation-version trap (`ALTER DATABASE template1 REFRESH COLLATION VERSION`) after a glibc upgrade. `machines/services1/services/postgres.nix` pins `pkgs.postgresql_17` deliberately; check the diff before assuming it moved.
 - **Containers**: `system.updateContainers` runs nightly on both boxes (`machines/services1/containers.nix`); a bump does not re-pull an image by itself. Check the `podman-*` units are the ones you expect, and that the restart policy survived.
-- **The monitor's view**: after the last box, read what gatus saw during the run — `journalctl -u gatus` on services2, or the Slack thread. It is the network's own record of the sequence, and it is the only witness to services1's outages.
-- **The monitor's own health, queried correctly** (measured 2026-10-15, because every obvious guess was wrong): prometheus listens on **`0.0.0.0:9091`**, not 9090; gatus binds **`10.3.1.21:8080`** and not loopback, so `curl 127.0.0.1:8080` from services2 fails while the box is healthy; and gatus's `/api/v1/endpoints/status` returns **404** on this build. The query that actually answers "is anything down" is prometheus's:
+- **The monitor's view**: after the last box, read what gatus saw during the run — `journalctl -u gatus` on **gw** (the checker moved to the front door on 2026-12-15, `machines/gw/gatus.nix`), or the Slack thread. It is the network's own record of the sequence, and it is the only witness to services1's outages.
+- **The monitor's own health, queried correctly** (measured 2026-10-15, re-measured 2026-12-17, because every obvious guess was wrong): prometheus answers on **services1** at `127.0.0.1:9091` (9090 is not it), and gatus binds **`8999` on gw**, where `/api/v1/status` and `/api/v1/endpoints/status` both 404 and `/health` is the path that answers. The query that actually answers "is anything down" is prometheus's:
 
   ```bash
-  ssh -i ~/.ssh/agent-hop-key leigh-admin@10.3.1.21 \
+  ssh -i ~/.ssh/agent-hop-key leigh-admin@10.3.1.20 \
     'curl -s -m 10 "http://127.0.0.1:9091/api/v1/query?query=count(up)";      \
      curl -s -m 10 "http://127.0.0.1:9091/api/v1/query?query=count(up==0)"'
   ```
 
-  2026-10-15: 12 targets, empty `up==0` before and after all three switches.
+  2026-10-15: 12 targets, empty `up==0` before and after all three switches. 2026-12-17: 22 targets, six down, and all six are services3 and services4 — nothing else on the network was unreachable during the run.
 
 A box that switched but whose endpoints you have not re-checked is not upgraded. `curl -fsS -m 5` the handful of URLs that box serves (the list is `common/monitoring-endpoints.nix`), and the OIDC apps that matter to the run — then **diff that probe against Phase 0's baseline file, not against green**. On 2026-10-15 the probe set was byte-identical after services1, after services2 and after aibox, which is the cheapest proof of "no interface moved" the run has.
 
@@ -491,6 +491,24 @@ Abort the run, in this order of preference:
 ## Record it
 
 A network upgrade is the thing a later agent most wants a narrative for. Append to **the current month's** work log (`docs/work-log-*.md`; a finished month is not edited again and is deleted once the live docs have absorbed it — git history holds it): the commit range, which inputs moved, the order actually used (and why, if it was not the default), what each box's version string went from/to, what needed a reboot, what failed and how it was fixed, and what the monitor saw. Open anything you did not finish in `docs/follow-ups.md`. If a rule below in `AGENTS.md` turned out to be wrong or missing, fix the doc that owns the topic and leave a one-line pointer in `AGENTS.md` — do not grow the rules file.
+
+---
+
+## What the 2026-12-17 run left behind — the baseline the next run diffs against
+
+Third execution of this runbook. Commit range `704331a` → `b0cdc55`. **One input moved:** nixpkgs `ebe7efa7572d` (11-29) → **`dab4bb3309c7` (12-16)**. crane, strata, ik-llama, sops-nix, the llama-cpp pins, `door-entry-management-system` and `nixos-utils` did not move — `just update-pkgs` changed exactly three lines of `flake.lock` and nothing else.
+
+Boxes landed: **services1, services2, aibox, gw** all went `27.05.20261129.ebe7efa` → **`27.05.20261216.dab4bb3`**, `cur == system-good`, `systemctl --failed` empty, auto-rollback disarmed. **Order used: services1 → services2 → aibox → gw**, which puts gw last as Phase 4 requires and skips aibox before services2 because services2 needed a boot and aibox did not.
+
+**Two boxes did not land.** services3 (10.3.1.22) answered `ping` in 0.1 ms with port 22 open and every ssh dying at `Connection timed out during banner exchange`; by the end of the run it had no route at all. Its toplevel is warm on the hub (`/nix/var/nix/gcroots/infra-warm/services3` is the `dab4bb3` one), so landing it is one `just deploy services3` after a console clears sshd. services4 (10.3.1.23) is offline by plan. pi-room-sys is not a box: its netboot image rebuilt on the hub and the Pi Room clients take it on their next boot.
+
+**Reboots taken: two.** services1 and services2 both moved kernel 6.18.65 → 6.18.68, and services2 also moved NVIDIA user-space against the old module (`Failed to initialize NVML: Driver/library version mismatch`) — the exact Phase 5 case, fixed by booting. **Deferred on purpose: gw (6.18.65 running, 6.18.68 built) and aibox (7.3.6 running, 7.3.9 built)**, both patch-or-minor bumps with no out-of-tree module waiting on them; `just pending-reboot <box>` answers it per box.
+
+**Four bugs, all in the machinery rather than the pin.** (1) `gw`'s first switch rolled back: activation restarted `ups-notice.service`, that unit shelled a gw store path to services2, services2 did not have it, the unit exited 30, the switch failed, `&&` never reached `nixos-confirm`, and the router rebooted itself. Fix: `machines/gw/ups.nix` now sends `/run/current-system/sw/bin/wall` and asserts against any store path in `wallCommand`. (2) `lib.getExe` on a crane crate now refuses, because crane sets no `meta.mainProgram`: `machines/gw/ups.nix` names the binary with `lib.getExe'`. (3) `just cache-warm all` fired every warm in two minutes because `systemd-run did not answer` was read as a failure rather than as a stalled ssh; the hub's kernel log recorded `global_oom` and two `ptxas` kills, and the first warm to finish restored strata's 19 GiB arena while others were still compiling. The recipe now serialises warms and waits for a unit it cannot see the start of. (4) `pkgs.makeInitrdNG` took the nixpkgs `symlinks` package through `callPackage` into a `symlinks ? { }` argument and died parsing a string as a map; `machines/pi-room-sys/netboot.nix` passes `symlinks = {}` explicitly.
+
+**One reboot this run cannot explain.** services2 reset at 18:24 while a store fetch was in flight: no `switch-to-configuration` in the journal of the dying boot, no rollback unit firing, no kernel message, and `/nix/var/nix/profiles` still ending at generation 138 — the box never switched. It came back clean on the old generation and took the switch on the second attempt. Read a reset like this as hardware until the profile list says otherwise: the profile list is the only record of whether a switch ever happened.
+
+Before the run, every reachable box's `nixbld` group held only `nixbld1`…`nixbld32` and `nixbld-guard.timer` was active, which is the guard that keeps the fleet's pi agent (uid 1234, `common/users.nix`) from being SIGKILLed by a build that picked its uid (`common/nixbld.nix`).
 
 ---
 
