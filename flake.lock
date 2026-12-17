@@ -128,6 +128,23 @@
         "type": "github"
       }
     },
+    "ik-llama": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797357663,
+        "narHash": "sha256-TwoEQpE42Z1J24keu2o9gwPhqhjwMkycpRluidGNQOE=",
+        "owner": "ikawrakow",
+        "repo": "ik_llama.cpp",
+        "rev": "294604fa5941a2512d2cde14d8374103b9104eea",
+        "type": "github"
+      },
+      "original": {
+        "owner": "ikawrakow",
+        "repo": "ik_llama.cpp",
+        "rev": "294604fa5941a2512d2cde14d8374103b9104eea",
+        "type": "github"
+      }
+    },
     "llama-cpp": {
       "inputs": {
         "flake-parts": "flake-parts",
@@ -326,6 +343,7 @@
       "inputs": {
         "crane": "crane",
         "door-entry-management-system": "door-entry-management-system",
+        "ik-llama": "ik-llama",
         "llama-cpp": "llama-cpp",
         "llama-cpp-qwen4": "llama-cpp-qwen4",
         "llama-cpp-upstream": "llama-cpp-upstream",

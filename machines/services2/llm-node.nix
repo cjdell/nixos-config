@@ -97,6 +97,17 @@
   ink = P."inkling-2-mini";
   q4b = P."qwen4-35b-a3b-balanced";
   q20 = P."qwen3.8-flash-next-q2_0";
+  ik = P."qwen4-35b-a3b-ik-iq2_xs";
+
+  # The `ik_llama.cpp` engine for the fast 65K Qwen4 row: the flake's own pinned input
+  # built by `./ik-llama-package.nix`, exactly as `.#ik-llama-cuda` builds it at the top
+  # level — the same `pkgs` (services2's `cudaSupport = true` set), the same CUDA 13.0
+  # package set, so one derivation and one 36-minute build, not two. Read the package
+  # header for the arch pin and the linker flag before touching the input.
+  ikPkg = pkgs.callPackage ./ik-llama-package.nix {
+    src = flakeInputs.ik-llama;
+    cudaPackages = pkgs.cudaPackages_13_0;
+  };
 
   # The standalone Qwen4 host, on the CUDA backend — the build shape that makes
   # `STRATA_Q4_OPT` real (see ./strata-q4lite-package.nix's header for the gate and the 1-vs-0
@@ -116,6 +127,14 @@
   # gated by name through `infra.buildTimeSecrets`; a pack that needs no key is not a reason
   # to widen who can read this one.
   apiKey = builtins.readFile (config.sopsSecretText "strata_api_key");
+
+  # The `ik_llama.cpp` engine takes the key as a *file*, not as an argv value:
+  # `--api-key <value>` would put the secret in every `ps` output on the box, and
+  # `--api-key-file` is the fork's own option (`common.cpp`). The file is a store path, so
+  # the exposure class is the same one the Strata configs already accept — the value is
+  # written into a `pkgs.writeText` output by every row here — and the gate is
+  # `infra.buildTimeSecrets`, not the path's mode.
+  ikApiKeyFile = pkgs.writeText "llm-node-ik-api-key" apiKey;
 
   # The Inkling run config, in the shape `terminal/serve/server.py` reads — the same file
   # shape `./strata.nix` renders for the Coder pack, and with the same `allowed_hosts`, since
@@ -564,6 +583,63 @@
           };
           log = q4b.log;
           loadMs = q4b.loadMs;
+        }
+        {
+          id = "qwen4-35b-a3b-ik-iq2_xs";
+          # The fast 65K Qwen4 row: `ik_llama.cpp` on the same GGUF pair, not the Strata
+          # engine, so the argv is the engine's own flags — the measured arm in
+          # `./STRATA.md` (`-ncmoe 15` puts 15 of the 40 MoE layers on the host,
+          # `--moe-cache-mib 2048` keeps 2 GiB of them hot in VRAM). `-m` names shard 1
+          # and the engine's split-file reader loads shard 2 from the same `packDir`.
+          # `--alias` is the fork's `-a` (`common.cpp:1897`, not mainline's `--model-id`)
+          # and sets the `/v1/models` id to the pack id, which is what `plan.rs` joins
+          # on. `--jinja` uses the GGUF's embedded template; `-ctx-ckpt-i 2048` is the
+          # checkpoint interval for the rewind path; `--metrics` is on because the arm
+          # that produced 63.6 tok/s ran with it. `-ctv turbo4` is **invalid on this
+          # fork** — the cache types are `q8_0`/`q4_0`/`q8_KV`-family only (`STRATA.md`).
+          argv = [
+            "${ikPkg}/bin/llama-server"
+            "-m"
+            "${ik.packDir}/${ik.packFile}"
+            "--alias"
+            "qwen4-35b-a3b-ik-iq2_xs"
+            "-ngl"
+            "99"
+            "-ncmoe"
+            "15"
+            "-c"
+            "65536"
+            "-ctk"
+            "q8_0"
+            "-ctv"
+            "q4_0"
+            "-fa"
+            "1"
+            "--moe-cache-mib"
+            "2048"
+            "--api-key-file"
+            "${ikApiKeyFile}"
+            "--jinja"
+            "-ctx-ckpt-i"
+            "2048"
+            "--metrics"
+            "--host"
+            "${HOSTS.services2}"
+            "--port"
+            "8080"
+          ];
+          # One card, one model on it: the same rule as every other row here.
+          stopUnits = [
+            "strata.service"
+          ];
+          env = {
+            CUDA_VISIBLE_DEVICES = "0";
+          };
+          # `loadMs` is the bound `ensure` allows before calling the row failed, not a
+          # measured `ready:` — the mmap'd 24 GB pair answers fast, and the first cold
+          # deploy is the measurement (`./STRATA.md` says so on the row).
+          log = ik.log;
+          loadMs = ik.loadMs;
         }
         {
           id = "qwen3.8-flash-next-coder-iq1m";

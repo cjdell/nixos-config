@@ -33,6 +33,7 @@
   order = [
     "qwen3.8-flash-next-q2_0"
     "qwen4-35b-a3b-balanced"
+    "qwen4-35b-a3b-ik-iq2_xs"
     "qwen3.8-flash-next-coder-iq1m"
     "inkling-2-mini"
   ];
@@ -108,6 +109,35 @@
       sha256 = "sha256-jy7lX+eLQmU5CeLSHKqKEg5+nPBVtK8wUGsr7KE0C+c=";
       sha256Ple = "sha256-LZj+HDB/qASX38XhCsR6/d7gFUohD0IEMf5RgxzaLGA=";
       sha256Mtp = "sha256-qIwV0nsnG7N5/wN1XEm+p2HVwX7FXdsLPvNuGj7ry8I=";
+    };
+
+    # **Qwen4-35B-A3B (ik_llama.cpp, UD-IQ2_XS) — the fast 65K row.** The engine is
+    # `ik_llama.cpp` at 294604f, built by `./ik-llama-package.nix` for sm_86 / CUDA 13.0,
+    # not the Strata engine: it has no `q4-lite` decode fault and its expert cache is a
+    # VRAM-resident hot set, so 15 of the 40 MoE layers stay on the CPU and 2,048 MiB of
+    # routed experts stay hot in VRAM. The measured arm (2026-12-17, `STRATA.md`) is
+    # 65,536 context, `-ncmoe 15`, `--moe-cache-mib 2048`, `q8_0` K / `q4_0` V, flash
+    # attention on: 63,207-token prompt prefill 555.7 tok/s, then a 900-token turn at
+    # 63.6 tok/s decode; 11.0 GiB of the card and 15.2 GiB of `CUDA_Host`. The 131,072 arm
+    # (`-ncmoe 14`, `--moe-cache-mib 512`) fits 10.6 GiB VRAM but decodes 51.1 tok/s at
+    # 124K, so it is a re-measured option, not this row. `-ctv turbo4` is a mainline
+    # cache type and is **invalid** here; `q4_0` is the V-side choice. Both shards are
+    # pinned in `llm-node.nix`: shard 1 alone starts, and shard 2 is loaded from the
+    # same `packDir` by llama-server's own split-file reader.
+    "qwen4-35b-a3b-ik-iq2_xs" = {
+      title = "Qwen4-35B-A3B (ik_llama.cpp, UD-IQ2_XS) — fast 65K row";
+      default = false;
+      loadMs = 60000;
+      log = "/var/lib/llm-node/qwen4-ik.log";
+      packDir = "/home/leigh-admin/Models/Qwen4-35B-A3B-ik";
+      packFile = "Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf";
+      mmprojFile = "mmproj-F16.gguf";
+      # Published SHA256SUMS from the download, read 2026-12-17. Shard 1 alone is enough
+      # to name the pack; the other two pins are the second shard and the projector, so a
+      # silently-replaced 11 GB shard is a build failure rather than a quiet change.
+      sha256 = "sha256-eQ4qqWi+ZvUv0KDA001B9/TBaV5jvbbnIhICcHaisVU=";
+      sha256Shard2 = "sha256-QZuThW55pvIzgWDZjTtrdQQsV3hq+SwwEEBbe4CNxLQ=";
+      sha256Mmproj = "sha256-OAXeSRQdJpXX05nsZ3Zrn52bX3sABQwfPnizeTvnesY=";
     };
 
     # **Qwen3.8-Flash-Next Q2_0 — the full 180B at 2-bit, on the only 30 GiB box that has a

@@ -17,12 +17,15 @@
 # engine, one model, two boxes, and a bare name is a 404 naming both. It is the same key the
 # state file already uses for the same reason.
 #
-# ## What the menu carries today (2026-12-12), and where the rest is
+# ## What the menu carries today (2026-12-17), and where the rest is
 #
-# Four rows: `services2/qwen3.8-flash-next-q2_0`, `services2/qwen4-35b-a3b-balanced`,
-# `services3/qwen3.8-flash-next-q2_0` and `aibox/qwen3.8-flash-next-iq2xs`. The Balanced row came
+# Five rows: `services2/qwen3.8-flash-next-q2_0`, `services2/qwen4-35b-a3b-balanced`,
+# `services2/qwen4-35b-a3b-ik-iq2_xs`, `services3/qwen3.8-flash-next-q2_0` and
+# `aibox/qwen3.8-flash-next-iq2xs`. The Balanced row came
 # back on 2026-12-12: the drafter-and-reserve arms in `machines/services2/STRATA.md` made its
-# numbers current, and the operator asked for the quality row to be dialable again. A row a box
+# numbers current, and the operator asked for the quality row to be dialable again. The ik row
+# arrived on 2026-12-17: a second engine for the same model, measured at 555 tok/s prefill and
+# 63.6 tok/s decode on the same card. A row a box
 # can serve is a row the menu should name, and this table is the only place the two 3060 rows are
 # written next to each other.
 #
@@ -104,6 +107,9 @@ let
     # The same card's other pack — the quality row, put on the card on request. Listed next to its
     # twin so the comparison the page exists for is two rows on one line each.
     "services2/qwen4-35b-a3b-balanced"
+    # The same model again, on a second engine: the fast prefill and decode row, at a 65,536
+    # window instead of 262,144. Listed next to the quality row it beats on speed.
+    "services2/qwen4-35b-a3b-ik-iq2_xs"
     "services3/qwen3.8-flash-next-q2_0"
     "aibox/qwen3.8-flash-next-iq2xs"
   ];
@@ -188,6 +194,38 @@ let
       params = "35B params total, ~3B active per token (the A3B in the name); 18.20 GiB of expert weights plus the 10.7 GiB PLE table";
       speed = "45.3-48.9 tok/s decode on a 900-token turn, 22.7-25.7 on the 200-token probe, 305-310 tok/s prefill";
       speedSource = "machines/services2/STRATA.md, measured 2026-12-12 with `--vram-reserve 384`, drafter off";
+    };
+
+    # ── the same model, the same card, a second engine: the fast 65K row ────────────────
+    #
+    # `strata-q4-lite` pays 305–310 tok/s of dense prefill for the 262144 window, so a 63k-token
+    # prompt costs three minutes before the first token. `ik_llama.cpp` (the flake's pinned
+    # `ik-llama` input, built by `machines/services2/ik-llama-package.nix`) keeps 15 of the 40
+    # MoE layers on the host and 2 GiB of them hot in VRAM, and the same prompt prefills at
+    # **555.7 tok/s** and decodes at **63.6 tok/s** — measured 2026-12-17 (`STRATA.md`, the
+    # verbatim `eval time` lines). The price is the window: 65536, because the 131072 arm
+    # thrashes the 512 MiB expert cache and decodes 51.1 tok/s at 124K — re-measure the arm
+    # before anyone promises 131K on this row. The engine reports `max_model_len: 65536` at
+    # run time; this row states the cost and the window it buys.
+    "services2/qwen4-35b-a3b-ik-iq2_xs" = {
+      box = "services2";
+      # Must equal the `--alias` in `machines/services2/llm-node.nix`'s argv, because that is
+      # what the engine lists in `/v1/models` and `plan.rs` joins on it.
+      pack = "qwen4-35b-a3b-ik-iq2_xs";
+      title = "Qwen4-35B-A3B (ik_llama.cpp, UD-IQ2_XS) on the RTX 3060 — the fast 65K row";
+      note = "CUDA 13 / sm_86 on `ik_llama.cpp` 294604f, not the Strata engine: 24 GB GGUF across two shards, 15 of 40 MoE layers on the host (`-ncmoe 15`), 2,048 MiB of them hot in VRAM (`--moe-cache-mib`), `q8_0` K / `q4_0` V, flash attention, **65536** context — 11.0 GiB of the card, 15.2 GiB of host RAM. Prefill **555.7 tok/s** on a 63,207-token prompt and **63.6 tok/s** decode on a 900-token turn (`machines/services2/STRATA.md`); the 131,072 arm fits (10.6 GiB) but decodes 51.1 at 124K, so it is not this row. `-ctv turbo4` is a mainline cache type and is invalid here. The `mmproj` is pinned on disk but not on the argv: no vision arm has been loaded on this row. `machines/services2/llm-node.nix` and `./STRATA.md`";
+      switchable = true;
+      via = "strata-services2.int.leighhack.org";
+      # The bound `llm-node ensure` allows before calling the row failed, not a measured
+      # `ready:` — the mmap'd shard pair answers fast, and the first cold `ensure` is the
+      # measurement (`./STRATA.md` says so).
+      loadMs = 60000;
+      # Declared, not measured: no engine here reports a parameter count for its GGUF, and the
+      # `/v1/models` `n_params` field is not what this column means — it is the row's own
+      # description of the pack on disk.
+      params = "35B params total, ~3B active per token (the A3B in the name); UD-IQ2_XS GGUF, 24 GB across two shards, 15 of 40 MoE layers on the host";
+      speed = "63.6 tok/s decode on a 900-token turn, 555.7 tok/s prefill at 65536";
+      speedSource = "machines/services2/STRATA.md, measured 2026-12-17 on ik_llama.cpp 294604f";
     };
 
     # ── the boxes that hold one pack: nothing to switch, so nothing to wait for ────────

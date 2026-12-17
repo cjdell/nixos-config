@@ -106,6 +106,25 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    # The **fourth** llama.cpp input, and the same "one input, one job" argument its
+    # siblings carry. `ik_llama.cpp` is the fork that reproduces the 6 GB-card Qwen4
+    # recipe: expert offload to RAM, a hot-expert VRAM cache, and `--moe-cache-mib`.
+    # The upstream llama.cpp trees cannot express that path, so this input is the engine
+    # and not a version bump of one. It moves only services2.
+    #
+    # Pinned to a revision, not `main`: Qwen4 support in this fork is new, and a moving
+    # branch would change a model that has been measured. The revision is
+    # 294604fa5941a2512d2cde14d8374103b9104eea (2026-12-15). `flake = false` because
+    # this flake reads only the source tree, not an output; the package is built by
+    # `machines/services2/ik-llama-package.nix`. Re-verify the tree still names the
+    # architecture with:
+    #   curl -s "https://api.github.com/repos/ikawrakow/ik_llama.cpp/git/trees/<rev>?recursive=1" \
+    #     | tr ',' '\n' | grep -c qwen4exp
+    ik-llama = {
+      url = "github:ikawrakow/ik_llama.cpp/294604fa5941a2512d2cde14d8374103b9104eea";
+      flake = false;
+    };
+
     # The software centre the Pi Room netboot image ships in its
     # `environment.systemPackages`.  It used to be an input of that tree's own
     # flake (machines/pi-room-sys, `nixosConfigurations.pi-room-sys` below), which
@@ -603,6 +622,17 @@
       strata-q4lite-cuda = pkgsCuda.callPackage ./machines/services2/strata-q4lite-package.nix {
         src = flakeInputs.strata;
         stdenv = pkgsCuda.cudaPackages_13_0.backendStdenv;
+        cudaPackages = pkgsCuda.cudaPackages_13_0;
+      };
+
+      # `nix build .#ik-llama-cuda` — the Qwen4 GGUF expert-offload engine for services2.
+      # The input is source-only, so the package path is built from the flake's own nixpkgs
+      # and the CUDA 13.0 set the box already uses. Read
+      # `machines/services2/ik-llama-package.nix`'s header for the arch pin and the linker
+      # flags.
+      ik-llama-cuda = pkgsCuda.callPackage ./machines/services2/ik-llama-package.nix {
+        src = flakeInputs.ik-llama;
+        pkgs = pkgsCuda;
         cudaPackages = pkgsCuda.cudaPackages_13_0;
       };
 
