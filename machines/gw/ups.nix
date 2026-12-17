@@ -214,6 +214,8 @@
     ]
     ++ (map (v: v.ipv4) VLANS));
 
+  # Consumers use `lib.getExe' upsWatchdog "ups-watchdog"`: crane-built crates
+  # set no `meta.mainProgram`, and `lib.getExe` errors without one.
   upsWatchdog = CRANE.crate {
     pname = "ups-watchdog";
     version = "0.1.0";
@@ -826,7 +828,7 @@ in {
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
-      ExecStart = "${lib.getExe upsWatchdog} ${lib.escapeShellArgs (watchdogArgs [])}";
+      ExecStart = "${lib.getExe' upsWatchdog "ups-watchdog"} ${lib.escapeShellArgs (watchdogArgs [])}";
       TimeoutStartSec = 240;
       TimeoutStopSec = 10;
       KillMode = "control-group";
@@ -869,7 +871,7 @@ in {
     documentation = ["https://github.com/leigh-hackspace/infrastructure-nix-flake/blob/main/docs/ups-and-fleet-shutdown.md"];
     serviceConfig = {
       Type = "oneshot";
-      ExecStart = "${lib.getExe upsWatchdog} ${lib.escapeShellArgs noticeArgs}";
+      ExecStart = "${lib.getExe' upsWatchdog "ups-watchdog"} ${lib.escapeShellArgs noticeArgs}";
       TimeoutStartSec = 120;
       TimeoutStopSec = 10;
     };
@@ -893,7 +895,7 @@ in {
     documentation = ["https://github.com/leigh-hackspace/infrastructure-nix-flake/blob/main/docs/ups-and-fleet-shutdown.md"];
     serviceConfig = {
       Type = "oneshot";
-      ExecStart = "${lib.getExe upsWatchdog} ${lib.escapeShellArgs (watchdogArgs ["--dry-run" "--no-poweroff"])}";
+      ExecStart = "${lib.getExe' upsWatchdog "ups-watchdog"} ${lib.escapeShellArgs (watchdogArgs ["--dry-run" "--no-poweroff"])}";
       TimeoutStartSec = 60;
     };
     path = [
