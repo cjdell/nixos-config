@@ -50,8 +50,9 @@ pub fn UpsEventsPanel(store: Store) -> Element {
     let s = &d.summary;
     let mut why: Vec<String> = vec![
         format!(
-            "A drop is a {drop} line and its end is the next {restore}: the pair comes from NUT's own \
-             notification callback, which is the only moment anything here sees the mains change.",
+            "The pair is NUT's own: a drop is a line named {drop}, and its end is the next \
+             {restore} — written at the instant the notification fired, which is the only moment \
+             anything here sees the mains change.",
             drop = s.drop_event,
             restore = s.restore_event
         ),
@@ -75,11 +76,15 @@ pub fn UpsEventsPanel(store: Store) -> Element {
         ));
     }
     if d.malformed > 0 {
+        let (noun, verb) = if d.malformed == 1 {
+            ("line", "was")
+        } else {
+            ("lines", "were")
+        };
         why.push(format!(
-            "{} line{} were not a row — usually a tail a hard power cut left half-written. Counted, \
-             never guessed at.",
-            d.malformed,
-            if d.malformed == 1 { "" } else { "s" }
+            "{count} {noun} {verb} not a row — usually a tail a hard power cut left half-written. \
+             Counted, never guessed at.",
+            count = d.malformed,
         ));
     }
     why.push(

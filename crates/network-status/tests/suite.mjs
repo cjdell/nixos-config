@@ -614,17 +614,19 @@ await run('the grid power tab names the record, its pair, and an open drop it re
   });
   // The pair is the backend's configuration, printed from the response — never a name the
   // page hardcoded. If ups-events-data.nix renames the event, this sentence follows it.
-  assert.match(t, /A drop is a apc-observing line and its end is the next apc-restored/i);
+  assert.match(t, /a drop is a line named apc-observing and its end is the next apc-restored/i);
   // The fixture is one paired interval (120 s) and one open drop. The paired number is what the
   // summary may count; the open one must be named and never measured.
   assert.match(t, /2 min/, 'the paired interval is in the summary');
-  assert.match(t, /Mains drops[\s\S]*2/, 'both drop lines are counted');
+  // `Mains drops` is the first cell and its value the next, so the regex cannot land on the
+  // 30-day or 90-day figure that follows it in the DOM.
+  assert.match(t, /Mains drops\D+2\b/, 'both drop lines are counted');
   assert.match(t, /Drop still open[\s\S]*\d{10}/, 'an open drop is shown with its instant, not closed at "now"');
   // The torn tail is reported, never guessed at.
   assert.match(t, /1 line was not a row/i, 'the half-written tail is counted as malformed');
   // Every row names its own source, which is the provenance the record carries.
   assert.match(t, /upssched/, 'a NUT-raised line says upssched wrote it');
-  assert.match(t, /\/ups-events\.csv/, 'and the page points at the machine-readable view');
+  assert.match(t, /the whole file as CSV/, 'and the page points at the machine-readable view');
 });
 
 await run('every table restacks into labelled cards at phone width', async () => {
