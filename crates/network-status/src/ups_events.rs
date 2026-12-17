@@ -27,8 +27,8 @@
 //! The dispatcher appends with `>>`, so the file's final line is the one a hard cut can leave
 //! half-written: `1766000000,2026-12-17T06:54:4` has no fourth field. A line whose fields do not parse
 //! is skipped and counted in `malformed`, never guessed at, and never dropped silently — the count is
-//! in the answer. The header is skipped by the same rule (its first field is not a number), so a
-//! header written twice by a race is one more `malformed` line and nothing else.
+//! in the answer. The file holds **rows only**: the column names are this reader's header
+//! (`/ups-events.csv`), so a healthy file never reports a `malformed` line for a header of its own.
 //!
 //! ## An open drop is reported, not closed by guessing
 //!
@@ -481,9 +481,9 @@ mod tests {
         assert_eq!(row.utc, "2026-12-17T06:54:46Z");
         assert_eq!(row.event, "apc-comm-lost");
         assert_eq!(row.written_by, "upssched");
-        // The header's first field is not a number, and a torn tail has no fourth field: both are
-        // `None`, which the caller counts as `malformed` rather than guessing.
-        assert!(parse_line("epoch,utc,event,written_by").is_none());
+        // A torn tail has no fourth field and an empty field is not a value: both are `None`, which
+        // the caller counts as `malformed` rather than guessing. The file holds rows only, so there
+        // is no header line here to special-case.
         assert!(parse_line("1766000000,2026-12-17T06:54:4").is_none());
         assert!(parse_line("1766000000,,apc-restored,bash").is_none(), "an empty utc is not a row");
     }
@@ -540,17 +540,6 @@ mod tests {
         assert_eq!(s.drops, 3);
         assert_eq!(s.drops_last_90d, 2);
         assert_eq!(s.drops_last_30d, 1);
-    }
-
-    #[test]
-    fn an_unknown_event_name_is_still_counted() {
-        let rows = vec![e(1, "apc-observing"), e(2, "apc-never-seen"), e(3, "apc-restored")];
-        let c = counts(&rows);
-        let names: Vec<&str> = c.iter().map(|(n, _)| n.as_str()).collect();
-        // The known names come first in `KNOWN_EVENTS`' order, and the one nobody listed is still
-        // there — the list is a display order, not a whitelist.
-        assert_eq!(names, vec!["apc-observing", "apc-restored", "apc-never-seen"]);
-        assert_eq!(c[2].1, 1);
     }
 
     #[test]

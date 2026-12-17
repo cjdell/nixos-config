@@ -496,7 +496,6 @@ mod tests {
         std::fs::write(
             &path,
             concat!(
-                "epoch,utc,event,written_by\n",
                 "1000,1970-01-01T00:16:40Z,apc-observing,upssched\n",
                 "1120,1970-01-01T00:18:40Z,apc-restored,upssched\n",
                 "1200,1970-01-01T00:20:00Z,apc-observing,bash\n",

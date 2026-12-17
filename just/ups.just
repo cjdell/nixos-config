@@ -139,7 +139,7 @@ ups-log count="20":
     sudo tail -n "${args}" "$log" 2>/dev/null || echo "no log yet — the first event writes the header and the line"
     echo
     echo "=== the counts (all time, from every line, not just the ones below)"
-    sudo awk -F, 'NR>1 && $1 ~ /^[0-9]+$/ {
+    sudo awk -F, '$1 ~ /^[0-9]+$/ {
       n[$3]++
       if ($3 == "apc-observing")  { drops++;  start = $1 }
       if ($3 == "apc-restored")   { if (start) { secs = $1 - start; if (secs > longest) longest = secs; total += secs; start = 0 } }

@@ -352,13 +352,11 @@
     # `machines/gw/lease-reader.nix` is the receipt for what replacing a path does to a writer.
     # `written_by` is the parent's own command name, so a line `upssched` caused reads `upssched`, one
     # `upsmon`'s SHUTDOWNCMD caused reads `upsmon`, and one a person caused by running this script by
-    # hand reads `bash` — the record says which of the two it is serving (rule 31).  The header is
-    # written once on an empty file; the reader skips any line whose first field is not a number, so a
-    # header written twice by a race costs nothing.
+    # hand reads `bash` — the record says which of the two it is serving (rule 31).  The file holds
+    # **rows only**: the column names belong to the reader's header (`/ups-events.csv`), because a
+    # header line in the data file is a non-row every reader must special-case, and counting the one
+    # the dispatcher writes as `malformed` would make a healthy file report an unreadable line.
     ${pkgs.coreutils}/bin/mkdir -p ${DATA.logDir}
-    if [ ! -s ${DATA.logFile} ]; then
-      printf 'epoch,utc,event,written_by\n' >> ${DATA.logFile}
-    fi
     printf '%s,%s,%s,%s\n' \
       "$(${pkgs.coreutils}/bin/date +%s)" \
       "$(${pkgs.coreutils}/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')" \
