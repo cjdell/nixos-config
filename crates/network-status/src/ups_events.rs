@@ -134,8 +134,16 @@ pub fn summarize(rows: &[Event], drop_event: &str, restore_event: &str, now: u64
     let mut last_90 = 0;
 
     for e in rows {
-        first_epoch = Some(first_epoch.map_or(e.epoch, |f| f.min(e.epoch)));
-        last_epoch = Some(last_epoch.map_or(e.epoch, |l| l.max(e.epoch)));
+        // A `match`, not `map_or(.., |f| f.min(..))`: rustc cannot pin the closure's argument type
+        // through `map_or` here (E0282, measured 2026-12-17), and the value is a `u64` either way.
+        first_epoch = Some(match first_epoch {
+            Some(f) => f.min(e.epoch),
+            None => e.epoch,
+        });
+        last_epoch = Some(match last_epoch {
+            Some(l) => l.max(e.epoch),
+            None => e.epoch,
+        });
         if e.event == drop_event {
             drops += 1;
             // A second drop while one is open does not restart the clock: the interval began at the
@@ -518,10 +526,12 @@ mod tests {
 
     #[test]
     fn the_windows_are_a_fact_about_the_moment_of_reading() {
-        let now = 100 * 86_400;
+        // `now` is a day-count, so the oldest row's `now - 200 * 86_400` stays positive: the u64
+        // subtract that is not is an `arithmetic_overflow` error at compile time, not a wrong count.
+        let now = 1_000 * 86_400;
         let rows = vec![
             e(now - 200 * 86_400, "apc-observing"),
-            e(now - 100 * 86_400, "apc-observing"),
+            e(now - 80 * 86_400, "apc-observing"),
             e(now - 10 * 86_400, "apc-observing"),
         ];
         let s = summarize(&rows, "apc-observing", "apc-restored", now);
