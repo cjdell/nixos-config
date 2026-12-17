@@ -81,6 +81,17 @@ cache-warm machine="all":
     here=$(nix eval --impure --raw --expr "let h = import ./common/hosts.nix; in if builtins.hasAttr \"$hkey\" h then h.$hkey else \"\"")
     repo=$(git rev-parse --show-toplevel)
     echo "=== HEAD here: $(git log -1 --format='%h %s' | cut -c1-60)"
+    # Belt and braces against the same failure from the other direction: two operators
+    # warming at once is the same two-CUDA-builds OOM, and the hub's journal is the only
+    # place it is visible.  Refuse rather than queue, because a queued second warm
+    # would still park and restore engines under the first one.
+    busy=$(timeout 40 ssh -o BatchMode=yes -o ConnectTimeout=5 "leigh-admin@{{ HUB }}" \
+        'systemctl list-units --all --state=active --no-legend "infra-warm-*" 2>/dev/null | wc -l' 2>/dev/null || echo 0)
+    if [ "${busy:-0}" -gt 0 ]; then
+        echo "  the hub is already warming ${busy} machine(s); one warm at a time (see the note in this recipe)"
+        echo "  poll it: ssh leigh-admin@{{ HUB }} 'journalctl -u infra-warm-\* -b -o cat | tail'"
+        exit 1
+    fi
     for m in $machines; do
         unit="infra-warm-${m}-$$"
         rscript="/var/tmp/infra-warm-${m}-$$"
@@ -121,10 +132,23 @@ cache-warm machine="all":
         timeout 300 ssh -o BatchMode=yes -o ConnectTimeout=5 "leigh-admin@{{ HUB }}" \
             "echo $body | base64 -d > $rscript.sh && printf '%s\n' 'set -uo pipefail' 'bash $rscript.sh $here $repo $m' > $rscript" \
             || { echo "  $m: could not stage the build script on the hub (ssh stalled); skipping"; continue; }
-        timeout 300 ssh -o BatchMode=yes -o ConnectTimeout=5 "leigh-admin@{{ HUB }}" \
-            "sudo -n systemd-run --collect --unit=$unit --property=Type=oneshot --property=TimeoutStartSec=6h infra-offload-run $rscript" > /dev/null \
-            || { echo "  $m: systemd-run did not answer; check 'systemctl status $unit' on the hub before retrying"; continue; }
-        just _offload-wait "$unit" || echo "  $m: the wait gave up; the unit $unit keeps building on the hub (rule 11: poll it there)"
+        # The `continue` here is the bug this recipe used to have.  A stalled ssh does
+        # **not** mean the unit never started: it is systemd's, not this shell's child,
+        # so it keeps building.  Measured 2026-12-17, warming the fleet after the re-pin:
+        # every `systemd-run` ssh timed out, the loop went straight to the next machine,
+        # all seven warms were live within two minutes, and the hub OOM-killed two
+        # `ptxas` compiling CUDA at once (`journalctl -k` on aibox: `global_oom`,
+        # `task=ptxas`, twice).  Each warm's own `restore` put strata's 19 GiB arena
+        # back while another warm was still compiling — the park bought nothing because
+        # the warms were not serialised.  Waiting is the serialisation.
+        if timeout 300 ssh -o BatchMode=yes -o ConnectTimeout=5 "leigh-admin@{{ HUB }}" \
+            "sudo -n systemd-run --collect --unit=$unit --property=Type=oneshot --property=TimeoutStartSec=6h infra-offload-run $rscript" > /dev/null; then
+            just _offload-wait "$unit" || echo "  $m: the wait gave up; the unit $unit keeps building on the hub (rule 11: poll it there)"
+        else
+            echo "  $m: the ssh that starts the unit stalled; the unit may already be building"
+            echo "  $m: waiting for $unit before starting another warm (two warms on one hub is the OOM)"
+            just _offload-wait "$unit" || true
+        fi
         timeout 300 ssh -o BatchMode=yes -o ConnectTimeout=5 "leigh-admin@{{ HUB }}" "rm -f $rscript $rscript.sh" || true
     done
     just cache-status || true
