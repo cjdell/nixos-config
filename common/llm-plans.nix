@@ -107,9 +107,9 @@ let
     # The same card's other pack — the quality row, put on the card on request. Listed next to its
     # twin so the comparison the page exists for is two rows on one line each.
     "services2/qwen4-35b-a3b-balanced"
-    # The same model again, on a second engine: the fast prefill and decode row, at a 65,536
-    # window instead of 262,144. Listed next to the quality row it beats on speed.
-    "services2/qwen4-35b-a3b-ik-iq2_xs"
+    # The same model again, on a second engine: the fast prefill and decode row, at a
+    # 131,072 window. Listed next to the quality row it beats on speed.
+    "services2/qwen4-35b-a3b-ik-iq4_xs"
     "services3/qwen3.8-flash-next-q2_0"
     "aibox/qwen3.8-flash-next-iq2xs"
   ];
@@ -202,19 +202,20 @@ let
     # prompt costs three minutes before the first token. `ik_llama.cpp` (the flake's pinned
     # `ik-llama` input, built by `machines/services2/ik-llama-package.nix`) runs the same GGUF
     # pair with the routed experts streaming through a VRAM cache. The row ships the 131072
-    # arm: `-ncmoe 14`, `--moe-cache-mib 512`, a 124,414-token prompt prefilled at **569.2
-    # tok/s** and decoded at **51.1 tok/s** at 124K, on 10.6 GiB of the card — measured
-    # 2026-12-17 (`STRATA.md`). The 65536 arm (`-ncmoe 15`, 2 GiB cache) decodes **63.6** but
-    # ends its window at 65,536; the sessions need 131K, so the row pays the 20 % decode. The
-    # engine reports `max_model_len: 131072` at run time; this row states the cost and the
-    # window it buys.
-    "services2/qwen4-35b-a3b-ik-iq2_xs" = {
+    # arm: `-ncmoe 34`, `--spec-type mtp` on the published Q8_0 drafter, `-ngld 99`,
+    # `--moe-cache-mib 512`, a 131,072-token window, on the RTX 3060 — the arm
+    # `unsloth/Qwen4-35B-A3B-GGUF` discussion #64 measured at **51.4 tok/s** on the same
+    # card class. `machines/services2/STRATA.md` re-measures prefill, decode and the
+    # drafter's acceptance here; this row carries those numbers once the box reports them.
+    # The 2-bit predecessor ran visible thinking loops in agent sessions — the reason the
+    # row moved up to UD-IQ4_XS (`./STRATA.md`).
+    "services2/qwen4-35b-a3b-ik-iq4_xs" = {
       box = "services2";
       # Must equal the `--alias` in `machines/services2/llm-node.nix`'s argv, because that is
       # what the engine lists in `/v1/models` and `plan.rs` joins on it.
-      pack = "qwen4-35b-a3b-ik-iq2_xs";
-      title = "Qwen4-35B-A3B (ik_llama.cpp, UD-IQ2_XS) on the RTX 3060 — the 131K row";
-      note = "CUDA 13 / sm_86 on `ik_llama.cpp` 294604f, not the Strata engine: 24 GB GGUF across two shards, 14 of 40 MoE layers on the host (`-ncmoe 14`), 512 MiB of them hot in VRAM (`--moe-cache-mib`), `q8_0` K / `q4_0` V, flash attention, **131072** context — 10.6 GiB of the card. Prefill **569.2 tok/s** on a 124,414-token prompt and **51.1 tok/s** decode at 124K (`machines/services2/STRATA.md`); the 65536 arm (`-ncmoe 15`, 2 GiB cache) decodes 63.6 but ends its window at 65,536. `-ctv turbo4` is a mainline cache type and is invalid here. The `mmproj` is pinned on disk but not on the argv: no vision arm has been loaded on this row. `machines/services2/llm-node.nix` and `./STRATA.md`";
+      pack = "qwen4-35b-a3b-ik-iq4_xs";
+      title = "Qwen4-35B-A3B (ik_llama.cpp, UD-IQ4_XS) on the RTX 3060 — the 131K row";
+      note = "CUDA 13 / sm_86 on `ik_llama.cpp` 294604f, not the Strata engine: 30 GB GGUF across two shards plus a 1.9 GB MTP drafter, 34 of 40 MoE layers on the host (`-ncmoe 34`), 512 MiB of them hot in VRAM (`--moe-cache-mib`), `q8_0` K / `q4_0` V, flash attention, **131072** context. The n-gram table (shard 2) is byte-identical across the repo's quants, so the upgrade renamed the existing shard and downloaded only shard 1 (discussion #64). Prefill and decode re-measured on this box (`machines/services2/STRATA.md`). `-ctv turbo4` is a mainline cache type and is invalid here. The `mmproj` is pinned on disk but not on the argv: no vision arm has been loaded on this row. `machines/services2/llm-node.nix` and `./STRATA.md`";
       switchable = true;
       via = "strata-services2.int.leighhack.org";
       # The bound `llm-node ensure` allows before calling the row failed, not a measured
@@ -224,9 +225,9 @@ let
       # Declared, not measured: no engine here reports a parameter count for its GGUF, and the
       # `/v1/models` `n_params` field is not what this column means — it is the row's own
       # description of the pack on disk.
-      params = "35B params total, ~3B active per token (the A3B in the name); UD-IQ2_XS GGUF, 24 GB across two shards, 14 of 40 MoE layers on the host";
-      speed = "51.1 tok/s decode at 124K, 569.2 tok/s prefill at 131072";
-      speedSource = "machines/services2/STRATA.md, measured 2026-12-17 on ik_llama.cpp 294604f";
+      params = "35B params total, ~3B active per token (the A3B in the name); UD-IQ4_XS GGUF, 30 GB across two shards, 34 of 40 MoE layers on the host, Q8_0 MTP drafter";
+      speed = "51.4 tok/s decode at 131K with the MTP drafter (discussion #64, same card class); this box's own arm in STRATA.md";
+      speedSource = "unsloth/Qwen4-35B-A3B-GGUF discussion #64 (RTX 3060 12 GB, 32 GiB DDR4, `-ncmoe 34` + MTP, 2026-12-17), re-measured on services2 in `machines/services2/STRATA.md`";
     };
 
     # ── the boxes that hold one pack: nothing to switch, so nothing to wait for ────────

@@ -33,7 +33,7 @@
   order = [
     "qwen3.8-flash-next-q2_0"
     "qwen4-35b-a3b-balanced"
-    "qwen4-35b-a3b-ik-iq2_xs"
+    "qwen4-35b-a3b-ik-iq4_xs"
     "qwen3.8-flash-next-coder-iq1m"
     "inkling-2-mini"
   ];
@@ -111,33 +111,44 @@
       sha256Mtp = "sha256-qIwV0nsnG7N5/wN1XEm+p2HVwX7FXdsLPvNuGj7ry8I=";
     };
 
-    # **Qwen4-35B-A3B (ik_llama.cpp, UD-IQ2_XS) — the 131K row.** The engine is
+    # **Qwen4-35B-A3B (ik_llama.cpp, UD-IQ4_XS) — the 131K row.** The engine is
     # `ik_llama.cpp` at 294604f, built by `./ik-llama-package.nix` for sm_86 / CUDA 13.0,
     # not the Strata engine: it has no `q4-lite` decode fault and its expert cache is a
-    # VRAM-resident hot set. The row ships the 131,072 arm (2026-12-17, `STRATA.md`):
-    # `-ncmoe 14`, `--moe-cache-mib 512`, `q8_0` K / `q4_0` V, flash attention on — a
-    # 124,414-token prompt prefills at 569.2 tok/s and decodes 51.1 tok/s at 124K, on
-    # 10.6 GiB of the card. The 65,536 arm (`-ncmoe 15`, `--moe-cache-mib 2048`, 63.6
-    # tok/s decode, 11.0 GiB card, 15.2 GiB `CUDA_Host`) is faster but ends its window at
-    # 65,536; the sessions need the window, so this row pays the decode. `-ctv turbo4` is a mainline
-    # cache type and is **invalid** here; `q4_0` is the V-side choice. Both shards are
-    # pinned in `llm-node.nix`: shard 1 alone starts, and shard 2 is loaded from the
-    # same `packDir` by llama-server's own split-file reader. The `mmproj` is pinned on
-    # disk but not on the argv: no vision arm has been loaded on this row, so `--mmproj`
-    # is not passed and the row reports text (`./STRATA.md`).
-    "qwen4-35b-a3b-ik-iq2_xs" = {
-      title = "Qwen4-35B-A3B (ik_llama.cpp, UD-IQ2_XS) — the 131K row";
+    # VRAM-resident hot set. The row moved off UD-IQ2_XS on 2026-12-17: the 2-bit pack's
+    # agent sessions ran visible thinking loops, and `unsloth/Qwen4-35B-A3B-GGUF`
+    # discussion #64 measured the same card and RAM class on UD-IQ4_XS + MTP: 43.2 tok/s
+    # at `-ncmoe 40` and 51.4 at `-ncmoe 34`, both at 131,072, with the drafter accepted
+    # 57-84 % of the time and 53-55 tok/s held through a ~45k-token agentic session.
+    # That arm ships here: `-ncmoe 34`, `--spec-type mtp` on the published `Q8_0` drafter,
+    # `-ngld 99`, `--moe-cache-mib 512`, `q8_0` K / `q4_0` V, flash attention on. IQ4_XS
+    # thinks longer than a bigger quant: a client that caps `max_tokens` low (the
+    # discussion saw 5,000) can cut a thought off and return empty. This stack's rows
+    # declare `maxTokens: 32768`, so the cap is not on this path.
+    #
+    # The n-gram table (shard 2) is a property of the model, not of the quant: the repo
+    # publishes the identical 10.73 GiB object (`sha256Shard2` below equals the
+    # UD-IQ2_XS pin it replaces), so the swap hard-linked the existing shard 2 to the new
+    # filename and downloaded only shard 1 (`./STRATA.md`). `-ctv turbo4` is a mainline
+    # cache type and is **invalid** here; `q4_0` is the V-side choice. The `mmproj` is
+    # pinned on disk but not on the argv: no vision arm has been loaded on this row, so
+    # `--mmproj` is not passed and the row reports text (`./STRATA.md`).
+    "qwen4-35b-a3b-ik-iq4_xs" = {
+      title = "Qwen4-35B-A3B (ik_llama.cpp, UD-IQ4_XS + MTP) — the 131K row";
       default = false;
       loadMs = 60000;
       log = "/var/lib/llm-node/qwen4-ik.log";
       packDir = "/home/leigh-admin/Models/Qwen4-35B-A3B-ik";
-      packFile = "Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf";
+      packFile = "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf";
       mmprojFile = "mmproj-F16.gguf";
-      # Published SHA256SUMS from the download, read 2026-12-17. Shard 1 alone is enough
-      # to name the pack; the other two pins are the second shard and the projector, so a
-      # silently-replaced 11 GB shard is a build failure rather than a quiet change.
-      sha256 = "sha256-eQ4qqWi+ZvUv0KDA001B9/TBaV5jvbbnIhICcHaisVU=";
+      mtpFile = "mtp-Qwen4-35B-A3B-Q8_0.gguf";
+      # Published LFS digests from the repo, read 2026-12-17 (`CHECKSUMS-iq4xs.sha256`
+      # next to the files). Shard 2's digest is the value the UD-IQ2_XS row already
+      # pinned, which is what proves the hard link is the published byte; the drafter is
+      # pinned so a silently-replaced 1.9 GB file is a build failure rather than a quiet
+      # quality change.
+      sha256 = "sha256-msHW0gdlavRXVx96zQaJbwrxpxxAzRTqHJnSwdK9GDI=";
       sha256Shard2 = "sha256-QZuThW55pvIzgWDZjTtrdQQsV3hq+SwwEEBbe4CNxLQ=";
+      sha256Mtp = "sha256-Ce57vtjrboEIxNXq2/s08k6JmnTrrmWmZ157DWYNfPY=";
       sha256Mmproj = "sha256-OAXeSRQdJpXX05nsZ3Zrn52bX3sABQwfPnizeTvnesY=";
     };
 

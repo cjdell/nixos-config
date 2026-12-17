@@ -97,7 +97,7 @@
   ink = P."inkling-2-mini";
   q4b = P."qwen4-35b-a3b-balanced";
   q20 = P."qwen3.8-flash-next-q2_0";
-  ik = P."qwen4-35b-a3b-ik-iq2_xs";
+  ik = P."qwen4-35b-a3b-ik-iq4_xs";
 
   # The `ik_llama.cpp` engine for the 131K Qwen4 row: the flake's own pinned input
   # built by `./ik-llama-package.nix`, exactly as `.#ik-llama-cuda` builds it at the top
@@ -585,30 +585,41 @@
           loadMs = q4b.loadMs;
         }
         {
-          id = "qwen4-35b-a3b-ik-iq2_xs";
-          # The 131K Qwen4 row: `ik_llama.cpp` on the same GGUF pair, not the Strata
-          # engine, so the argv is the engine's own flags — the 131072 arm measured in
-          # `./STRATA.md` (`-ncmoe 14` puts 14 of the 40 MoE layers on the host,
-          # `--moe-cache-mib 512` keeps 512 MiB of them hot in VRAM).  The 65536 arm
-          # decodes faster (63.6 tok/s) but caps the window at 65,536; the agent
-          # sessions need 131K, so this row ships the slower, wider arm. `-m` names shard 1
-          # and the engine's split-file reader loads shard 2 from the same `packDir`.
-          # `--alias` is the fork's `-a` (`common.cpp:1897`, not mainline's `--model-id`)
-          # and sets the `/v1/models` id to the pack id, which is what `plan.rs` joins
-          # on. `--jinja` uses the GGUF's embedded template; `-ctx-ckpt-i 2048` is the
-          # checkpoint interval for the rewind path; `--metrics` is on because the arm
-          # that produced 63.6 tok/s ran with it. `-ctv turbo4` is **invalid on this
+          id = "qwen4-35b-a3b-ik-iq4_xs";
+          # The 131K Qwen4 row: `ik_llama.cpp` on the UD-IQ4_XS GGUF pair, not the
+          # Strata engine, so the argv is the engine's own flags. `-ncmoe 34` puts 34 of
+          # the 40 MoE layers on the host so the 4-bit experts and the 131,072-token
+          # `q8_0`/`q4_0` KV both fit the 12 GiB card — the arm `unsloth/Qwen4-35B-A3B-GGUF`
+          # discussion #64 measured at 51.4 tok/s with the drafter on the same card class,
+          # and `./STRATA.md` re-measures here. `--moe-cache-mib 512` keeps 512 MiB of
+          # the host experts hot in VRAM. `-md` names the published `Q8_0` MTP drafter and
+          # `--spec-type mtp` arms it (`--spec-type mtp` is this fork's stage name — the
+          # discussion's mainline `draft-mtp` — and `-ngld 99` puts the drafter fully on
+          # the card). The 2-bit row's `-ncmoe 14` is gone: IQ4_XS experts are ~1.7x the
+          # bytes, so 26 layers in VRAM no longer coexists with the 131K KV. `-m` names
+          # shard 1 and the engine's split-file reader loads shard 2 from the same
+          # `packDir`. `--alias` is the fork's `-a` (`common.cpp:1897`, not mainline's
+          # `--model-id`) and sets the `/v1/models` id to the pack id, which is what
+          # `plan.rs` joins on. `--jinja` uses the GGUF's embedded template; `-ctx-ckpt-i
+          # 2048` is the checkpoint interval for the rewind path; `--metrics` is on
+          # because the earlier arms ran with it. `-ctv turbo4` is **invalid on this
           # fork** — the cache types are `q8_0`/`q4_0`/`q8_KV`-family only (`STRATA.md`).
           argv = [
             "${ikPkg}/bin/llama-server"
             "-m"
             "${ik.packDir}/${ik.packFile}"
             "--alias"
-            "qwen4-35b-a3b-ik-iq2_xs"
+            "qwen4-35b-a3b-ik-iq4_xs"
             "-ngl"
             "99"
             "-ncmoe"
-            "14"
+            "34"
+            "-md"
+            "${ik.packDir}/${ik.mtpFile}"
+            "--spec-type"
+            "mtp"
+            "-ngld"
+            "99"
             "-c"
             "131072"
             "-ctk"
