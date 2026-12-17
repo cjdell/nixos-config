@@ -17,6 +17,18 @@
   eventDir = "/run/ups-watchdog";
   stampDir = "/var/lib/ups-alert";
 
+  # The permanent record: one CSV line per event, on disk, forever. Neither path above answers the question a supplier complaint asks — `eventDir` is gone after a boot and `stampDir` holds only the last state, so neither can say how many times the mains dropped this month or how long the longest drop lasted. `logFile` is written by `./ups.nix`'s dispatcher, which is the only component that sees the *instant* of a transition, and read by `crates/network-status` (`/ups-events`). 0640 in the dashboard's read-only group: `machines/gw/lease-reader.nix` owns what that group means.
+  logDir = "/var/lib/ups-events";
+  logFile = "${logDir}/log.csv";
+
+  # The two names that carry a meaning beyond a label: which event opens a mains interval and which
+  # closes it. `./ups.nix` builds `evObserving`/`evRestored` from these, `./ups-alert.nix`'s `codeEvent`
+  # answers a reading with them, and `./network-status.nix` passes them to `--ups-events-drop` /
+  # `--ups-events-restore` so `crates/network-status` holds no copy — the assertion in `./ups.nix`
+  # already refuses the day the names it builds are not exactly the keys of `events` below.
+  dropEvent = "${upsName}-observing";
+  restoreEvent = "${upsName}-restored";
+
   events = {
     "apc-outage" = "outage"; # the countdown ran: the fleet was told
     "apc-low-battery" = "battery-low"; # the runtime is under the cutoff

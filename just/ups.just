@@ -119,6 +119,42 @@ ups-events:
     echo "=== the last thing each of them did"
     journalctl -u ups-watchdog -u ups-notice -u ups-fleet-shutdown -u ups-alert --no-pager -n 30 || true
 
+# Every mains drop and restore this box has ever dated, and the counts a supplier asks for.
+#
+# `ups-trigger` appends one CSV line (`epoch,utc,event,written_by`) per event to `/var/lib/ups-events/log.csv`
+# at the instant NUT's notification fires — the only moment anything in this design sees the transition. The
+# journal is not this record: `upsmon` logs its own words, and a boot that a killpower cut ends stops
+# mid-sentence. The file is on disk, never rotated, and readable by `just ups-log`, by `sudo cat`, and by the
+# web view at `https://network-info.int.leighhack.org/ups-events` (`crates/network-status`).
+#
+# A drop is an `apc-observing` line and its end is the next `apc-restored`; `apc-outage`, `apc-low-battery`
+# and `apc-shutdown` are the sequence going further, and `apc-comm-lost` is the read dying (§7a of
+# `docs/ups-and-fleet-shutdown.md`). `written_by` names who caused the line: `upssched` for a NUT event,
+# `upsmon` for its own power-off decision, `bash` for a person who ran the dispatcher by hand.
+ups-log count="20":
+    #!/usr/bin/env bash
+    set -uo pipefail
+    log=/var/lib/ups-events/log.csv
+    echo "=== ${log} — the last ${count} lines"
+    sudo tail -n "${args}" "$log" 2>/dev/null || echo "no log yet — the first event writes the header and the line"
+    echo
+    echo "=== the counts (all time, from every line, not just the ones below)"
+    sudo awk -F, 'NR>1 && $1 ~ /^[0-9]+$/ {
+      n[$3]++
+      if ($3 == "apc-observing")  { drops++;  start = $1 }
+      if ($3 == "apc-restored")   { if (start) { secs = $1 - start; if (secs > longest) longest = secs; total += secs; start = 0 } }
+    } END {
+      printf "  drops (apc-observing):   %d\n", drops+0
+      printf "  restores (apc-restored): %d\n", n["apc-restored"]+0
+      printf "  comm lost:               %d\n", n["apc-comm-lost"]+0
+      printf "  outage countdown fired:  %d\n", n["apc-outage"]+0
+      printf "  on battery, total:       %d min\n", (total+0) / 60
+      printf "  longest single drop:     %d s\n", longest+0
+    }' "$log" 2>/dev/null || true
+    echo
+    echo "=== the file itself (0640 root:conntrack-readers; the web view reads the same inode)"
+    sudo ls -l "$log"
+
 # What the pager last posted, and what it reads now. Nothing here posts anything.
 #
 # Two numbers, and only one of them is a fact about the mains. The stamp in `/var/lib` is the last

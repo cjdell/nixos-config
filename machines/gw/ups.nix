@@ -99,6 +99,7 @@
 #     sudo upsc apc@localhost                              # the UPS answers
 #     sudo upsc apc@localhost ups.status                   # OL, or OB
 #     just ups-alert-status                                # what the pager last posted, and what it reads now
+#     just ups-log                                         # every mains drop/restore this box has ever dated
 #     just ups-alert-test                                  # one message to the channel, for real
 #     just ups-drill                                       # the whole sequence, run for real
 #                                                          # except that it switches nothing off
@@ -131,6 +132,12 @@
   # and every log line this feature produces. One string, one place, in the table both files read.
   upsName = DATA.upsName;
 
+  # The group that may read `DATA.logFile`, taken from `./conntrack-reader.nix`'s own option rather
+  # than spelled again — the same group and the same reasoning as `./lease-reader.nix`, because the
+  # group means "the dashboard's read-only inputs". The assertion below refuses an evaluation that
+  # names a group no module creates, which would otherwise fail an activation on the network's router.
+  logGroup = config.users.groups.conntrack-readers.name;
+
   # Every event this box answers, named once here.  `upssched.conf` EXECUTEs these
   # names (or starts a timer that expires into one) and `upsTrigger` has a `case`
   # arm per name, and the `assertions` below refuse the day the two halves stop
@@ -152,8 +159,11 @@
   evOutage = "${upsName}-outage";
   evLowBattery = "${upsName}-low-battery";
   evShutdown = "${upsName}-shutdown";
-  evObserving = "${upsName}-observing";
-  evRestored = "${upsName}-restored";
+  # The two names that carry a meaning beyond a label — which event opens a mains interval and which
+  # closes it — come from the shared table, because `./network-status.nix` passes the *same* two
+  # strings to `crates/network-status` to summarise the log by. The others are this file's own.
+  evObserving = DATA.dropEvent;
+  evRestored = DATA.restoreEvent;
   evCommLost = "${upsName}-comm-lost";
   eventNames = [evOutage evLowBattery evShutdown evObserving evRestored evCommLost];
 
@@ -333,6 +343,28 @@
         | ${pkgs.systemd}/bin/systemd-cat -t ups-watchdog -p err
       exit 1
     fi
+
+    # The permanent record, written **before any unit starts**.  NUT's notification callback is the
+    # only component in this design that sees the *instant* of a transition — `upsc` on a timer
+    # answers "what is it now", and the pager's stamp answers "what did it last deliver" — so this
+    # line is the only dated record of the mains dropping, and a box that dies mid-sequence still has
+    # the instant on disk.  One `>>` per event: append only, never `install`/`mv`/`tee`, because
+    # `machines/gw/lease-reader.nix` is the receipt for what replacing a path does to a writer.
+    # `written_by` is the parent's own command name, so a line `upssched` caused reads `upssched`, one
+    # `upsmon`'s SHUTDOWNCMD caused reads `upsmon`, and one a person caused by running this script by
+    # hand reads `bash` — the record says which of the two it is serving (rule 31).  The header is
+    # written once on an empty file; the reader skips any line whose first field is not a number, so a
+    # header written twice by a race costs nothing.
+    ${pkgs.coreutils}/bin/mkdir -p ${DATA.logDir}
+    if [ ! -s ${DATA.logFile} ]; then
+      printf 'epoch,utc,event,written_by\n' >> ${DATA.logFile}
+    fi
+    printf '%s,%s,%s,%s\n' \
+      "$(${pkgs.coreutils}/bin/date +%s)" \
+      "$(${pkgs.coreutils}/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')" \
+      "$event" \
+      "$(cat /proc/$PPID/comm 2>/dev/null || echo unknown)" \
+      >> ${DATA.logFile}
 
     # The pager's two inputs, in the directory the notice already lives: which event this is,
     # and the text for it. `ups-alert.service` reads both back, so one composition serves two
@@ -600,6 +632,13 @@ in {
       message = ''machines/gw/ups.nix: shutdownTargets names something common/hosts.nix does not have: ${builtins.concatStringsSep ", " (builtins.filter (n: !(HOSTS ? ${n})) shutdownTargets)}.'';
     }
     {
+      # The permanent record's group belongs to ./conntrack-reader.nix. If that module stops being
+      # imported, a tmpfiles rule naming a group nobody creates fails an activation on the network's
+      # router, so refuse the evaluation and say why — the same refusal ./lease-reader.nix makes.
+      assertion = config.users.groups ? ${logGroup};
+      message = ''machines/gw/ups.nix: ${DATA.logFile} goes in group `${logGroup}`, which no module defines: ./conntrack-reader.nix owns it (imported by ./default.nix).'';
+    }
+    {
       # Belt to `selfAddresses`' braces: the router powering itself off over ssh,
       # first, would leave the remaining boxes running with no router and no
       # process that can reach them.
@@ -740,7 +779,31 @@ in {
   # back: the notice unit here, the pager in `./ups-alert.nix`. 0755 root:root because both are root and
   # nothing else needs it. The pager's own directory is its module's rule, because that is the half that
   # survives a boot.
-  systemd.tmpfiles.rules = ["d ${stateDir} 0755 root root -"];
+  systemd.tmpfiles.rules = [
+    "d ${stateDir} 0755 root root -"
+    # The permanent record. One CSV line per event, on disk, appended by `upsTrigger` above.
+    #
+    # The journal is not this record: `upsmon`'s `on battery`/`on mains` lines are the daemon's words
+    # rather than the dispatcher's event names, the journal of a boot that a killpower cut ends stops
+    # mid-sentence (`docs/follow-ups.md` counts four such boots on 2026-12-10), and reading an outage
+    # back out of it means parsing somebody else's log format for the one fact that matters — the
+    # instant. A file this box writes at the instant, on its own disk, is the evidence.
+    #
+    # The group is `conntrack-readers`, which `./lease-reader.nix` explains means "the dashboard's
+    # read-only inputs", so `crates/network-status` reads the file (`/ups-events`, `/api/ups-events`,
+    # `/ups-events.csv`) and nothing else on the LAN can. 0640 root:group: the content is a timestamp,
+    # an event name and a caller, so it is not a secret, and it is not world-readable either. `f`
+    # creates the file with the group and `z` adjusts one that predates this module — and append never
+    # changes the mode or the inode, so nothing has to re-grant it (unlike dnsmasq, which takes its
+    # file back on every start).
+    #
+    # There is deliberately **no rotation and no size cap**: the file is one short line per mains
+    # transition, a handful of lines per outage, and the whole point is the history — "47 drops in 90
+    # days, longest 14 minutes" needs every line. At ten events a day that is under 1 MB a year.
+    "d ${DATA.logDir} 0750 root ${logGroup} -"
+    "f ${DATA.logFile} 0640 root ${logGroup} -"
+    "z ${DATA.logFile} 0640 root ${logGroup} -"
+  ];
 
   environment.systemPackages = [upsWatchdog];
 
