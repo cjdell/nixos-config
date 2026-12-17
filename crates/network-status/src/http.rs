@@ -547,7 +547,7 @@ mod tests {
         let body = body_of(&r);
         assert_eq!(r.status, 200, "{body}");
         assert_eq!(r.content_type, "text/html; charset=utf-8");
-        assert!(body.contains("<td>120 s</td>") || body.contains("120 s"), "{body}");
+        assert!(body.contains("<td>2 min</td>"), "120 s prints as 2 min: {body}");
         assert!(body.contains("apc-observing"), "{body}");
         assert!(body.contains("yes — since"), "an open drop is named: {body}");
         let _ = std::fs::remove_file(&path);
