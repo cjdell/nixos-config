@@ -33,24 +33,34 @@ let
   # the bare all-major CUDA 13.4 tree (identical failed drv hash 5jqjf7…,
   # and no -Wl,-z,noseparate-code on the link line). Verify before launch:
   # `nix derivation show <drv> | grep -o 'CMAKE_CUDA_ARCHITECTURES=[^ ]*'`.
-  ik-llama-cuda = pkgs.callPackage (
-    pkgs.applyPatches {
-      src = ik-src;
-      patches = [ ./sm75-arch.patch ];
-    } + /.devops/nix/package.nix
-  ) {
-    useCuda = true;
-    llamaVersion = "0.0.0";
-  };
+  ik-llama-cuda =
+    pkgs.callPackage
+      (
+        pkgs.applyPatches {
+          src = ik-src;
+          patches = [ ./sm75-arch.patch ];
+        }
+        + /.devops/nix/package.nix
+      )
+      {
+        useCuda = true;
+        llamaVersion = "0.0.0";
+      };
 
   # The validated benchmark run line (RESULTS.md, 768 MiB cache: 5493/5751
-  # MiB measured). `--moe-cache-mib 896` is the safe use of the spare VRAM:
-  # nvidia-smi's 6144-5533=611 'free' is optimistic — llama reports 5751
-  # usable, so at 768 the real headroom was ~258 MiB and +128 lands at
-  # ~5621/5751. A larger cache raises the hot-expert hit rate, and the
-  # sustained-decode number rides that rate (at 512 MiB the measured
-  # unique_key_hit_rate was 3.21 % — nearly every token's experts streamed
-  # over PCIe 3.0). 1024 would sit at 5749/5751: the razor edge — do not.
+  # MiB measured). 2026-12-17 OOM pass back to the validated numbers:
+  # `-ctk q8_0` + `--moe-cache-mib 896` died with `CUDA error: out of
+  # memory` in ggml_cuda_flash_attn_ext_mma_new_sparse (cuMemCreate,
+  # ggml-cuda.cu:529) mid-prefill at n_past=39462 of the 65K — the K cache
+  # at depth plus the near-razor-edge expert cache left the FA path no
+  # reserve. So `-ctk q4_0` (halves the K-cache bytes, like the live
+  # `-ctv q4_0`) and `--moe-cache-mib 768` (the measured-safe 5493/5751;
+  # 896 sat ~5621/5751 and 1024 would sit at 5749/5751 — do not). A
+  # larger cache raises the hot-expert hit rate, and the sustained-decode
+  # number rides that rate (at 512 MiB the measured unique_key_hit_rate
+  # was 3.21 % — nearly every token's experts streamed over PCIe 3.0), so
+  # 768 is the floor that still beats 512. nvidia-smi's 6144-5533=611
+  # 'free' is optimistic — llama reports 5751 usable.
   # Headless since 2026-12-16 (no SDDM/Plasma in default.nix), so no display
   # server is competing for the card.
   # -ctx-ckpt-i 2048 (default 512): ik_llama.cpp stamps context checkpoints
@@ -71,8 +81,8 @@ let
       -m /home/cjdell/models/qwen4/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf \
       --mmproj /home/cjdell/models/qwen4/mmproj-F16.gguf \
       -ngl 99 -ncmoe 40 -c 65536 \
-      -ctk q8_0 -ctv q4_0 -fa 1 \
-      --moe-cache-mib 896 \
+      -ctk q4_0 -ctv q4_0 -fa 1 \
+      --moe-cache-mib 768 \
       --jinja --alias qwen4-35b-a3b --host 0.0.0.0 --port 8181 \
       --temp 0.6 --presence-penalty 1.0 \
       --metrics \
