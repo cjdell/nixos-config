@@ -27,7 +27,7 @@ hid-generic 0003:051D:0002.0005: hiddev97,hidraw4
 | **tell everyone, and say how long** | `ups-notice.service` → `ups-watchdog broadcast` | see §3 |
 | does the box still have mains *now*? | `ups-watchdog`'s re-check (advisory; `plan::decide`) | a lost `ONLINE` must not power off a building with mains; a broken `upsc` must not be a battery-to-zero |
 | whom do we tell, in what order, over what? | `ups-watchdog run`, from `shutdownTargets` in `machines/gw/ups.nix` | NUT has never heard of the rest of the network |
-| does the UPS drop its load? | NUT's `ups-killpower.service` at shutdown, armed by POWERDOWNFLAG | §5 |
+| what ever cuts the power? | nothing this sequence sends; the UPS drops its load only when its battery is empty, and returns it with mains (amended 2026-12-18) | §5 |
 
 **There is one countdown in this design and it is not in Rust.** A second timer would be a second timer to disagree with, which is the same mistake `AGENTS.md` rule 26 is about for tables. **Amended 2026-12-18: `upssched` now runs a second timer, and it decides nothing about power** — a 10 s debounce (§3) that only decides when the wall may speak. `upsmon`'s own `SHUTDOWNCMD` is pointed at the same systemd unit the timer is, so *`upsmon` deciding, the timer expiring and a human starting the unit* all arrive at one sequence: two ways to power off a router is the two-DHCP-servers mistake wearing a different hat. The unit is `RemainAfterExit`, so `upsmon`'s habit of re-running `SHUTDOWNCMD` every five seconds is a no-op rather than a second pass over the fleet.
 
@@ -37,10 +37,10 @@ A power cut at 02:40 is unattended, but a power cut is also the only time anyone
 
 | When | Headline | What it promises |
 | --- | --- | --- |
-| the first `ONBATT`, but only if it survives the 10 s debounce (added 2026-12-18) | `POWER OUTAGE DETECTED` | the countdown ("the servers will sync … in 300s … unless mains return" — the verb changed 2026-12-12, §7c), and that **nothing has been switched off yet** |
+| the first `ONBATT`, but only if it survives the 10 s debounce (added 2026-12-18) | `POWER OUTAGE DETECTED` | the countdown ("the servers will sync … in 300s" — the verb changed 2026-12-12, §7c), and that nothing here will ever switch anything off, this box included (2026-12-18) |
 | `ONLINE` | `MAINS RESTORED` | the timer was cancelled, and the one case it cannot undo (a shutdown already under way); after a blip inside the debounce window, the wall says nothing at all |
 | `COMMBAD`/`TIMEDOUT` | `UPS UNREACHABLE` | the countdown was **cancelled** because the UPS cannot be read, and that this box may be on battery with no clock on it |
-| the start of `ups-fleet-shutdown.service` | `FLEET SHUTDOWN BEGINNING` | what is about to happen, that it is this router doing it, and the window in which it can still be stopped |
+| the start of `ups-fleet-shutdown.service` | `FLEET SYNC BEGINNING` | what is about to happen, that it is this router doing it, and the window in which it can still be stopped |
 
 Four decisions in that table are worth keeping when you edit it:
 
@@ -53,7 +53,7 @@ Delivery details that are decisions rather than incidental:
 
 * **The text travels on the child's stdin, never inside the remote command line.** `wall` reads a stream; interpolating a message into a string a remote shell parses is a quoting bug that only appears during an outage. `--wall-command` is fixed text from the unit (`sudo -n wall -n`, because `wall` writes terminals it does not own and `common/base.nix` gives `leigh-admin` passwordless sudo).
 * **Every recipient is tried; a missed one is not fatal.** A notice is not a permission slip. `broadcast` mode exits non-zero so `systemctl is-failed ups-notice` answers "was everybody told", and the journal names who was not — but `run` continues, because a box that cannot be told is still going to be told that it went down.
-* **The recipients of the notice and the targets of the poweroff are one generated list** (`sharedArgs` in `machines/gw/ups.nix`), so a server cannot be powered off without being able to be warned, or warned without being in the sequence.
+* **The recipients of the notice and the machines that get a sync are one generated list** (`sharedArgs` in `machines/gw/ups.nix`), so a server cannot be synced without being able to be warned, or warned without being in the sequence.
 
 ## 3b. The pager: the same text, to a room with nobody in it
 
@@ -87,25 +87,26 @@ Delivery details that are decisions rather than incidental:
 
 ```
 mains lost → usbhid-ups sets OB → upsmon notifies ONBATT
-  ├─ upssched: START-TIMER apc-outage 300
-  └─ ups-trigger apc apc-observing
-        └─ ups-notice.service   → wall every server + gw: "POWER OUTAGE DETECTED … 300s"
-   …mains back within 300s…
-        └─ AT ONLINE CANCEL-TIMER → ups-trigger apc apc-restored → "MAINS RESTORED", done
-   …still on battery after 300s…
-        └─ timer expires → ups-trigger apc apc-outage
-              └─ ups-fleet-shutdown.service (RemainAfterExit)
-                   1. re-check ups.status → OL? abort, exit 21, nothing powered off
-                   2. broadcast "FLEET SHUTDOWN BEGINNING" (all servers + local wall)
+  ├─ upssched: START-TIMER apc-outage 300, START-TIMER apc-battery-confirmed 10
+  └─ ups-trigger apc apc-observing → the log row only; nothing reaches a console yet
+   …mains back within 10 s…
+        └─ AT ONLINE CANCEL-TIMER (both) → ups-trigger apc apc-restored: the log keeps the rows, the wall says nothing
+   …still on battery after 10 s…
+        └─ debounce timer expires → ups-trigger apc apc-battery-confirmed
+              └─ ups-notice.service   → wall every server + gw: "POWER OUTAGE DETECTED … the sync is in 300s"
+   …still on battery after 300 s…
+        └─ outage timer expires → ups-trigger apc apc-outage
+              └─ gw `sync`s its own caches, then ups-fleet-shutdown.service (RemainAfterExit)
+                   1. re-check ups.status → OL? abort, exit 21, nothing happens
+                   2. broadcast "FLEET SYNC BEGINNING" (all servers + local wall)
                    3. wait 30s   ← the intervention window
                    4. ssh -i agent-hop-key leigh-admin@<each host>: `sync`
                       (amended 2026-12-12 — §7c: flush each box's write cache rather than
                       order an S5 that unbacked boxes cannot receive and backed ones
-                      cannot hear; the local poweroff and the load-drop below are unchanged)
+                      cannot hear)
                       services1 → services2 → aibox, 30s wall-clock each
-                   5. wait 10s (their teardown, not ours)
-                   6. write /run/killpower, then `systemctl poweroff` here
-                        └─ shutdown → ups-killpower.service → `upsdrvctl shutdown`
+                   5. end. Nothing is powered off, here or anywhere else
+                      (2026-12-18: no poweroff, no killpower flag — §5)
 ```
 
 `LOWBATT` and `upsmon`'s `SHUTDOWNCMD` enter at step 1 with a reason that says "already late": no abort on `OL`, a 5 s window instead of 30 s, and no further waiting. A human starting the unit arrives the same way, which is deliberate — a person typing `systemctl start ups-fleet-shutdown` means it.
@@ -118,21 +119,21 @@ The order is `services1` (postgres, the containers, the NAS's biggest NFS client
 
 ## 5. Getting the network back without anyone touching a button
 
-**Armed 2026-10-28: `allow_killpower = yes` in the driver directives.** Until that line, this section described something that could not happen. NUT 2.8 refuses to cut the output unless the driver is given the flag, and the refusal is silent — the driver's binary contains `…driver.flag.allow_killpower does not permit this - request was currently ignored!` for exactly the socket request `upsdrvctl shutdown` makes. So the servers would have gone down cleanly, the strips would have stayed live, and nothing would have come back.
+**Armed 2026-10-28: `allow_killpower = yes` in the driver directives.** Until that line, this section described something that could not happen. NUT 2.8 refuses to cut the output unless the driver is given the flag, and the refusal is silent — the driver's binary contains `…driver.flag.allow_killpower does not permit this - request was currently ignored!` for exactly the socket request `upsdrvctl shutdown` makes. So the servers would have gone down cleanly, the strips would have stayed live, and nothing would have come back. **Amended 2026-12-18: the directive is gone, and the whole chain below is inert.** Nothing writes POWERDOWNFLAG, because this box no longer powers itself off at the end of the sequence: the UPS is never asked to drop its load by NUT, and it cuts power only when its battery is empty, which is hardware, not a driver flag.
 
-**Why dropping the load is the mechanism, not a hazard.** Every box here powers on when AC is supplied after an interruption — the operator's fact, not a guess, and not a setting to go and discover. The failure the graceful path had was that a machine which was *told* to power off never sees such an interruption: `systemctl poweroff` reaches S5 with standby power still at the PSU, and "restore on AC loss" fires on a transition, not on a state. Battery outlasting the outage is the common case, so the common case was four buttons in a cold room. Cutting the load at the end of the sequence manufactures the transition, and the firmware does the rest: every box comes back when the mains do, in the order `docs/network-upgrade-runbook.md` describes (NAS, then `services1`, then the rest — and `gw` first, because nothing else has DNS without it). **Amended 2026-12-12 (§7c): the remote verb is `sync`, so nothing is ever *told* to power off any more — the killpower drop is the only AC transition this sequence produces, and the failure mode this paragraph describes is now unreachable by construction.**
+**Why dropping the load is the mechanism, not a hazard.** Every box here powers on when AC is supplied after an interruption — the operator's fact, not a guess, and not a setting to go and discover. The failure the graceful path had was that a machine which was *told* to power off never sees such an interruption: `systemctl poweroff` reaches S5 with standby power still at the PSU, and "restore on AC loss" fires on a transition, not on a state. Battery outlasting the outage is the common case, so the common case was four buttons in a cold room. Cutting the load at the end of the sequence manufactures the transition, and the firmware does the rest: every box comes back when the mains do, in the order `docs/network-upgrade-runbook.md` describes (NAS, then `services1`, then the rest — and `gw` first, because nothing else has DNS without it). **Amended 2026-12-12 (§7c): the remote verb is `sync`, so nothing is ever *told* to power off any more — the killpower drop is the only AC transition this sequence produces, and the failure mode this paragraph describes is now unreachable by construction.** **Amended 2026-12-18: `gw`'s own poweroff was retired too.** §7c measured why: `gw` reached S5 on 2026-12-12 through this very sequence and sat dark from 14:11 to 14:41 until a person pressed its button, while every box the UPS hard-cut self-booted within a minute of mains. The only AC transition left is the UPS's end-of-battery cut — the transition the autostarting boxes in §7b and §7c demonstrably respond to — and the syncs are what make that unavoidable cut journal-safe. Getting the building back is now the electricity board's timing and the BIOSes' promise, not a NUT command nobody can hear.
 
-The chain, and what each part is for:
+The chain as it ran on 2026-11-28 and 2026-12-12 (retired 2026-12-18), and what each part was for:
 
-1. `ups-watchdog` writes POWERDOWNFLAG (`/run/killpower`) — the assertion that this shutdown was decided by the battery. tmpfs, so a boot cannot inherit one.
-2. Two readers, both gated on that file: nixpkgs' `ups-killpower.service` during shutdown, and NUT's own `system-shutdown/nutshutdown` hook (installed by the package, active, calls `upsdrvctl shutdown` iff `upsmon -K` finds the flag) after the filesystems are down. Neither fires on a routine reboot.
-3. The driver, now permitted, drops the output. On `ups.delay.shutdown` (20 s measured) it goes, and with `shutdown.return` behaviour it re-energises when input power is stable.
+1. `ups-watchdog` wrote POWERDOWNFLAG (`/run/killpower`) — the assertion that this shutdown was decided by the battery. tmpfs, so a boot could not inherit one.
+2. Two readers, both gated on that file: nixpkgs' `ups-killpower.service` during shutdown, and NUT's own `system-shutdown/nutshutdown` hook (installed by the package, active, calls `upsdrvctl shutdown` iff `upsmon -K` finds the flag) after the filesystems are down. Neither fires on a routine reboot, and since 2026-12-18 neither ever fires at all: the flag is never written.
+3. The driver, then permitted, dropped the output. On `ups.delay.shutdown` (20 s measured) it went, and with `shutdown.return` behaviour it re-energised when input power was stable.
 
 **What is still unmeasured is the *return*, not the *cut*.** If this firmware drops the load and then keeps it down until someone presses the front button, the building waits for one button instead of four — worse only for whatever else is on these sockets and not managed here (the NAS and `monster1`, §7.4). That is the question the one controlled discharge answers, and it is answerable nowhere else.
 
 Two consequences worth keeping straight either way:
 
-* A short outage never reaches step 6 at all, so the network is not "restored" by anything here — it simply never went down.
+* A short outage never reaches the sync at all, so the network is not "restored" by anything here — it simply never went down.
 * **AC returning *during* the shutdown is the race this cannot yet handle.** NUT's answer is `POWEROFF_WAIT` in `nut.conf` (sleep, and reboot if the machine is still alive rather than leaving it in limbo with power present), but the nixpkgs module writes `nut.conf` with `MODE =` only and no hook for extra lines, so using it means overriding a module-owned file with `mkForce` — deliberately not done here. In practice the killpower command goes out while the UPS is on battery, so the load drops and returns with mains like any other case; the residual risk is a board whose autostart does not fire, and the tell is the same: a box still off five minutes after AC.
 
 ## 6. Proving it without cutting the cable

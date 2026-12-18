@@ -14,10 +14,11 @@
 # `docs/ups-and-fleet-shutdown.md` has the reasoning, the battery maths, and what
 # has not been verified on a live battery yet.
 #
-# The three that matter on a dark day: the UPS says `OB`, `ups-observing` fires,
-# and `ups-notice.service` walls the building with the countdown in it.  Five
-# minutes later `ups-fleet-shutdown.service` broadcasts again, waits its notice
-# window, and starts powering servers off over the hop key — gw last, locally.
+# The three that matter on a dark day: the UPS says `OB`, `apc-observing` fires,
+# and after the 10 s debounce `ups-notice.service` walls the building with the countdown
+# in it.  Five minutes later `ups-fleet-shutdown.service` broadcasts again, waits its
+# notice window, and ssh `sync` to every server — gw's own caches first.  Nothing here
+# powers anything off, this box included (2026-12-18, docs/ups-and-fleet-shutdown.md §5).
 
 # What the UPS says right now, and whether the chain that reads it is up.
 #
@@ -80,7 +81,8 @@ ups-drill:
 # The dry unit cannot prove any of this, because the dry unit starts `ups-watchdog` directly and this starts it the way NUT does: upsmon's NOTIFYCMD, upssched's rules, CMDSCRIPT, unit.
 #
 # Say so before running it.  And do not run the two halves by hand and stop after
-# the first: an uncancelled ONBATT ends with the fleet powering off.  The recipe
+# the first: an uncancelled ONBATT ends with the fleet syncing and the UPS running to
+# the end of its battery.  The recipe
 # therefore runs the cancel whatever the notice did (no `set -e` in the one-liner,
 # `;` not `&&`) and finishes by asking whether the daemon is still alive, which is
 # the observable proof that nothing is counting down — `upssched` self-daemonises and

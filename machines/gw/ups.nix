@@ -63,7 +63,7 @@
 # | how long must the mains stay out before the wall speaks? | `upssched`'s debounce timer, in the generated `upssched.conf` | flickers were walling the building for drops under 10 s |
 # | whom do we tell, in what order? | `ups-watchdog`, from `shutdownTargets` below | NUT has never heard of the rest of the network |
 # | what a person who is not at a keyboard sees | `ups-alert.service`, from the same text the dispatcher writes | `wall` reaches a terminal only. The pager posts a state once, until the state changes. §3b owns the two rules. |
-# | does the UPS drop its load? | NUT's `ups-killpower.service` at shutdown, armed by POWERDOWNFLAG | see `powerDownFlag` |
+# | what ever cuts the power? | nothing this sequence sends: the UPS drops its load only when its battery is empty, and returns it with mains (amended 2026-12-18) | §5 of the doc |
 #
 # **There is deliberately one countdown in this design, and it is not in Rust.** A
 # second countdown to act would be a second countdown to disagree with.  Since
@@ -74,6 +74,14 @@
 #
 # ## What it deliberately does not do
 #
+# * **It powers nothing off, including this box (2026-12-18).**  The sequence ends
+#   at the syncs: `--no-poweroff` is in the unit's argv (an assertion below refuses
+#   a deploy without it), the killpower flag is never written, and the driver's
+#   `allow_killpower` directive is gone.  The reason is §7c's measurement, not
+#   taste: on 2026-12-12 `gw` reached S5 through this path, sat dark from 14:11 to
+#   14:41, and a person pressed its power button, while every box the UPS hard-cut
+#   self-booted within a minute of mains.  A router this sequence cannot bring back
+#   is worse than a router that stays on until the UPS runs out.
 # * **No `upsmon` state machine of its own on this box.** `upsmon` is enabled
 #   because it is the supported client of `upsd` and the thing that raises the
 #   notifications `upssched` reacts to — but its `SHUTDOWNCMD` is pointed at the
@@ -357,7 +365,7 @@
       ${evBatteryConfirmed})
         matched=1
         ${pkgs.coreutils}/bin/touch ${stateDir}/confirmed
-        notice="POWER OUTAGE DETECTED|On battery at $(${pkgs.coreutils}/bin/date -u '+%Y-%m-%dT%H:%M:%SZ'), confirmed ${toString wallDebounceSeconds}s after the mains dropped.|The servers will sync (flush their write caches) in ${toString graceSeconds}s, then gw powers off and the UPS drops its load — unless mains return.|Nothing has been switched off yet.|On gw: 'systemctl stop ups-fleet-shutdown' stops it; 'journalctl -fu ups-watchdog' watches it."
+        notice="POWER OUTAGE DETECTED|On battery at $(${pkgs.coreutils}/bin/date -u '+%Y-%m-%dT%H:%M:%SZ'), confirmed ${toString wallDebounceSeconds}s after the mains dropped.|The servers will sync (flush their write caches) in ${toString graceSeconds}s. Nothing here powers anything off, this box included: everything on the UPS keeps running until mains return, or until the UPS's battery is empty and it cuts its own load.|On gw: 'systemctl stop ups-fleet-shutdown' stops it; 'journalctl -fu ups-watchdog' watches it."
         ;;
       ${evRestored})
         matched=1
@@ -368,7 +376,7 @@
         if [ -e ${stateDir}/observed ] && [ ! -e ${stateDir}/confirmed ]; then
           notice=""
         else
-          notice="MAINS RESTORED|Utility power is back at $(${pkgs.coreutils}/bin/date -u '+%Y-%m-%dT%H:%M:%SZ').|If nothing had been switched off, that is all: the outage timer was cancelled and there is nothing to do.|If the sequence did run, no server was powered off — they were synced, and then the UPS dropped its load. Boxes on battery outlets (gw, services1, nas) restart when AC returns; anything on unbacked power died with the mains and answers to its own autostart. A box still off after five minutes means the UPS has not let its load back up: press the button on the front of the UPS, then power on gw, nas, services1, services2, aibox in that order — everything but gw needs its DNS.|'journalctl -u ups-fleet-shutdown' on gw says which case you are in."
+          notice="MAINS RESTORED|Utility power is back at $(${pkgs.coreutils}/bin/date -u '+%Y-%m-%dT%H:%M:%SZ').|If nothing had been switched off, that is all: the outage timer was cancelled and there is nothing to do.|If the sequence did run, the servers synced; nothing was powered off anywhere, gw included. If the mains stayed out long enough for the UPS to empty, the UPS cut its own outlets and everything on them died with it; they answer to their own autostart when AC returns. A box still off after five minutes means the UPS has not let its load back up: press the button on the front of the UPS, then power on gw, nas, services1, services2, aibox in that order — everything but gw needs its DNS.|'journalctl -u ups-fleet-shutdown' on gw says which case you are in."
         fi
         ;;
       ${evCommLost})
@@ -428,6 +436,12 @@
 
     if [ "$start" = 1 ]; then
       ${pkgs.coreutils}/bin/mkdir -p ${stateDir}
+      # This box's own write caches, flushed before anyone else is told to sync.
+      # If mains never return, gw dies when the UPS's battery is empty; a flushed
+      # journal is the difference between that cut and a filesystem accident.  The
+      # unit syncs the fleet over ssh; syncing self here keeps "sync is the only
+      # verb this feature ever runs" true for every machine it touches.
+      ${pkgs.coreutils}/bin/sync
       # One line, no trailing punctuation: `ups-watchdog` reads the reason file's
       # first line verbatim, and a stray `\n` here (which is what a `%s\\n` in an
       # indented Nix string writes) lands in `--reason` and reads as "unknown".
@@ -514,11 +528,6 @@
   # at that point the countdown is the battery's, not ours.
   lateNoticeDelay = 5;
 
-  # How long to sit after the last hop before powering this box off, so the
-  # `sync` and `wall` hops are through their own round-trips before the
-  # router, the NAS's gateway and everyone's DNS server disappear.
-  settleSeconds = 10;
-
   # What gets run on the far side of a notice hop.  `wall -n` (no `--nobanner`
   # header of its own, since the message carries its own banner) under sudo
   # because `wall` writes to terminals it does not own, and `leigh-admin` has
@@ -584,31 +593,30 @@
   # The arguments of the two units.  Generated, never typed: the addresses come
   # from `common/hosts.nix` and the refusal list from `selfAddresses`, so neither
   # list can disagree with the table that moves the rest of the network.
+  # The sequence powers nothing off since 2026-12-18, this box included: no
+  # `--poweroff-bin`, no `--killpower-flag`, no settle before a poweroff that never
+  # comes.  `--no-poweroff` is the crate's own flag (the drill has used it since the
+  # first deploy), and an assertion below refuses the day it leaves this list.
   watchdogArgs = extra:
     [
       "run"
       "--reason-file"
       "${stateDir}/reason"
-      "--killpower-flag"
-      powerDownFlag
-      # Store paths rather than a PATH to hope in: the last command of the sequence
-      # is the one that ends the outage, and it runs on this box, where a unit's
-      # PATH is the store's and not the operator's.
-      "--poweroff-bin"
-      "${pkgs.systemd}/bin/systemctl"
-      # The notice that goes out **before** the first hop.  A wall that arrives
-      # after the poweroff command has been sent is a confession, so the message
-      # names the countdown, says how to stop it, and the unit then waits
+      "--no-poweroff"
+      # The notice that goes out **before** the first hop.  The message names the
+      # countdown, says exactly what the sync will do, and the unit then waits
       # `--notice-delay-seconds` before it touches anything: that window is the
       # whole value of the notice, and `--late-notice-delay-seconds` is what is left
       # of it when the battery is already on its way out.
       "--broadcast"
       "--broadcast-headline"
-      "FLEET SHUTDOWN BEGINNING"
+      "FLEET SYNC BEGINNING"
       "--broadcast-message"
       "gw is on battery and the grace period has run out."
       "--broadcast-message"
-      "This router will ssh `sync` every server below — flushing their write caches — then power off itself, and the UPS will drop its load."
+      "This router will ssh `sync` every server below — flushing their write caches — and sync its own."
+      "--broadcast-message"
+      "Nothing here powers anything off, this box included. Everything stays running until mains return, or until the UPS's battery is empty and the UPS cuts its own load."
       "--broadcast-message"
       "Grace: ${toString noticeDelay}s from the moment this message appeared."
       "--broadcast-message"
@@ -622,8 +630,6 @@
       (toString noticeDelay)
       "--late-notice-delay-seconds"
       (toString lateNoticeDelay)
-      "--settle-seconds"
-      (toString settleSeconds)
     ]
     ++ sharedArgs
     ++ extra;
@@ -716,11 +722,22 @@ in {
       message = ''machines/gw/ups.nix: ${DATA.logFile} goes in group `${logGroup}`, which no module defines: ./conntrack-reader.nix owns it (imported by ./default.nix).'';
     }
     {
-      # Belt to `selfAddresses`' braces: the router powering itself off over ssh,
-      # first, would leave the remaining boxes running with no router and no
-      # process that can reach them.
+      # Belt to `selfAddresses`' braces: a hop to an address that is this box is a
+      # sync aimed at the machine running the sequence, which the order table and
+      # the plan both say never happens.
       assertion = !(builtins.elem "router" shutdownTargets) && !(builtins.elem "gw" shutdownTargets);
-      message = ''machines/gw/ups.nix: the router must not be in shutdownTargets. It powers itself off locally, last — see the header and crates/ups-watchdog/src/plan.rs.'';
+      message = ''machines/gw/ups.nix: the router must not be in shutdownTargets. Nothing is ever told over ssh to an address that is this box — see the header and crates/ups-watchdog/src/plan.rs.'';
+    }
+    {
+      # The rule the feature lives by since 2026-12-18: the outage sequence syncs
+      # and powers nothing off, this box included.  §7c of
+      # `docs/ups-and-fleet-shutdown.md` is the measurement that retired gw's own
+      # poweroff: `gw` reached S5 on 2026-12-12 and stayed dark for half an hour
+      # while the boxes the UPS hard-cut self-booted.  If `--no-poweroff` ever
+      # leaves `watchdogArgs`, that outcome comes back at 03:00 with the mains
+      # still out.
+      assertion = builtins.elem "--no-poweroff" (watchdogArgs []);
+      message = ''machines/gw/ups.nix: ups-fleet-shutdown is being built without --no-poweroff. This box must not power itself off; read §5 and §7c of docs/ups-and-fleet-shutdown.md before changing that.'';
     }
     {
       # `usbhid-ups` on `port = auto` needs exactly one UPS-shaped device.  A
@@ -749,46 +766,21 @@ in {
       driver = "usbhid-ups";
       port = "auto";
       description = "APC Back-UPS XS 1400U on usb 2-1.2 (serial 4B1836P34201)";
-      # `sdorder` 0: this is the UPS that carries the router, so it is the one NUT
-      # is allowed to drop last, at shutdown, via ups-killpower.
+      # `sdorder` 0: this is the UPS that carries the router.  The order only
+      # matters if NUT ever drops the load at a shutdown; since 2026-12-18 the
+      # outage sequence never shuts this box down, so ups-killpower is inert and
+      # the line is harmless continuity.
       shutdownOrder = 0;
 
-      # **Armed: this box sheds its own load at the end of a fleet shutdown.**
-      #
-      # NUT 2.8 refuses to cut the output unless the driver is given this flag, and
-      # the refusal is silent — the driver's own binary carries the words:
-      #
-      #   Got socket protocol request for UPS [%s] to power off, but
-      #   driver.flag.allow_killpower does not permit this - request was currently
-      #   ignored!
-      #
-      # `upsdrvctl shutdown` speaks exactly that socket protocol, so without this
-      # line the whole recovery story in docs/ups-and-fleet-shutdown.md §5 was a
-      # no-op: the servers would be powered off cleanly, the strips would stay
-      # live, and a machine that was told to `poweroff` never sees the AC
-      # transition its firmware needs to come back.  Every box here *does* power on
-      # when AC is supplied after an interruption, which is what makes dropping the
-      # load the mechanism rather than a hazard: it manufactures the one event that
-      # turns "walk the building and press four buttons" into "the building comes
-      # back when the mains do".
-      #
-      # What it costs, stated plainly: at the end of the sequence this cuts power to
-      # everything on the UPS, and it depends on the firmware *returning* that load
-      # when input power is stable (`shutdown.return` behaviour) — unmeasured on
-      # this model.  If it stays off instead, the building is dark until someone
-      # presses the UPS's button, which is no worse than the four-button walk-around
-      # it replaces, but it is worse for anything on these sockets that this flake
-      # does not manage.  The one controlled discharge in
-      # `docs/follow-ups.md` is what closes that gap; read §5 before editing here.
-      #
-      # Two things run `upsdrvctl shutdown` on the same condition, both gated on
-      # POWERDOWNFLAG (`/run/killpower`, tmpfs, armed only by this feature): the
-      # nixpkgs `ups-killpower.service` during shutdown, and NUT's own
-      # `/run/current-system/sw/lib/systemd/system-shutdown/nutshutdown` hook after
-      # the filesystems are down.  It is installed by the package and calls the
-      # command iff `upsmon -K` finds the flag — so a routine reboot never sheds
-      # load, and neither does any shutdown this feature did not decide.
-      directives = ["allow_killpower = yes"];
+      # No `allow_killpower` directive since 2026-12-18.  NUT never has to cut the
+      # output, because nothing here ever shuts this box down: with no POWERDOWNFLAG
+      # written, the nixpkgs `ups-killpower.service` and NUT's own
+      # `/run/current-system/sw/lib/systemd/system-shutdown/nutshutdown` hook never
+      # run, and `upsdrvctl shutdown` is never called.  The UPS still drops its load
+      # when its battery is empty — that is hardware, not a driver flag — and
+      # returns it with mains.  §5 of `docs/ups-and-fleet-shutdown.md` holds the
+      # 2026-10-28 measurement that armed this flag and the 2026-12-18 §7c reading
+      # that retired the power-off it was for.
     };
 
     # Loopback only.  Empty means "no LISTEN line", and NUT's built-in default is
@@ -892,11 +884,11 @@ in {
   # `RemainAfterExit` is the load-bearing line.  `upsmon` polls SHUTDOWNCMD every
   # five seconds and `upssched` can fire twice (LOWBATT after the timer), and each
   # re-start must be a no-op rather than a second pass over the fleet.  It is
-  # also why the unit is not wrapped in `INFRA.mkNeverGiveUp`: a service that
-  # powers the machine off must not be restarted, and it must never be
-  # `Restart=always` with the poweroff as its idea of "exited cleanly".
+  # also why the unit is not wrapped in `INFRA.mkNeverGiveUp`: the unit that ends
+  # an outage must not loop while the battery is the only supply, and since
+  # 2026-12-18 it is not a poweroff at all.
   systemd.services.${fleetUnit} = {
-    description = "UPS outage: sync the fleet's write caches over ssh, then power off this box";
+    description = "UPS outage: sync the fleet's write caches over ssh, and this box's; power nothing off";
     documentation = ["https://github.com/leigh-hackspace/infrastructure-nix-flake/blob/main/docs/ups-and-fleet-shutdown.md"];
 
     # The hops are the work; the unit must outlive a slow box, and `TimeoutStop`
