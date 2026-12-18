@@ -34,11 +34,11 @@
             rules = [
               {
                 alert = "ZFSPoolDegraded";
-                expr = "zfs_pool_health{state!=\"online\"} > 0";
+                expr = "zfs_pool_health > 0";
                 for = "5m";
                 labels.severity = "critical";
-                annotations.summary = "ZFS pool {{ $labels.name }} is degraded on {{ $labels.instance }}";
-                annotations.description = "Pool state is {{ $labels.state }}";
+                annotations.summary = "ZFS pool {{ $labels.pool }} is degraded on {{ $labels.instance }}";
+                annotations.description = "Health code {{ $value }} (0 ONLINE, 1 DEGRADED, 2 FAULTED); devices with a missing/invalid ZFS label count as UNAVAIL.";
               }
               {
                 alert = "ZFSPoolLowSpace";
@@ -56,36 +56,108 @@
                 annotations.summary = "ZFS pool {{ $labels.name }} critically low on space on {{ $labels.instance }}";
                 annotations.description = "Only {{ $value | humanize }}% free space remaining";
               }
-              {
-                alert = "ZFSScrubErrors";
-                expr = "increase(zfs_pool_scrub_errors_total[24h]) > 0";
-                for = "5m";
-                labels.severity = "critical";
-                annotations.summary = "ZFS scrub found errors on pool {{ $labels.name }} on {{ $labels.instance }}";
-                annotations.description = "Scrub detected {{ $value }} errors in the last 24 hours";
-              }
+              # NOTE: there is deliberately no scrub-error alert here. The
+              # nixpkgs zfs exporter exposes no scrub metric (its pool metric
+              # list ends at leaked/readonly), so a rule on
+              # `zfs_pool_scrub_errors_total` can never fire — the GEN8-NAS
+              # drive died for 4 weeks with a clean scrub, and the scrub line in
+              # `zpool status` is the only place errors show up. Read it
+              # directly: zpool status <pool>. See docs/gen8-drive.md.
             ];
           }
           {
             name = "smart";
             interval = "2m";
             rules = [
+              # SMART is blind in two ways, and only one of them is visible in
+              # Prometheus: a drive can be failing (SMARTHealth != OK) while the
+              # scrape still works, and a scrape can return HTTP 200 with ZERO
+              # series while `up` stays 1. smartctl_exporter 0.15.0 on SAS drives
+              # does exactly the second thing (unregistered verify descriptors —
+              # see docs/gen8-drive.md), so the absent() guards below are what
+              # catches "no SMART data at all".
+              {
+                alert = "SMARTNoData";
+                expr = "absent(smartctl_device_smart_status{instance=\"gen8-nas.grafton.lan\"})";
+                for = "30m";
+                labels.severity = "warning";
+                annotations.summary = "gen8-nas smartctl exporter serves no SMART metrics";
+                annotations.description = "Scrape is up but yields no smartctl_* series (exporter bug or all devices unreadable)";
+              }
+              {
+                alert = "SMARTNoData";
+                expr = "absent(smartctl_device_smart_status{instance=\"n40l-nas.grafton.lan\"})";
+                for = "30m";
+                labels.severity = "warning";
+                annotations.summary = "n40l-nas smartctl exporter serves no SMART metrics";
+                annotations.description = "Scrape is up but yields no smartctl_* series (exporter bug or all devices unreadable)";
+              }
               {
                 alert = "SMARTDeviceUnhealthy";
-                expr = "smartctl_device_smart_healthy == 0";
+                expr = "smartctl_device_smart_status == 0";
                 for = "5m";
                 labels.severity = "critical";
                 annotations.summary = "SMART reports {{ $labels.device }} unhealthy on {{ $labels.instance }}";
-                annotations.description = "Drive {{ $labels.device }} is failing SMART health checks";
+                annotations.description = "Drive {{ $labels.device }} failed its SMART health check";
+              }
+              # smartmontools exit-code bit 3 (8) = "SMART status check returned
+              # DISK FAILING". SCSI/SAS drives report exit 4 routinely (the
+              # ATA-oriented attribute query is unsupported), so >= 8 is the
+              # signal, not > 0.
+              {
+                alert = "SMARTFailedExitStatus";
+                expr = "smartctl_device_smartctl_exit_status >= 8";
+                for = "15m";
+                labels.severity = "warning";
+                annotations.summary = "smartctl exit status {{ $value }} on {{ $labels.device }} ({{ $labels.instance }})";
+                annotations.description = "smartmontools reports a SMART failure on {{ $labels.device }}";
               }
               {
                 alert = "SMARTHighTemperature";
-                expr = "smartctl_device_temperature > 60";
+                expr = "smartctl_device_temperature{temperature_type=\"current\"} > 60";
                 for = "15m";
                 labels.severity = "warning";
                 annotations.summary = "High temperature on {{ $labels.device }} on {{ $labels.instance }}";
                 annotations.description = "Drive temperature is {{ $value }}°C";
               }
+              # SCSI/SAS drives have no ATA attribute table: the counters live in
+              # scsi_error_counter_log (read/write/verify) and the grown defect
+              # list. These are the rules that actually fire on GEN8-NAS and
+              # N40L-NAS.
+              {
+                alert = "SMARTSASUncorrectedReadErrors";
+                expr = "smartctl_read_total_uncorrected_errors > 0";
+                for = "10m";
+                labels.severity = "critical";
+                annotations.summary = "{{ $labels.device }} on {{ $labels.instance }} has {{ $value }} uncorrected read errors";
+                annotations.description = "SAS error counter log: uncorrected read errors. A healthy member of the same pool reports 0.";
+              }
+              {
+                alert = "SMARTSASReadErrorsGrowing";
+                expr = "increase(smartctl_read_total_uncorrected_errors[24h]) > 0";
+                for = "10m";
+                labels.severity = "critical";
+                annotations.summary = "{{ $labels.device }} on {{ $labels.instance }} is accruing uncorrected read errors ({{ $value }} in 24h)";
+                annotations.description = "Media is actively failing, not just carrying historical errors.";
+              }
+              {
+                alert = "SMARTSASGrownDefectList";
+                expr = "smartctl_scsi_grown_defect_list > 0";
+                for = "10m";
+                labels.severity = "warning";
+                annotations.summary = "{{ $labels.device }} on {{ $labels.instance }} has {{ $value }} grown defect entries";
+                annotations.description = "SCSI grown defect list is normally 0 on these HP MB8000JFECQ drives.";
+              }
+              {
+                alert = "SMARTSASDefectsGrowing";
+                expr = "increase(smartctl_scsi_grown_defect_list[24h]) > 0";
+                for = "10m";
+                labels.severity = "critical";
+                annotations.summary = "{{ $labels.device }} on {{ $labels.instance }} gained {{ $value }} defect entries in 24h";
+                annotations.description = "Servo/media degradation in progress — plan the replacement.";
+              }
+              # ATA/NVMe-only rules: harmless on the SAS hosts (the attributes
+              # never exist there), useful on the ATA boxes.
               {
                 alert = "SMARTReallocatedSectors";
                 expr = "smartctl_device_attribute_value{attribute_name=\"Reallocated_Sector_Ct\"} > 0";

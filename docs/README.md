@@ -46,6 +46,7 @@ file lists everything.
 - jellyfin-tvdb-rematch.md — Jellyfin TVDB rematch
 - circadian-lighting-ha-2026.10.md — circadian lighting HA
 - small-bedroom-light-desync.md — small-bedroom light desync
+- gen8-drive.md — GEN8-NAS's failing SAS drive, and why Prometheus never alerted on it
 
 ## PCTV / reverse engineering
 - pctv-320cx.md — PCTV 320cx

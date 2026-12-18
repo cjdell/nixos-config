@@ -431,6 +431,27 @@
             value
         ) prev;
 
+      # smartctl_exporter 0.15.0 (prometheus-community) added the SCSI "verify"
+      # gauges (#306) but never registered their descriptors in Describe(), so
+      # Go's Prometheus registry rejects every verify sample ("collected metric
+      # smartctl_verify_* … with unregistered descriptor") and the collector's
+      # error aborts the WHOLE scrape: a host with any SCSI/SAS disk serves zero
+      # SMART metrics. Upstream #406/#305/#417, still unfixed at master as of
+      # 2026-12-18 — this is why GEN8-NAS's failing SAS drive never showed up in
+      # Grafana (docs/gen8-drive.md). The nixpkgs module has no `package` option
+      # for this exporter (ExecStart hardcodes `pkgs.prometheus-smartctl-exporter`),
+      # so the overlay is the hook. The grep guard makes it self-disabling once
+      # upstream ships the fix.
+      smartctl-exporter-overlay = final: prev: {
+        prometheus-smartctl-exporter = prev.prometheus-smartctl-exporter.overrideAttrs (old: {
+          nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ final.patch ];
+          postPatch = (old.postPatch or "") + ''
+            grep -q 'ch <- metricVerifyTotalUncorrectedErrors' main.go ||
+              patch -p1 < ${./common/patches/smartctl_exporter-describe.patch}
+          '';
+        });
+      };
+
       # broadcom-sta's package name embeds BOTH its release (…-271-63) and the
       # kernel it builds against (-7.2.9), so a hardcoded
       # permittedInsecurePackages entry goes stale on every nixpkgs/kernel bump
@@ -478,6 +499,7 @@
             zed-editor-overlay
             ddcci-driver-overlay
             broadcom-sta-overlay
+            smartctl-exporter-overlay
           ];
         };
 

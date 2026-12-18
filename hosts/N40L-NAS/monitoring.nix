@@ -20,7 +20,10 @@
       port = 9134;
     };
 
-    # SMART exporter
+    # SMART exporter. Same upstream 0.15.0 SCSI/`verify` descriptor bug as
+    # GEN8-NAS: the flake patches the exporter (common/patches/…), otherwise
+    # this box's SAS drives make every scrape fail with HTTP 500.
+    # See docs/gen8-drive.md.
     smartctl = {
       enable = true;
       port = 9633;
