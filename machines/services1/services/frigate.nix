@@ -37,7 +37,11 @@
       "--mount=type=tmpfs,destination=/tmp/cache,tmpfs-size=1000000000"
       "--device=/dev/dri/renderD128"
       "--device=/dev/apex_0:/dev/apex_0"
-      "--shm-size=1152m"
+      # /dev/shm holds one raw yuv420p detect frame per buffer slot per camera.
+      # At native 4K each frame is 12.4 MB and the container sat at 85 % of 1152 MB
+      # (measured 2026-12-17), which is a stall source; detect frames are now
+      # GPU-scaled to 720p in config.yaml, so 2 GB is headroom, not need.
+      "--shm-size=2048m"
       "--cap-add=CAP_PERFMON"
       # Broad, and broader than the --device/--cap-add list above suggests:
       # frigate's documented podman setup asks for it (camera/GPU/USB access
