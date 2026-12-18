@@ -29,7 +29,7 @@ hid-generic 0003:051D:0002.0005: hiddev97,hidraw4
 | whom do we tell, in what order, over what? | `ups-watchdog run`, from `shutdownTargets` in `machines/gw/ups.nix` | NUT has never heard of the rest of the network |
 | does the UPS drop its load? | NUT's `ups-killpower.service` at shutdown, armed by POWERDOWNFLAG | §5 |
 
-**There is one countdown in this design and it is not in Rust.** A second timer would be a second timer to disagree with, which is the same mistake `AGENTS.md` rule 26 is about for tables. `upsmon`'s own `SHUTDOWNCMD` is pointed at the same systemd unit the timer is, so *`upsmon` deciding, the timer expiring and a human starting the unit* all arrive at one sequence: two ways to power off a router is the two-DHCP-servers mistake wearing a different hat. The unit is `RemainAfterExit`, so `upsmon`'s habit of re-running `SHUTDOWNCMD` every five seconds is a no-op rather than a second pass over the fleet.
+**There is one countdown in this design and it is not in Rust.** A second timer would be a second timer to disagree with, which is the same mistake `AGENTS.md` rule 26 is about for tables. **Amended 2026-12-18: `upssched` now runs a second timer, and it decides nothing about power** — a 10 s debounce (§3) that only decides when the wall may speak. `upsmon`'s own `SHUTDOWNCMD` is pointed at the same systemd unit the timer is, so *`upsmon` deciding, the timer expiring and a human starting the unit* all arrive at one sequence: two ways to power off a router is the two-DHCP-servers mistake wearing a different hat. The unit is `RemainAfterExit`, so `upsmon`'s habit of re-running `SHUTDOWNCMD` every five seconds is a no-op rather than a second pass over the fleet.
 
 ## 3. The notices, and why there are three of them
 
@@ -37,13 +37,14 @@ A power cut at 02:40 is unattended, but a power cut is also the only time anyone
 
 | When | Headline | What it promises |
 | --- | --- | --- |
-| the first `ONBATT` | `POWER OUTAGE DETECTED` | the countdown ("the servers will sync … in 300s … unless mains return" — the verb changed 2026-12-12, §7c), and that **nothing has been switched off yet** |
-| `ONLINE` | `MAINS RESTORED` | the timer was cancelled, and the one case it cannot undo (a shutdown already under way) |
+| the first `ONBATT`, but only if it survives the 10 s debounce (added 2026-12-18) | `POWER OUTAGE DETECTED` | the countdown ("the servers will sync … in 300s … unless mains return" — the verb changed 2026-12-12, §7c), and that **nothing has been switched off yet** |
+| `ONLINE` | `MAINS RESTORED` | the timer was cancelled, and the one case it cannot undo (a shutdown already under way); after a blip inside the debounce window, the wall says nothing at all |
 | `COMMBAD`/`TIMEDOUT` | `UPS UNREACHABLE` | the countdown was **cancelled** because the UPS cannot be read, and that this box may be on battery with no clock on it |
 | the start of `ups-fleet-shutdown.service` | `FLEET SHUTDOWN BEGINNING` | what is about to happen, that it is this router doing it, and the window in which it can still be stopped |
 
-Three decisions in that table are worth keeping when you edit it:
+Four decisions in that table are worth keeping when you edit it:
 
+* **The wall is debounced (2026-12-18).** `ONBATT` writes only the log row. The notice waits for the 10 s debounce timer, and `ONLINE` cancels it: mains that flicker back inside the window reach no console and no channel. A blip gets no restore notice either, and the pager (§3b) skips that run too. Measured the day it was added: the only mains drop in the permanent log recovered in 5 s, and every console was still walled for it. The countdown is **not** debounced — it still starts at the first `ONBATT`, because a 300 s grace is already sized for blips.
 * **The outage notice names the number.** "On battery" is a status; "servers power off in 300 s unless mains return" is something a person can act on. `AGENTS.md`'s "a UI that refuses an edit must say so" applies to a terminal bell too, and `plan.rs` has a test that fails if the countdown stops being in the message.
 * **The shutdown notice is sent *before* the first hop, and then the program waits** (`--notice-delay-seconds`, 30; `--late-notice-delay-seconds`, 5 once `LOWBATT`/`upsmon` have decided). That wait is the only intervention window in the sequence, so the message says what to type: `systemctl stop ups-fleet-shutdown` on `gw`. A wall that arrives after the poweroff command has been sent is a confession, not a warning.
 * **"Cannot see the UPS" cancels the countdown rather than starting one.** Driven from `upssched` (`AT COMMBAD * CANCEL-TIMER`), not from Rust, so the cancellation and the countdown are configured two lines apart. A countdown to powering off a network, run off a UPS nobody is reading, is a worse failure than the hard-off it was preventing.

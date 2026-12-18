@@ -60,12 +60,17 @@
 # | is the UPS discharging? | NUT (`usbhid-ups` → `upsd` → `upsmon`) | protocol |
 # | for how long before acting? | `upssched`, in the generated `upssched.conf` below | it is the one component that survives a restart, and `AT ONLINE * CANCEL-TIMER` is the semantics we want: a two-minute flicker must never take the building down |
 # | does the box still have mains *now*? | `ups-watchdog`'s re-check (advisory, `crates/ups-watchdog/src/plan.rs`) | a lost `ONLINE` notification must not be a power-off; and a broken `upsc` must not be a battery-to-zero |
+# | how long must the mains stay out before the wall speaks? | `upssched`'s debounce timer, in the generated `upssched.conf` | flickers were walling the building for drops under 10 s |
 # | whom do we tell, in what order? | `ups-watchdog`, from `shutdownTargets` below | NUT has never heard of the rest of the network |
 # | what a person who is not at a keyboard sees | `ups-alert.service`, from the same text the dispatcher writes | `wall` reaches a terminal only. The pager posts a state once, until the state changes. §3b owns the two rules. |
 # | does the UPS drop its load? | NUT's `ups-killpower.service` at shutdown, armed by POWERDOWNFLAG | see `powerDownFlag` |
 #
-# **There is deliberately one timer in this design, and it is not in Rust.** A
-# second countdown would be a second countdown to disagree with.
+# **There is deliberately one countdown in this design, and it is not in Rust.** A
+# second countdown to act would be a second countdown to disagree with.  Since
+# 2026-12-18 there is a second `upssched` timer, and it decides nothing about
+# power: the wall's 10 s debounce (`wallDebounceSeconds` below) holds a notice
+# back until the battery reading survives it.  Measured the day it was added: a
+# mains flicker at 10:17:37 recovered 5 s later and walled every console anyway.
 #
 # ## What it deliberately does not do
 #
@@ -164,8 +169,14 @@
   # strings to `crates/network-status` to summarise the log by. The others are this file's own.
   evObserving = DATA.dropEvent;
   evRestored = DATA.restoreEvent;
+  # The wall's debounce event.  `ONBATT` arms a timer of `wallDebounceSeconds`;
+  # `ONLINE` cancels it; only the timer's expiry writes a notice.  A timer's
+  # expiry name is its timer name (the contract measured above), so the
+  # dispatcher needs a `case` arm for it — the assertions below refuse it if the
+  # conf fires a name the dispatcher has no arm for.
+  evBatteryConfirmed = "${upsName}-battery-confirmed";
   evCommLost = "${upsName}-comm-lost";
-  eventNames = [evOutage evLowBattery evShutdown evObserving evRestored evCommLost];
+  eventNames = [evOutage evLowBattery evShutdown evObserving evBatteryConfirmed evRestored evCommLost];
 
   # Seconds the outage has to last before the fleet goes.  Sized for a flicker
   # and a generator start, not for an outage: the XS 1400U carrying a router and
@@ -189,6 +200,14 @@
   # physical trio §7c names: the unpowered switch, `gw`'s attested-but-failed
   # autostart, and the 2018 pack.
   graceSeconds = 300;
+
+  # Seconds the UPS must stay on battery before the wall speaks.  This is a
+  # filter on notices, not a countdown to anything: the grace period above is
+  # the only timer that decides.  The one mains drop yet in the permanent log
+  # (2026-12-18, 10:17:37) recovered in 5 s and still put `POWER OUTAGE
+  # DETECTED` on every console; 10 s is the smallest number that stops that
+  # class of notice while keeping a real outage announced immediately.
+  wallDebounceSeconds = 10;
 
   # Whom to tell, in the order they are told.  **This order is the file's
   # opinion and it is load-bearing:** services1 is the database, the NAS's NFS
@@ -289,6 +308,12 @@
     start=0
     notice=""
     priority=info
+    pager=1
+    # The debounce markers: `observed` is written at the first `ONBATT`,
+    # `confirmed` when the debounce timer expired.  An `ONLINE` that finds
+    # `observed` and no `confirmed` saw a flicker nobody was warned about, and
+    # posts no restore notice.
+    ${pkgs.coreutils}/bin/mkdir -p ${stateDir}
     case "$event" in
       # The grace timer expired: still on battery after ${toString graceSeconds}s.
       # The one event that arrives with no `$UPSNAME` behind it, being a timer.
@@ -314,18 +339,37 @@
         start=1
         priority=crit
         ;;
-      # The three notices.  Each is one message to every server and to this
-      # box's own terminals, and all three go through one unit: the body is
-      # written to ${stateDir}/notice, the unit reads it back.  A per-event unit
-      # would be three units whose ExecStart lines differ by one sentence, and
-      # three ways to deploy a message that disagrees with another.
+      # The notices.  Each is one message to every server and to this box's own
+      # terminals, and all go through one unit: the body is written to
+      # ${stateDir}/notice, the unit reads it back.  A per-event unit would be
+      # three units whose ExecStart lines differ by one sentence, and three ways
+      # to deploy a message that disagrees with another.
       ${evObserving})
+        # The instant of the drop only: the permanent record above keeps it, and
+        # nothing else.  The wall waits for the debounce timer's arm below, and
+        # the Slack pager skips this run too — it posts a state, and the state is
+        # not yet confirmed.  The countdown itself is *not* debounced: the grace
+        # timer started at this `ONBATT`, two lines up in the conf.
         matched=1
-        notice="POWER OUTAGE DETECTED|On battery at $(${pkgs.coreutils}/bin/date -u '+%Y-%m-%dT%H:%M:%SZ').|The servers will sync (flush their write caches) in ${toString graceSeconds}s, then gw powers off and the UPS drops its load — unless mains return.|Nothing has been switched off yet.|On gw: 'systemctl stop ups-fleet-shutdown' stops it; 'journalctl -fu ups-watchdog' watches it."
+        pager=0
+        ${pkgs.coreutils}/bin/touch ${stateDir}/observed
+        ;;
+      ${evBatteryConfirmed})
+        matched=1
+        ${pkgs.coreutils}/bin/touch ${stateDir}/confirmed
+        notice="POWER OUTAGE DETECTED|On battery at $(${pkgs.coreutils}/bin/date -u '+%Y-%m-%dT%H:%M:%SZ'), confirmed ${toString wallDebounceSeconds}s after the mains dropped.|The servers will sync (flush their write caches) in ${toString graceSeconds}s, then gw powers off and the UPS drops its load — unless mains return.|Nothing has been switched off yet.|On gw: 'systemctl stop ups-fleet-shutdown' stops it; 'journalctl -fu ups-watchdog' watches it."
         ;;
       ${evRestored})
         matched=1
-        notice="MAINS RESTORED|Utility power is back at $(${pkgs.coreutils}/bin/date -u '+%Y-%m-%dT%H:%M:%SZ').|If nothing had been switched off, that is all: the outage timer was cancelled and there is nothing to do.|If the sequence did run, no server was powered off — they were synced, and then the UPS dropped its load. Boxes on battery outlets (gw, services1, nas) restart when AC returns; anything on unbacked power died with the mains and answers to its own autostart. A box still off after five minutes means the UPS has not let its load back up: press the button on the front of the UPS, then power on gw, nas, services1, services2, aibox in that order — everything but gw needs its DNS.|'journalctl -u ups-fleet-shutdown' on gw says which case you are in."
+        # A flicker: mains came back inside the debounce window, so no console
+        # ever saw the outage begin, and a restore notice for a warning nobody
+        # got is the noise the debounce exists to stop.  The log keeps both rows
+        # either way, and the pager still runs: its channel line is a state.
+        if [ -e ${stateDir}/observed ] && [ ! -e ${stateDir}/confirmed ]; then
+          notice=""
+        else
+          notice="MAINS RESTORED|Utility power is back at $(${pkgs.coreutils}/bin/date -u '+%Y-%m-%dT%H:%M:%SZ').|If nothing had been switched off, that is all: the outage timer was cancelled and there is nothing to do.|If the sequence did run, no server was powered off — they were synced, and then the UPS dropped its load. Boxes on battery outlets (gw, services1, nas) restart when AC returns; anything on unbacked power died with the mains and answers to its own autostart. A box still off after five minutes means the UPS has not let its load back up: press the button on the front of the UPS, then power on gw, nas, services1, services2, aibox in that order — everything but gw needs its DNS.|'journalctl -u ups-fleet-shutdown' on gw says which case you are in."
+        fi
         ;;
       ${evCommLost})
         matched=1
@@ -371,7 +415,6 @@
     # audiences. The pager is started `--no-block` and nothing `requires` it: a webhook that
     # cannot be dialled must not stop a sync, and an assertion below refuses the day it becomes a
     # dependency of the shutdown path (docs/follow-ups.md states that rule).
-    ${pkgs.coreutils}/bin/mkdir -p ${stateDir}
     printf '%s\n' "$event" > ${stateDir}/event
 
     if [ -n "$notice" ]; then
@@ -395,15 +438,20 @@
     fi
 
     # Both audiences, after both decisions are recorded. The pager answers for a building that
-    # has nobody in it, so it gets the event even when there is nothing to `wall`.
-    ${pkgs.systemd}/bin/systemctl start --no-block ${DATA.unit}.service
+    # has nobody in it, so it gets the event even when there is nothing to `wall` —
+    # except the bare `ONBATT`: a flicker's state is not a state to post, and the
+    # debounce event feeds the pager the confirmed one 10 s later.
+    if [ "$pager" = 1 ]; then
+      ${pkgs.systemd}/bin/systemctl start --no-block ${DATA.unit}.service
+    fi
   '';
 
   upsTrigger = pkgs.writeShellScript "ups-trigger" upsTriggerText;
 
-  # `upssched.conf`.  The two `START-TIMER`/`CANCEL-TIMER` lines are the whole
-  # outage policy, and they are here rather than in Rust so that the countdown
-  # lives beside the thing that raises the events.
+  # `upssched.conf`.  The `START-TIMER`/`CANCEL-TIMER` lines are the whole outage
+  # policy, and they are here rather than in Rust so that both timers — the
+  # countdown to act, and the debounce that only decides when the wall may speak —
+  # live beside the thing that raises the events.
   #
   # Every event name is an `ev…` binding from `eventNames`, and the `assertions`
   # below compare the two files, so a rule that fires into a dispatcher with no arm
@@ -423,21 +471,32 @@
     # restart it (upssched refuses a duplicate timer), which is the behaviour we
     # want: the clock starts at the first sign of the outage.
     AT ONBATT * START-TIMER ${evOutage} ${toString graceSeconds}
+    # The wall's debounce: `ONBATT` alone no longer writes a notice.  The notice
+    # waits for ${toString wallDebounceSeconds}s of sustained battery and `ONLINE`
+    # cancels it, so a flicker that recovers inside the window reaches no console
+    # and no channel.  The countdown above is deliberately *not* debounced: a
+    # 300 s grace is already sized for flickers, and delaying it would delay the
+    # only clock that decides anything.
+    AT ONBATT * START-TIMER ${evBatteryConfirmed} ${toString wallDebounceSeconds}
     AT ONBATT * EXECUTE ${evObserving}
     AT ONLINE * CANCEL-TIMER ${evOutage}
+    AT ONLINE * CANCEL-TIMER ${evBatteryConfirmed}
     AT ONLINE * EXECUTE ${evRestored}
 
     # Low battery does not wait for the timer; it pre-empts it.
     AT LOWBATT * EXECUTE ${evLowBattery}
 
-    # And if the UPS stops answering, the timer is cancelled rather than trusted.
+    # And if the UPS stops answering, both timers are cancelled rather than
+    # trusted: a UPS nobody can read cannot confirm an outage either.
     # A countdown to powering off a network that is being driven by a UPS we can no
     # longer read is a worse failure than the hard-off it was preventing:
     # `ups-watchdog` has no proof either way at that point, and this line is where
     # that is decided.
     AT COMMBAD * CANCEL-TIMER ${evOutage}
+    AT COMMBAD * CANCEL-TIMER ${evBatteryConfirmed}
     AT COMMBAD * EXECUTE ${evCommLost}
     AT TIMEDOUT * CANCEL-TIMER ${evOutage}
+    AT TIMEDOUT * CANCEL-TIMER ${evBatteryConfirmed}
     AT TIMEDOUT * EXECUTE ${evCommLost}
   '';
 
@@ -595,10 +654,10 @@
     )
   );
 
-  # …and the five expected from `upssched`.  The sixth, `evShutdown`, is not
+  # …and the six expected from `upssched`.  The seventh, `evShutdown`, is not
   # an `AT` line at all: `upsmon` raises it through `SHUTDOWNCMD` when it reaches
   # its own power-off decision.
-  expectedConfEvents = [evOutage evObserving evRestored evLowBattery evCommLost];
+  expectedConfEvents = [evOutage evBatteryConfirmed evObserving evRestored evLowBattery evCommLost];
 in {
   assertions = [
     {
@@ -607,7 +666,7 @@ in {
       # argument convention did not, so every event fell through to "unhandled",
       # logged a warning and exited 0.  So: every name the conf fires must be a
       # known event *and* have a `case` arm; every known event must be fired by the
-      # conf or by `SHUTDOWNCMD`; and the conf must fire exactly the five expected,
+      # conf or by `SHUTDOWNCMD`; and the conf must fire exactly the six expected,
       # which is what catches the arm-without-a-rule direction too.
       assertion =
         (builtins.all (n: builtins.elem n eventNames) confEventNames)

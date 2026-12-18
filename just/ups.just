@@ -73,11 +73,11 @@ ups-drill:
     journalctl -u ups-fleet-shutdown-dry.service --no-pager -n 40
 
 # The one drill that other people can see: a real `ONBATT` through `upssched`, and
-# the `ONLINE` that cancels it.  Between the two, every server's terminals are
-# walled with `POWER OUTAGE DETECTED` and the 300 s countdown is genuinely armed —
-# which is the only part of this design the dry unit cannot prove, because the dry
-# unit starts `ups-watchdog` directly and this starts it the way NUT does: upsmon's
-# NOTIFYCMD, upssched's rules, CMDSCRIPT, unit.
+# the `ONLINE` that cancels it.  The `ONBATT` arms the 300 s countdown but walls nothing on its
+# own (debounced 2026-12-18): the notice arrives when the 10 s debounce timer expires, which is
+# why this recipe waits 12 s between the two.  An `ONBATT`/`ONLINE` pair closer than 10 s now
+# reaches no console — that is the debounce working, and it is what the log will show you.
+# The dry unit cannot prove any of this, because the dry unit starts `ups-watchdog` directly and this starts it the way NUT does: upsmon's NOTIFYCMD, upssched's rules, CMDSCRIPT, unit.
 #
 # Say so before running it.  And do not run the two halves by hand and stop after
 # the first: an uncancelled ONBATT ends with the fleet powering off.  The recipe
@@ -93,7 +93,7 @@ ups-drill:
 # this recipe is written against, and the throwaway-config proof of it.
 ups-drill-notify:
     @echo "typing this walls every server: services1, services2, aibox, and this box"
-    @sudo sh -c 'NUT_CONFPATH=/etc/nut NUT_STATEPATH=/var/lib/nut UPSNAME=apc NOTIFYTYPE=ONBATT upssched; echo "--- ONBATT rc=$?"; sleep 5; systemctl show -p Result -p ExecMainStatus --value ups-notice.service; NUT_CONFPATH=/etc/nut NUT_STATEPATH=/var/lib/nut UPSNAME=apc NOTIFYTYPE=ONLINE upssched; echo "--- ONLINE rc=$?"; sleep 3; echo "--- anything still counting down?"; pgrep -a upssched || echo "no upssched daemon: nothing is armed"'
+    @sudo sh -c 'NUT_CONFPATH=/etc/nut NUT_STATEPATH=/var/lib/nut UPSNAME=apc NOTIFYTYPE=ONBATT upssched; echo "--- ONBATT rc=$?"; sleep 12; systemctl show -p Result -p ExecMainStatus --value ups-notice.service; NUT_CONFPATH=/etc/nut NUT_STATEPATH=/var/lib/nut UPSNAME=apc NOTIFYTYPE=ONLINE upssched; echo "--- ONLINE rc=$?"; sleep 3; echo "--- anything still counting down?"; pgrep -a upssched || echo "no upssched daemon: nothing is armed"'
     journalctl -u ups-notice -t ups-watchdog --no-pager -n 25 || true
 
 # How the outage policy is configured right now, as deployed.
@@ -127,7 +127,8 @@ ups-events:
 # mid-sentence. The file is on disk, never rotated, and readable by `just ups-log`, by `sudo cat`, and by the
 # dashboard's **Grid power** tab (`https://network-info.int.leighhack.org/#ups-events`, `crates/network-status`).
 #
-# A drop is an `apc-observing` line and its end is the next `apc-restored`; `apc-outage`, `apc-low-battery`
+# A drop is an `apc-observing` line and its end is the next `apc-restored`; `apc-battery-confirmed` is a
+# drop that outlived the 10 s wall debounce; `apc-outage`, `apc-low-battery`
 # and `apc-shutdown` are the sequence going further, and `apc-comm-lost` is the read dying (§7a of
 # `docs/ups-and-fleet-shutdown.md`). `written_by` names who caused the line: `upssched` for a NUT event,
 # `upsmon` for its own power-off decision, `bash` for a person who ran the dispatcher by hand.
