@@ -47,7 +47,7 @@ fi
 # Verify the shards exist
 shards=()
 for f in "$MODELS"/Maya-XS/*.gguf; do
-  [ -f "$f" ] && shards+=("${f##*/}")
+  [ -f "$f" ] && shards+=("Maya-XS/${f##*/}")
 done
 if [ "${#shards[@]}" = 0 ]; then
   echo "no Maya-XS/*.gguf in $MODELS — run: scripts/fetch-deepseek-v41-1214.sh" >&2
