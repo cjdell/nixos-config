@@ -39,13 +39,13 @@
 }:
 stdenv.mkDerivation (finalAttrs: {
   pname = "maya-ds4";
-  version = "1.2.17";
+  version = "1.2.26";
 
   src = fetchFromGitHub {
     owner = "mw00";
     repo = "project-maya";
-    rev = "refs/tags/v1.2.17";
-    hash = "sha256-6HL8wkH5C/Yeil7tJmSAz3h+dOSpyTtFzwnHMLVlIZg=";
+    rev = "refs/tags/v1.2.26";
+    hash = "sha256-IWBqrVvVMyLruFqeMry9Z4nZ2QHqWuHsi1lXbo+V8cQ=";
   };
 
   # The CMakeLists FetchContent_Declare pulls ggml-org/llama.cpp@3cf03257f for

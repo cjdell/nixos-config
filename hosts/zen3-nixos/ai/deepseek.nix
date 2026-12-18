@@ -1,4 +1,4 @@
-# DeepSeek-V4.1-Flash-1017 on Project Maya's `maya-ds4` v1.2.17 engine — a
+# DeepSeek-V4.1-Flash-1214 on Project Maya's `maya-ds4` v1.2.26 engine — a
 # strata-swap lane beside the Qwen / Coder / q36 / Inkling / qwen27b engines.
 #
 # WHAT THIS IS.  A 744 GB MoE (748 B parameters, 3B active) at 248.5 GiB of
@@ -72,15 +72,15 @@ let
 
   # What a client puts in "model".  serve's /v1/models echoes model_name, so the
   # shim's table and the engine agree on the spelling by construction.
-  alias = "deepseek-v4.1-flash-1017";
+  alias = "deepseek-v4.1-flash-1214";
 
-  models = "/models-nvme/deepseek-v41";
+  models = "/models-nvme/deepseek-v41-1214";
   pack = "${models}/maya-ds4";
   # The DSpark drafter, beside the model by pack_gguf.py's own convention
   # (<model>/../dspark/dspark.json).  7.42 GB; it is what the published AMD
   # numbers' "+35 %" runs on.  Revert by setting dspark = "off" here — the pack
   # keeps its geometry either way and the engine drafts nothing.
-  drafter = "/models-nvme/dspark/dspark.json";
+  drafter = "${models}/dspark/dspark-xs2.json";
   dspark = "auto";
 
   # The five IQ2_XS shards + the Engram set the pack indexes (the "-of-00006"
@@ -90,12 +90,11 @@ let
   # /models-nvme/vision/ and pack_gguf.py indexed it into the pack; the engine
   # borrows the 0.97 GiB tower only while a picture is read (--vision on).
   weightFiles = [
-    "${models}/DeepSeek-V4.1-Flash-1017-GSQ-RCO-IQ2_XS-00001-of-00006.gguf"
-    "${models}/DeepSeek-V4.1-Flash-1017-GSQ-RCO-IQ2_XS-00002-of-00006.gguf"
-    "${models}/DeepSeek-V4.1-Flash-1017-GSQ-RCO-IQ2_XS-00003-of-00006.gguf"
-    "${models}/DeepSeek-V4.1-Flash-1017-GSQ-RCO-IQ2_XS-00004-of-00006.gguf"
-    "${models}/DeepSeek-V4.1-Flash-1017-GSQ-RCO-IQ2_XS-00005-of-00006.gguf"
-    "${models}/DeepSeek-V4.1-Flash-Engram-IQ4_NL.gguf"
+    "${models}/DeepSeek-V4.1-Flash-1214-Maya-XS-IQ1_S-00001-of-00005.gguf"
+    "${models}/DeepSeek-V4.1-Flash-1214-Maya-XS-IQ1_S-00002-of-00005.gguf"
+    "${models}/DeepSeek-V4.1-Flash-1214-Maya-XS-IQ1_S-00003-of-00005.gguf"
+    "${models}/DeepSeek-V4.1-Flash-1214-Maya-XS-IQ1_S-00004-of-00005.gguf"
+    "${models}/DeepSeek-V4.1-Flash-1214-Maya-XS-IQ1_S-00005-of-00005.gguf"
   ];
 
   runConfig = pkgs.writeText "strata-dsv41.json" (
@@ -174,11 +173,11 @@ in
   ];
 
   systemd.services.deepseek = {
-    description = "Project Maya maya-ds4 v1.2.17 (DeepSeek-V4.1-Flash-1017, IQ2_XS pack on /models-nvme) on the R9700 — strata-swap lane";
+    description = "Project Maya maya-ds4 v1.2.26 (DeepSeek-V4.1-Flash-1214, Maya-XS IQ1_S pack on /models-nvme) on the R9700 — strata-swap lane";
     documentation = [
-      "https://github.com/Niko1221/Strata/releases/tag/v0.2.13"
       "https://github.com/mw00/project-maya"
-      "https://huggingface.co/ISTA-DASLab/DeepSeek-V4.1-Flash-1017-GSQ-RCO-GGUF"
+      "https://huggingface.co/peasantsmith/DeepSeek-V4.1-Flash-1214-Maya-GGUF"
+      "https://github.com/mw00/project-maya/issues/1109"
     ];
     after = [ "network.target" ];
 
@@ -200,6 +199,17 @@ in
       # Only the R9700 is HIP-visible (the console GPU's gfx803 is out of ROCm),
       # same pin as ./strata.nix and ./inkling.nix.
       HIP_VISIBLE_DEVICES = "0";
+      # Residency-biased routing (shipped v1.2.12): +7-9 % decode on R9700 by
+      # giving VRAM-resident experts a small routing-score bonus so fewer
+      # picks reach the CPU lane.  Changes answers slightly (measured: 0.1 is
+      # within run-to-run noise on 500 exact-answer items).
+      DS4_ROUTE_PRIOR = "0.1";
+      # Skip low-weight experts that would miss the page cache and hit NVMe:
+      # a routed expert whose share of the route's weights is below 0.10 is
+      # left out of the token.  On a RAM-bound box (experts > RAM) this is a
+      # large speedup (measured: 13.3 -> 21.6 tok/s on a 60 GB RAM + NVMe
+      # setup); KL cost 0.12 at 0.10, acceptable for agentic workloads.
+      MAYA_DS4_DISK_SKIP_W = "0.10";
     };
 
     serviceConfig = {
