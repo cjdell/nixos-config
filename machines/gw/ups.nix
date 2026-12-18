@@ -630,6 +630,10 @@
       (toString noticeDelay)
       "--late-notice-delay-seconds"
       (toString lateNoticeDelay)
+      # The settle gap existed so the hops' round-trips finished before a poweroff.
+      # There is no poweroff now, so the unit ends when the last hop returns.
+      "--settle-seconds"
+      "0"
     ]
     ++ sharedArgs
     ++ extra;
