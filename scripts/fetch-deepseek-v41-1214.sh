@@ -44,9 +44,10 @@ DSPARK=(
   "dspark/dspark-xs2.json|99146"
 )
 
-# Vision tower (972 MB BF16, shared across Maya-XS/S/M)
+# Vision tower (970 MB vision.bin + vision.json — pre-built by the quant author)
 VISION=(
-  "vision/mmproj-DeepSeek-V4.1-Flash-1214-BF16.gguf|972208096"
+  "vision/vision.bin|970536960"
+  "vision/vision.json|19786"
 )
 
 RUN_WEIGHTS=1
