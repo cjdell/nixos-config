@@ -61,16 +61,19 @@
 # | for how long before acting? | `upssched`, in the generated `upssched.conf` below | it is the one component that survives a restart, and `AT ONLINE * CANCEL-TIMER` is the semantics we want: a two-minute flicker must never take the building down |
 # | does the box still have mains *now*? | `ups-watchdog`'s re-check (advisory, `crates/ups-watchdog/src/plan.rs`) | a lost `ONLINE` notification must not be a power-off; and a broken `upsc` must not be a battery-to-zero |
 # | how long must the mains stay out before the wall speaks? | `upssched`'s debounce timer, in the generated `upssched.conf` | flickers were walling the building for drops under 10 s |
+# | how long must the UPS be unreadable before the wall speaks? | `upssched`'s comm-debounce timer, and a live `upsc` re-check inside `ups-trigger` before the broadcast | every deploy of this box restarts the NUT units, and the restart race was walled to the whole building two seconds after `COMMBAD` |
 # | whom do we tell, in what order? | `ups-watchdog`, from `shutdownTargets` below | NUT has never heard of the rest of the network |
 # | what a person who is not at a keyboard sees | `ups-alert.service`, from the same text the dispatcher writes | `wall` reaches a terminal only. The pager posts a state once, until the state changes. §3b owns the two rules. |
 # | what ever cuts the power? | nothing this sequence sends: the UPS drops its load only when its battery is empty, and returns it with mains (amended 2026-12-18) | §5 of the doc |
 #
 # **There is deliberately one countdown in this design, and it is not in Rust.** A
 # second countdown to act would be a second countdown to disagree with.  Since
-# 2026-12-18 there is a second `upssched` timer, and it decides nothing about
-# power: the wall's 10 s debounce (`wallDebounceSeconds` below) holds a notice
-# back until the battery reading survives it.  Measured the day it was added: a
-# mains flicker at 10:17:37 recovered 5 s later and walled every console anyway.
+# 2026-12-18 there are two more `upssched` timers, and neither decides anything
+# about power: the wall's 10 s battery debounce (`wallDebounceSeconds` below) and
+# its 60 s comm debounce (`commDebounceSeconds`).  Both were measured the day they
+# were added: a mains flicker at 10:17:37 recovered 5 s later and walled every
+# console anyway, and a deploy at 14:23:31 walled the building with `UPS
+# UNREACHABLE` two seconds into the NUT unit-restart race while mains were fine.
 #
 # ## What it deliberately does not do
 #
@@ -184,7 +187,10 @@
   # conf fires a name the dispatcher has no arm for.
   evBatteryConfirmed = "${upsName}-battery-confirmed";
   evCommLost = "${upsName}-comm-lost";
-  eventNames = [evOutage evLowBattery evShutdown evObserving evBatteryConfirmed evRestored evCommLost];
+  # The comm-debounce event: `COMMBAD` arms it, `COMMOK` cancels it, and when it
+  # expires the dispatcher re-checks `upsc` before telling anybody.
+  evCommConfirmed = "${upsName}-comm-lost-confirmed";
+  eventNames = [evOutage evLowBattery evShutdown evObserving evBatteryConfirmed evRestored evCommLost evCommConfirmed];
 
   # Seconds the outage has to last before the fleet goes.  Sized for a flicker
   # and a generator start, not for an outage: the XS 1400U carrying a router and
@@ -216,6 +222,15 @@
   # DETECTED` on every console; 10 s is the smallest number that stops that
   # class of notice while keeping a real outage announced immediately.
   wallDebounceSeconds = 10;
+
+  # Seconds the UPS must stay unreadable before the `UPS UNREACHABLE` notice is
+  # allowed to reach a console.  Longer than the battery debounce on purpose: the
+  # flap this buys back is not a power event but the unit-restart race every
+  # deploy of this box creates (`upsmon`'s first poll loses the driver socket);
+  # measured 2026-12-18 14:23:31, that race walled every console two seconds after
+  # `COMMBAD` while mains were fine.  60 s is comfortably longer than any restart
+  # and still short enough that a genuinely dead driver gets reported.
+  commDebounceSeconds = 60;
 
   # Whom to tell, in the order they are told.  **This order is the file's
   # opinion and it is load-bearing:** services1 is the database, the NAS's NFS
@@ -380,8 +395,24 @@
         fi
         ;;
       ${evCommLost})
+        # The instant, logged only.  The countdown cancels immediately (that is
+        # the safety half, two lines up in the conf); the notice waits for the
+        # comm-debounce timer's arm below.  A deploy restart of the NUT units
+        # lands here every time this box is switched.
         matched=1
-        notice="UPS UNREACHABLE|gw can no longer read the UPS at $(${pkgs.coreutils}/bin/date -u '+%Y-%m-%dT%H:%M:%SZ').|The outage countdown was cancelled: nothing will be powered off on the strength of a UPS we are not reading.|If mains really are gone, this box is now running on battery with no clock on it: 'journalctl -u upsdrv -u upsd' on gw."
+        pager=0
+        ;;
+      ${evCommConfirmed})
+        matched=1
+        # Re-check before speaking: if `upsc` can read the UPS again, there is
+        # nothing to tell anybody and the log row above is the whole record.
+        if ${config.power.ups.package}/bin/upsc ${upsName}@localhost ups.status >/dev/null 2>&1; then
+          printf '%s\n' "event $event: the UPS is readable again after ${toString commDebounceSeconds}s — no notice was broadcast" \
+            | ${pkgs.systemd}/bin/systemd-cat -t ups-watchdog -p info
+          pager=0
+        else
+          notice="UPS UNREACHABLE|gw cannot read the UPS: the re-check after ${toString commDebounceSeconds}s failed at $(${pkgs.coreutils}/bin/date -u '+%Y-%m-%dT%H:%M:%SZ').|The outage countdown was cancelled: nothing will be powered off on the strength of a UPS we are not reading.|If mains really are gone, this box is now running on battery with no clock on it: 'journalctl -u upsdrv -u upsd' on gw."
+        fi
         ;;
       *)
         ;;
@@ -500,18 +531,22 @@
     # Low battery does not wait for the timer; it pre-empts it.
     AT LOWBATT * EXECUTE ${evLowBattery}
 
-    # And if the UPS stops answering, both timers are cancelled rather than
-    # trusted: a UPS nobody can read cannot confirm an outage either.
-    # A countdown to powering off a network that is being driven by a UPS we can no
-    # longer read is a worse failure than the hard-off it was preventing:
-    # `ups-watchdog` has no proof either way at that point, and this line is where
-    # that is decided.
+    # And if the UPS stops answering, both countdown timers are cancelled rather
+    # than trusted: a UPS nobody can read cannot confirm an outage either.  A
+    # countdown to powering off a network that is being driven by a UPS nobody is
+    # reading is a worse failure than the hard-off it was preventing, and these
+    # lines are where that is decided.  The *notice* is debounced: `COMMBAD` logs
+    # the instant, the debounce timer fires after ${toString commDebounceSeconds}s,
+    # and the dispatcher re-checks `upsc` before it speaks.  `COMMOK` cancels the
+    # debounce directly, so the unit-restart race that every deploy of this box
+    # creates never reaches a console.  The `AT TIMEDOUT` rules are gone because
+    # this `upsmon` answers `Warning: invalid notify type [TIMEDOUT]` (measured
+    # 2026-12-18): they could never fire.
     AT COMMBAD * CANCEL-TIMER ${evOutage}
     AT COMMBAD * CANCEL-TIMER ${evBatteryConfirmed}
     AT COMMBAD * EXECUTE ${evCommLost}
-    AT TIMEDOUT * CANCEL-TIMER ${evOutage}
-    AT TIMEDOUT * CANCEL-TIMER ${evBatteryConfirmed}
-    AT TIMEDOUT * EXECUTE ${evCommLost}
+    AT COMMBAD * START-TIMER ${evCommConfirmed} ${toString commDebounceSeconds}
+    AT COMMOK * CANCEL-TIMER ${evCommConfirmed}
   '';
 
   upsschedConf = pkgs.writeText "upssched.conf" upsschedConfText;
@@ -667,7 +702,7 @@
   # …and the six expected from `upssched`.  The seventh, `evShutdown`, is not
   # an `AT` line at all: `upsmon` raises it through `SHUTDOWNCMD` when it reaches
   # its own power-off decision.
-  expectedConfEvents = [evOutage evBatteryConfirmed evObserving evRestored evLowBattery evCommLost];
+  expectedConfEvents = [evOutage evBatteryConfirmed evObserving evRestored evLowBattery evCommLost evCommConfirmed];
 in {
   assertions = [
     {
@@ -828,13 +863,16 @@ in {
         # because everything above depends on it and a default is not a contract.
         NOTIFYCMD = "${config.power.ups.package}/bin/upssched";
         # Without +EXEC on each of these, upssched is never told and the timers
-        # never start: NOTIFYFLAG is the switch, not the log level.
+        # never start: NOTIFYFLAG is the switch, not the log level.  `TIMEDOUT`
+        # is not listed: this `upsmon` calls it an invalid notify type (measured
+        # 2026-12-18), so listing it only printed a warning at every start.
+        # `COMMOK` is: it ends a `COMMBAD` and cancels the comm debounce.
         NOTIFYFLAG = [
           ["ONBATT" "SYSLOG+EXEC"]
           ["ONLINE" "SYSLOG+EXEC"]
           ["LOWBATT" "SYSLOG+EXEC"]
           ["COMMBAD" "SYSLOG+EXEC"]
-          ["TIMEDOUT" "SYSLOG+EXEC"]
+          ["COMMOK" "SYSLOG+EXEC"]
         ];
       };
     };

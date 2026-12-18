@@ -131,7 +131,9 @@ ups-events:
 #
 # A drop is an `apc-observing` line and its end is the next `apc-restored`; `apc-battery-confirmed` is a
 # drop that outlived the 10 s wall debounce; `apc-outage`, `apc-low-battery`
-# and `apc-shutdown` are the sequence going further, and `apc-comm-lost` is the read dying (§7a of
+# and `apc-shutdown` are the sequence going further; `apc-comm-lost` is the read
+# dying, and `apc-comm-lost-confirmed` is a read that stayed dead past the 60 s
+# comm debounce and the `upsc` re-check (§7a of
 # `docs/ups-and-fleet-shutdown.md`). `written_by` names who caused the line: `upssched` for a NUT event,
 # `upsmon` for its own power-off decision, `bash` for a person who ran the dispatcher by hand.
 ups-log count="20":

@@ -4,7 +4,7 @@
 #
 # `events` is one row per event `upssched` can fire. The key is the name `CMDSCRIPT` writes to `eventDir/event`, and the value is the word a reader sees — the pager's name for what happened, in the shape `docs/simplified-technical-english.md` requires. `./ups.nix` asserts that the names it builds are exactly these keys. **The names are this table's and `./ups.nix`'s, not `crates/ups-watchdog`'s:** the crate's `plan.rs` maps its own *reason* words (`outage-grace-expired`, `low-battery`) and its `tests/status.sh` runs `status apc` — it is never handed an `apc-outage`, an `apc-low-battery`, an `apc-shutdown` or an `apc-comm-lost` at all, and an earlier version of this comment credited it with them.
 #
-# Two kinds of key, and the difference matters when you read a message. An event named by `upssched` (`apc-outage`, `apc-battery-confirmed`, `apc-low-battery`, `apc-shutdown`, `apc-restored`, `apc-comm-lost`) is a thing that happened. A key the pager answers a *reading* with (`apc-observing`) has no event behind it when the run is a timer run, because `/run` is wiped by a boot — so the pager names the state, and the message says so.
+# Two kinds of key, and the difference matters when you read a message. An event named by `upssched` (`apc-outage`, `apc-battery-confirmed`, `apc-low-battery`, `apc-shutdown`, `apc-restored`, `apc-comm-lost`, `apc-comm-lost-confirmed`) is a thing that happened. A key the pager answers a *reading* with (`apc-observing`) has no event behind it when the run is a timer run, because `/run` is wiped by a boot — so the pager names the state, and the message says so.
 #
 # The attrset is `rec` for one reason: `logFile` is `${logDir}/log.csv` and `dropEvent` is `${upsName}-observing`, and a plain attrset cannot name its own attribute — the first deploy of this table died the `gw` switch with `undefined variable 'logDir'`. Everything else is a literal, and the derived values stay derived from the two bases, in one file.
 rec {
@@ -39,5 +39,6 @@ rec {
     "apc-observing" = "battery"; # a reading, not an event: the UPS is discharging
     "apc-restored" = "mains"; # a reading, or the event that cancelled the countdown
     "apc-comm-lost" = "unknown"; # nothing can be known: the UPS cannot be read
+    "apc-comm-lost-confirmed" = "comm-lost-confirmed"; # the comm debounce (`commDebounceSeconds` in `./ups.nix`) expired and `upsc` still cannot read the UPS: this is the event that walls the building with `UPS UNREACHABLE`
   };
 }
