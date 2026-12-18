@@ -46,7 +46,7 @@ errors: No known data errors
 | 2026-11-20 15:20 | `smartctl -H` exit status moves 4 → **8**. smartmontools bit 3 = "SMART status check returned DISK FAILING". This is the first hard machine-readable failure signal. |
 | 2026-12-07 02:41 | `zfs_pool_health{pool="sas-24tb"}` flips 0 → 1 in Prometheus: the pool went DEGRADED, the vdev lost its ZFS label. |
 | 2026-12-14 06:14 | Scrub finished: `repaired 0B … with 0 errors`. The RAIDZ1 is carrying the missing member with no data damage. |
-| 2026-12-18 17:10 | GEN8 rebooted. The Oct-17 system generation became the running one, and with it `smartctl_exporter` **0.15.0**. Every scrape since returns HTTP 500. |
+| 2026-12-18 17:10 | GEN8 rebooted. The Oct-17 system generation became the running one, and with it `smartctl_exporter` **0.15.0** — the long-running exporter process had still been executing the 0.14.0 binary from generation 21 (its journal lines differ: `readjson.go:150` before, `readjson.go:149` after). Every scrape since returns HTTP 500. |
 
 `sanoid` snapshots and the `syncoid` push to N40L-NAS have continued throughout.
 
