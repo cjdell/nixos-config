@@ -549,7 +549,9 @@ Full write-up + the working recipe: **`docs/ik-llama-cuda-build.md`**.
   otherwise registers no provider at all), and the same entry's `wake` command
   (`ssh cjdell@192.168.49.55 'sudo gpu-mode llm'`) is awaited on that provider's
   **first model request**, deduplicated per provider, with a 60 s cooldown after a
-  failure. Title calls never wake a lane. The card stays claimed until `gpu-mode fah`.
+  failure. Title calls never wake a lane; the first attempt usually times out on
+  the load and OpenCode retries into the loaded model. The card stays claimed until
+  `gpu-mode fah`.
 - Mechanics, the ssh prerequisite, and the `Bun.spawn` trap: **`docs/ik-llama-cuda-build.md`**,
   "Selecting it from opencode".
 

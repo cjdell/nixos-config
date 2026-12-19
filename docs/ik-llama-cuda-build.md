@@ -199,7 +199,8 @@ boot — so its entry carries two fields the others don't:
 - **`wake`** — a shell command run before that provider's **first** model request:
   `ssh -o BatchMode=yes cjdell@192.168.49.55 'sudo gpu-mode llm'`. `gpu-mode llm`
   stops `fah-client`, starts `llama-qwen4` and blocks until `/health` answers, so
-  the 3–8 min cold load lands inside the first request rather than failing it.
+  the 3–8 min cold load happens while the first request waits, instead of the
+  request failing.
 
 Mechanics: `ctx.session.hook("model.request", …, { providerID: "rtx2060" })` runs
 before dispatch; it checks `/health`, and only if that fails does it run the wake.
@@ -207,6 +208,11 @@ The wake is deduplicated per provider in-process (`wakes` map), so five sessions
 naming the lane on the same card trigger one load, not five. Title generations are
 skipped — a title should not cost a cold load. The lane then **stays up**: nothing
 hands the card back to folding@home except `gpu-mode fah` (or `gpu-mode off`).
+
+In practice the first attempt of that blocked request hits the provider client's
+own header timeout — you see `retrying (attempt 2): Timed out waiting for response
+headers` — and OpenCode's retry lands on the freshly loaded model. So the cold load
+costs one retried attempt, not a failed turn.
 
 Two things to know before blaming the plugin:
 
@@ -218,9 +224,9 @@ Two things to know before blaming the plugin:
   reliably expose Bun's spawn (the first version silently threw inside the try and
   every wake returned false).
 
-Verified 2026-12-19: with the lane down, a named request wakes it (`gpu-mode llm`
-stops folding, VRAM 5364 MiB, `/health` ok) and the turn completes; `rtx2060/qwen4-35b-a3b`
-is selectable with the lane idle. Note that in `opencode run -m …` the CLI can
+Verified 2026-12-19 (twice, from an idle card): the hook fires, `gpu-mode llm` stops
+folding and loads the model, the retried request answers, and `rtx2060/qwen4-35b-a3b`
+is selectable in the picker with the lane down. Note that in `opencode run -m …` the CLI can
 resolve the model **before** the plugin's first registration lands (a ~100 ms
 catalog-snapshot race); in the TUI, where the picker is read after startup, it is
 there.
