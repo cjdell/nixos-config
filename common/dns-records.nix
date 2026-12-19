@@ -92,9 +92,9 @@
     ];
     macs = [
       "c8:d3:ff:a5:b2:25" # the synthetic address of `vlan225`, which is what carries .20
-      "c8:d3:ff:a5:be:7c" # renamed to `lan` in machines/services1/networking.nix
+      "f4:39:09:40:a6:3a" # renamed to `lan` in machines/services1/networking.nix
     ];
-    wake = "c8:d3:ff:a5:be:7c"; # the I210's own; no `permaddr` on `lan` (read 2026-12-08)
+    wake = "f4:39:09:40:a6:3a"; # the transplanted NIC's own (2026-12-19); the `lan` [Match] and this row are the same measurement
     clientIds = ["00:02:00:00:ab:11:e5:55:4a:3e:88:2f:66:5e"];
   };
   services2 = {
