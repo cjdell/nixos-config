@@ -15,7 +15,7 @@
   # anything — that is the kill switch, and it is why the option defaults to `true`
   # for any future first deploy.  Design, receipts and the overlap rules:
   # docs/slack-agent-2026-11-16.md.
-  infra.slackAgent.dryRun = false;
+  # infra.slackAgent.dryRun = false;  # PARKED with ./services 2026-12-19 (see default.nix)
 
   # The Matter controller is live as of 2026-12-09, **for Matter-over-Wi-Fi only**:
   # `podman-matter-server-service` owns the fabric on `127.0.0.1:5580`, HA dials it
@@ -27,7 +27,7 @@
   # §15 owns the decision, the IP-only-discovery hypothesis it rests on, and what
   # `aibox`'s `hci0` would change. The fabric's credentials are `/srv/matter-server`
   # (uid 8125), which `services1`'s `backup-srv` job covers (`paths = "/srv"`).
-  infra.matter.enable = true;
+  # infra.matter.enable = true;  # PARKED with ./services 2026-12-19 (see default.nix)
 
   # The Thread border router is live as of 2026-12-09: `podman-otbr-service` runs
   # upstream's digest-pinned `openthread/border-router` against the Sonoff ZBDongle-P
@@ -47,7 +47,7 @@
   # `0 / 0 / 0` and nothing on this network reflects mDNS, so a commissioned
   # Thread device may join and still be unreachable — that is `gw`'s change with
   # its own deploy (`docs/thread-border-router-2026-11-26.md`).
-  infra.thread.enable = true;
+  # infra.thread.enable = true;  # PARKED with ./services 2026-12-19 (see default.nix)
 
   # The voice assistant, live but **silent in the room**: `voice-gateway` answers the
   # browser page (whisper.int.leighhack.org → the Assistant card) and `voice-satellite`
@@ -58,7 +58,7 @@
   # altogether while the gate's false-probe rate is being measured with
   # `just voice-probe`.  Design, the measured latency budget and the traps:
   # crates/voice-assistant/README.md.
-  infra.voiceAssistant.enable = true;
+  # infra.voiceAssistant.enable = true;  # PARKED with ./services 2026-12-19 (see default.nix)
 
   # ── Wake-word measurement window, opened 2026-11-17, threshold closed same day ─────
   # Opened because server wake fired far less often than the browser's own detector and
@@ -83,15 +83,15 @@
   # `wake.record` stays on, because it is the only instrument that has ever compared two
   # detectors on the same room audio — the replacement gets judged with it before it is
   # trusted with a microphone.
-  infra.voiceAssistant.wake.record = true;
-  infra.voiceAssistant.wake.threshold = 0.50;
+  # infra.voiceAssistant.wake.record = true;  # PARKED with ./services 2026-12-19 (see default.nix)
+  # infra.voiceAssistant.wake.threshold = 0.50;  # PARKED with ./services 2026-12-19 (see default.nix)
 
   # 300 s, not the module's 120: a turn that includes a slack question can run minutes, and
   # during a take the page streams nothing by design.  Reaping a tab that is still armed is
   # therefore a normal event at 120 s, and a normal event that looks like a lockup is worse
   # than a bug.  See `wake.idleSecs` for the mechanism and `recoverWakeSession` in the
   # whisper page for the half that makes a reap survivable.
-  infra.voiceAssistant.wake.idleSecs = 300;
+  # infra.voiceAssistant.wake.idleSecs = 300;  # PARKED with ./services 2026-12-19 (see default.nix)
 
   # `relaxed` rather than the default `true` for exactly **one** derivation in this box's
   # build closure: `door-entry-management-system`, whose `installPhase` runs `deno i` and
