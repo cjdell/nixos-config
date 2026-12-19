@@ -42,8 +42,12 @@
   nix.settings.build-users-group = "nixbld";
 
   # GOLDEN RULE: the auto-rollback timer rolls back to the last *confirmed*
-  # generation within a minute or two of a switch, so `nixos-confirm` has to run
-  # in the same shell invocation as the switch (just switch/boot do this).
+  # generation five minutes after a switch, so `common/confirm-generation.sh`
+  # has to run in the same shell invocation as the switch (`just switch`/`boot`
+  # do this). It stops the timer, moves `system-good`, **and** pins the
+  # systemd-boot default to the running generation: a generation the
+  # bootloader does not boot re-arms the timer on every boot, and that is the
+  # five-minute reboot loop (`docs/nix-dev-workflow.md`, 2026-12-19).
   system.autoRollback.enable = true;
 
   # Bootloader: both boxes are UEFI with systemd-boot.

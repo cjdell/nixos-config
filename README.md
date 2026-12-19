@@ -71,7 +71,7 @@ So: one fact, its owner, the other places it is written, and what catches a mist
 ```bash
 just check      # the gate: evaluates everything, formats, builds NOTHING
 just fmt        # alejandra over every tracked .nix (the only formatter)
-just switch     # build + apply + sudo nixos-confirm, chained, on THIS machine
+just switch     # build + apply + confirm in one chain, on THIS machine
 just deploy m   # the same, on machine `m`: ssh in, fetch the commit, build and confirm THERE
 ```
 
@@ -80,7 +80,7 @@ just deploy m   # the same, on machine `m`: ssh in, fetch the commit, build and 
 Two things bite, and both are load-bearing:
 
 - **`just check`, not `nix flake check`.** The bare flake idiom *builds* — the devShells, `packages.strata`, `strata-cuda` and `whisper-ws`, ~10 minutes on a lock bump — and a build on `gw` is a compile on the box that answers DNS for the network. `just check` runs the standalone assertion evals, `nix fmt -- --check`, and `nix flake check --no-build`. **That last step is not eval-only in practice**: evaluating the machines reads a derivation (the crane SPA source stubs — the lock-file half closed 2026-10-25), so on a flake source nothing has evaluated yet it needs one trivial source copy, and `--no-build` refuses to do it. Which means it fails on *any* box with a cold store for that source, and permanently on `gw`, which refuses builds by design — so `just check` **skips it on `gw` and prints why**, and `just check-eval` (the evals + format, no machine evaluated) is the router's real gate. A green `just check` on `gw` therefore covers less than a green one on aibox; say so when you quote one. `docs/nix-dev-workflow.md`, "Closed 2026-10-25", has the class, the honest detector, and the decision not to buy the dependency wiring that would close it. The build-shaped recipes (`just check-build`, `just test`, `just clippy`, `just build-frontend`, `just filestore-*`, `just switch-gui-test`, `just network-status-test`) refuse to run on `gw` via `_build-host-guard`. `nix develop` itself now builds nothing — the pinned wasm-bindgen-cli that the five Dioxus bundles need lives in `nix develop .#wasm`, which is a cargo build on a cold box — so `nix develop` at least is safe on the router.
-- **Confirm in the same shell invocation as the switch.** Every deployable machine sets `system.autoRollback.enable = true`: activating arms a five-minute timer that reboots into the last *confirmed* generation. `just switch` chains `sudo nixos-confirm` with `&&` for exactly that reason; a confirm in a later session can mark the old generation good, and a confirm of a failed activation disarms the only safety net. `readlink /run/current-system /nix/var/nix/profiles/system-good` prints equal paths when the box is safe.
+- **Confirm in the same shell invocation as the switch.** Every deployable machine sets `system.autoRollback.enable = true`: activating arms a five-minute timer that reboots into the last *confirmed* generation. `just switch` chains `sudo bash common/confirm-generation.sh` with `&&` for exactly that reason; a confirm in a later session can mark the old generation good, and a confirm of a failed activation disarms the only safety net. The script stops the timer, moves `system-good`, pins the systemd-boot default to the running generation, and refuses unless `/run/current-system`, the `system` profile, `system-good` and the boot default all name one store path — equal is the evidence the box is safe. A generation the bootloader does not boot re-arms the timer on every boot: that is the five-minute reboot loop measured 2026-12-19 (`docs/nix-dev-workflow.md`).
 
 Then, when anything is built rather than just evaluated, `just check-build` (`nix build` of all six deployable machines' system toplevels — compiles everything, activates nothing, writes no boot entry; it is *not* `nixos-rebuild dry-build`, which builds nothing). Budget ~75 min for a nixpkgs bump.
 
@@ -89,12 +89,12 @@ Then, when anything is built rather than just evaluated, `just check-build` (`ni
 The rest of the recipes, beyond the four above:
 
 ```bash
-just boot               # Build for next reboot (chains sudo nixos-confirm)
+just boot               # Build for next reboot (chains the confirm script)
 just switch-netboot     # Rebuild/switch the netboot setup and restart clients
 just deploy gw          # Any machine deploys itself: ssh in, fetch, switch, confirm there
 just hard-reboot        # sysrq hard reboot — no orderly shutdown
 
-sudo nixos-confirm      # Mark this generation as good so we don't get rolled back
+just confirm            # Mark the running generation good: timer, system-good, boot default
 list-generations        # The last "good", the current, and what was booted
 ```
 

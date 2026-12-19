@@ -14,11 +14,21 @@ hard-reboot:
 
 # --- switching a machine, and the confirm half ---------------------------------
 #
-# `boot` and `switch` both chain `sudo nixos-confirm` in the same shell invocation:
-# every machine in the flake sets system.autoRollback.enable = true, so the
-# auto-rollback timer rolls back to the last confirmed generation within a minute or
-# two of a switch.  Confirming in a later session can land _after_ the rollback and
-# mark the old generation good, which defeats the point (see AGENTS.md, GOLDEN RULE).
+# `boot` and `switch` both chain `sudo bash common/confirm-generation.sh` in the
+# same shell invocation: every machine in the flake sets
+# `system.autoRollback.enable = true`, so the auto-rollback timer reboots the box
+# into the last confirmed generation five minutes after a switch.  Confirming in a
+# later session can land _after_ the rollback and mark the old generation good,
+# which defeats the point (see AGENTS.md, GOLDEN RULE).
+#
+# `common/confirm-generation.sh` is the one verb that closes the window, because
+# upstream's `nixos-confirm` stops the timer and moves `system-good` but never
+# touches the systemd-boot default entry or the `system` profile.  A generation
+# that reboots into an entry other than the confirmed one re-arms the timer on
+# every boot, and that is the loop that outruns sshd (measured 2026-12-19 on
+# services1, post NIC-transplant; `docs/nix-dev-workflow.md`, "The rollback net
+# is a five-minute window").  The script pins the boot default to the confirmed
+# generation and refuses unless all four pointers agree.
 #
 # `switch-unconfirmed` below is the deliberate exception, for a change whose success
 # is a question about the *network* rather than about whether the units started.  On
@@ -31,11 +41,11 @@ hard-reboot:
 
 # Deploy this box and confirm it in the same shell invocation.
 boot:
-    sudo nixos-rebuild boot --flake . && sudo nixos-confirm
+    sudo nixos-rebuild boot --flake . && sudo bash common/confirm-generation.sh
 
 # Apply a change to this box and confirm it in the same shell invocation.
 switch:
-    sudo nixos-rebuild switch --flake . && sudo nixos-confirm
+    sudo nixos-rebuild switch --flake . && sudo bash common/confirm-generation.sh
 
 # `just switch` with the rollback net left **armed** — activation without
 # `nixos-confirm` — for a change whose success is a question about the network
@@ -90,30 +100,18 @@ switch-unconfirmed:
     echo "  just confirm    # this generation is good: stops the timer, marks it good"
     echo "  just rollback   # undo now, in seconds, instead of being rebooted into it"
 
-# Confirm the generation this box is running: `nixos-confirm` stops the
-# auto-rollback timer and points `system-good` at `/run/current-system`.  This then
-# *compares* the two paths rather than printing them for the operator to eyeball —
-# equal is the only evidence a box has decided to stay (AGENTS.md rule 4) — and
-# refuses if the timer is somehow still running, so a confirm that did not take is a
-# failure here instead of a reboot five minutes later.
+# Confirm the generation this box is running: stop the auto-rollback timer,
+# point `system-good` and the systemd-boot default at `/run/current-system`,
+# and prove the four pointers agree.  Equal is the only evidence a box has
+# decided to stay (AGENTS.md rule 4); `common/confirm-generation.sh` owns the
+# checks and refuses, so a confirm that did not take is a failure here
+# instead of a reboot five minutes later.
 #
-# Stop the rollback timer, mark this generation good, and prove both.
+# Stop the rollback timer, mark this generation good, pin the boot default, and prove all four.
 confirm:
     #!/usr/bin/env bash
     set -euo pipefail
-    sudo nixos-confirm
-    cur=$(readlink -f /run/current-system)
-    good=$(readlink -f /nix/var/nix/profiles/system-good)
-    printf 'current: %s\ngood:    %s\n' "$cur" "$good"
-    if [ "$cur" != "$good" ]; then
-        echo "MISMATCH: the running generation is not the one marked good" >&2
-        exit 1
-    fi
-    if systemctl is-active --quiet auto-rollback.timer; then
-        echo "auto-rollback.timer is STILL ACTIVE — the net is not disarmed" >&2
-        exit 1
-    fi
-    echo "confirmed; timer stopped"
+    sudo bash common/confirm-generation.sh
 
 # Undo a switch **now**: re-activate the generation before the running one, which is the last
 # one confirmed. Seconds, and no reboot — the alternative is waiting out the five-minute timer,
@@ -132,6 +130,12 @@ confirm:
 # its own `switch-to-configuration`, then move the profile by hand, because a hand-activated
 # closure does not follow the switch (`docs/nix-dev-workflow.md`, the `--set` line) and the boot
 # target would otherwise still be the generation that just broke something.
+#
+# The profile move sits **between** the activation and the confirm, not after
+# it: `confirm-generation.sh` refuses when the `system` profile points at a
+# generation other than the running one, and a confirm that passes before the
+# profile moves is the loop this recipe is the exit from — the box reboots
+# into the profile's entry, which is still the generation that just broke.
 #
 # Re-activate the previous generation now, in seconds, instead of being rebooted into it.
 rollback:
@@ -153,8 +157,11 @@ rollback:
     echo "  from  $running"
     echo "  to    $prev"
     # Rule 4, same shell invocation, `&&` only: an unconfirmed generation reboots itself.
-    sudo "$prev/bin/switch-to-configuration" switch && sudo nixos-confirm
+    # A hand-activated closure does not follow the switch (the docs' `--set` line), so the
+    # profile moves by hand — before the confirm, so the confirm can prove it moved.
+    sudo "$prev/bin/switch-to-configuration" switch
     sudo nix-env --profile /nix/var/nix/profiles/system --set "$prev"
+    sudo bash common/confirm-generation.sh
     echo "=== now running:"
     readlink -f /run/current-system /nix/var/nix/profiles/system-good
 
@@ -245,7 +252,7 @@ deploy machine:
         bash common/pull-toplevel.sh "$machine" || true
         # `&&` and a real exit test, never a pipeline: confirming a switch that died is how
         # a half-activated generation gets marked good and the rollback net is disarmed.
-        if sudo nixos-rebuild switch --flake ".#$machine" && sudo nixos-confirm; then
+        if sudo nixos-rebuild switch --flake ".#$machine" && sudo bash common/confirm-generation.sh; then
             just pending-reboot || true
         else
             echo "switch FAILED here: nothing was confirmed." >&2
@@ -304,7 +311,7 @@ deploy machine:
     # evaluation belongs; it is a store copy and not a delegated build (rule 22).
     bash common/pull-toplevel.sh "$machine" || true
     sudo nixos-rebuild switch --flake ".#$machine"
-    sudo nixos-confirm
+    sudo bash common/confirm-generation.sh
     REMOTE
     # The switch succeeded and is confirmed; say out loud whether the box is finished.
     # A GPU box here is very likely running the new NVIDIA user-space against the old

@@ -21,17 +21,12 @@
 
   imports = [
     ./sops.nix
-    # PARKED 2026-12-19 (post-transplant boot-safety pass) — no doc; the goal is the
-    # bare generation that boots and renames `lan`.  Re-verify with:
-    # just check-machines services1
-    # ./services
+    ./services
 
     ./ai.nix
     ./configuration.nix
     ./containers.nix
-    # ./int-dns.nix  # PARKED with ./services 2026-12-19 — the guard asserts the
-    # front-door table's `origin` rows equal this box's nginx vhosts, and the service
-    # modules contribute most of those vhosts; rule 24: the guard parks with them.
+    ./int-dns.nix
     # Metrics exporters: this box runs the apps and is measured by its own Prometheus
     # (observability moved here from services2 on 2026-10-17, so services1 is now both
     # the scraper and one of the scraped — see services/observability.nix and
