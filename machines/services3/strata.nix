@@ -128,9 +128,10 @@
 #
 # ## Where the data lives (and why not in the store)
 #
-# The 476 GB NVMe (`nvme0n1`, SK hynix PC601, wiped 2026-11-21 — it still held a
-# previous owner's ZFS pool, and the whole disk is now one ext4 filesystem,
-# label `STRATA`, mounted at `/srv/strata`: ./hardware-configuration.nix). The
+# The 476 GB NVMe (`nvme0n1`, SK hynix PC601, wiped 2026-11-21 and re-wiped
+# 2026-12-19 — it now holds the OS root too: GPT with a 512 MiB `BOOT` ESP and one
+# ext4 `ROOT` that carries the store, the generations and `/srv/strata` as a plain
+# directory: ./hardware-configuration.nix). The
 # GGUF shards, the prepared pack and the engine log are all there:
 #
 #   /srv/strata/models/Qwen3.8-Flash-Next-GSQ-RCO-Q2_0/  61.9 GiB of GGUF (2 shards)

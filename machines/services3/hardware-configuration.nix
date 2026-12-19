@@ -9,10 +9,19 @@
 # `security.sudo.wheelNeedsPassword = false` in common/base.nix, as on services2).
 #
 # ASUS Z170 PRO GAMING: i7-6700 (Skylake 4c/8t — **no usable iGPU on this bus**, see the
-# note at the end of this file), 16 GiB DDR4,
-# one SATA SSD (`sda`, 111.8 GiB: `sda1` 1 GiB vfat label BOOT, `sda2` 110.8 GiB
-# ext4 label ROOT), UEFI with systemd-boot, and a **GTX 1080 Ti (GP102, Pascal)** in
-# the x16 slot.  Note what that last clause means for anyone arriving from the old
+# note at the end of this file), 40 GiB DDR4,
+# **one disk: `nvme0n1`** (476.9 GiB SK hynix PC601; GPT with `p1` 512 MiB vfat label
+# BOOT + `p2` ext4 label ROOT holding the OS, the store, the generations **and**
+# `/srv/strata`), UEFI with systemd-boot, and a **GTX 1080 Ti (GP102, Pascal)** in
+# the x16 slot.
+#
+# **The SATA SSD is gone (2026-12-19).** It failed at the link level on the bench:
+# `ata1: link is slow to respond (ready=0)` ×3, `limiting SATA link speed to 3.0 Gbps`,
+# `hardreset failed`, `reset failed, giving up` — the drive never asserted READY, never
+# enumerated under `/dev/disk/by-id`, and `smartctl` could not reach it. The other five
+# ports report a clean `SATA link down`, so the Z170 controller is fine and the drive is
+# dead. The NVMe took over the `BOOT`/`ROOT` labels the old SSD carried, so every
+# by-label mount below changed not a byte.  Note what that last clause means for anyone arriving from the old
 # flake's docs: the machine is the same box, the cards are not — its previous owner's
 # write-up describes a GTX 1060 + GTX 970, and `lspci` answers exactly one discrete
 # GPU now, a 1080 Ti on 01:00.0 with the 580.178.04 driver loaded by that other tree.
@@ -33,12 +42,13 @@
   boot.loader.systemd-boot.enable = true;
   boot.loader.efi.canTouchEfiVariables = true;
 
+  # `ahci` and `sd_mod` left with the SATA SSD (2026-12-19, header above); `nvme` is
+  # now the only disk driver that matters and the USB pair still carries the dongle
+  # and any console stick.
   boot.initrd.availableKernelModules = [
     "xhci_pci" # the USB 3.0 controller the Wi-Fi dongle is plugged into
-    "ahci" # sda
-    "nvme"
+    "nvme" # nvme0n1 — the only disk
     "usb_storage"
-    "sd_mod"
   ];
   boot.kernelModules = ["kvm-intel"];
   boot.extraModulePackages = [];
@@ -52,11 +62,18 @@
     "mitigations=off"
   ];
 
-  # The by-label mounts the box actually boots with (`findmnt`, 2026-11-11), not
-  # by-uuid: the labels survived the disk's journey from the HP Z240 this SSD came out
-  # of, and a label is readable at a console when a uuid is not.  The vfat mask is the
-  # box's current `0077`, not services2's `0022` — changed only by deciding to, not by
-  # copying a neighbour.
+  # The by-label mounts, on **one disk** since 2026-12-19: `nvme0n1p1` is the ESP
+  # (label `BOOT`) and `nvme0n1p2` is the whole rest of the drive (label `ROOT`).
+  # Labels not UUIDs, as always here: a label is readable at a console when a uuid is
+  # not, and these are the same two labels the dead SATA SSD carried.  The vfat mask
+  # is the box's current `0077`, not services2's `0022` — changed only by deciding
+  # to, not by copying a neighbour.
+  #
+  # **Two partitions, not one, and that is the floor.** UEFI firmware reads only FAT,
+  # so systemd-boot needs a real ESP; an ext4-only disk cannot be booted by this
+  # board's UEFI 2.40. 512 MiB is the size services2's `NIXBOOT` uses, and it is the
+  # only space the layout gives up: `/srv/strata` is an ordinary directory on `ROOT`,
+  # so the model data and the store share all 476 GiB with no fixed split to size.
   fileSystems."/" = {
     device = "/dev/disk/by-label/ROOT";
     fsType = "ext4";
@@ -71,21 +88,14 @@
     ];
   };
 
-  # **The NVMe, added 2026-11-21.** `nvme0n1` (476.9 GB, SK hynix PC601) arrived holding
-  # a previous owner's pools — `nvme0n1p4`/`p5` were `zfs_member` members of a pool called
-  # `dbthr33` and `p6` was an 11.9 GB swap partition, none of it referenced by this tree
-  # and none of it mountable (no ZFS on this box). It was wiped and is now one ext4
-  # filesystem labelled `STRATA`, mounted at `/srv/strata`, and it is where Strata's
-  # 54 GB of GGUF, its prepared pack and its MTP draft live (./strata.nix). `/` stays on
-  # the 120 GB SATA SSD: 40 GB free there is enough for the NixOS generations and the
-  # store, and the model data is 60 GB of things that must survive a `nix-collect-garbage`.
-  #
-  # By **label**, like the two mounts above, and for the same console-readable reason.
-  # `boot.initrd.availableKernelModules` already carries `nvme`.
-  fileSystems."/srv/strata" = {
-    device = "/dev/disk/by-label/STRATA";
-    fsType = "ext4";
-  };
+  # **`/srv/strata` is a directory on `ROOT`, not a mount, since 2026-12-19.** Before
+  # the move, `nvme0n1` (476.9 GB, SK hynix PC601) was one ext4 volume labelled
+  # `STRATA` holding Strata's GGUF, prepared pack and MTP draft (./strata.nix), while
+  # `/` sat on the SATA SSD that has now failed at the link level (header). The NVMe's
+  # `STRATA` volume was wiped with the old partition table on install — the models
+  # re-fetch per ./strata.nix's hand-run preparation — and its 476 GiB is `ROOT`.
+  # Nothing else changed: the unit's `ConditionPathExists` and every path under
+  # `/srv/strata/` are identical.
 
   # No swap, and that is an observation rather than a plan: 16 GiB of RAM with nothing
   # behind it.  It is fine for what this box does today (it runs the three Prometheus
@@ -100,8 +110,10 @@
   # ~23.4 GiB arena fits beside the OS with room to spare. So no swap was added: the
   # engine's own low-RAM mode (`--resident-experts`) is what holds the arena, and a swap
   # file on the **same NVMe that serves the PLE table** would compete with the one tier
-  # this box is short of. `vm.swappiness` is still set to 10 (./strata.nix) because the
-  # arena is shared memory, and so it is swappable in principle.
+  # this box is short of — and since 2026-12-19 that disk is also the OS root, which
+  # makes the argument stronger, not weaker. `vm.swappiness` is still set to 10
+  # (./strata.nix) because the arena is shared memory, and so it is swappable in
+  # principle.
   swapDevices = [];
 
   # **The GTX 1080 Ti is driven by ./nvidia.nix**, not here, and the reason it is a
