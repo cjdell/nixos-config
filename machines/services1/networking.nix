@@ -26,7 +26,7 @@ in {
     links = {
       "10-lan" = {
         matchConfig = {
-          MACAddress = "c8:d3:ff:a5:be:7c";
+          MACAddress = "f4:39:09:40:a6:3a";
         };
         linkConfig = {
           Name = "lan";

@@ -12,6 +12,8 @@
   boot.initrd.availableKernelModules = [
     "xhci_pci"
     "ahci"
+    "nvme"
+    "nvme_core"
     "usbhid"
     "usb_storage"
     "sd_mod"
