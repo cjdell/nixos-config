@@ -6,6 +6,8 @@ This crate is that missing half. A timer on `services4` asks the router its own 
 
 `machines/services4/census.nix` is the module (units, hardening, and the rows file's path); `docs/services.md` says which box does what; `common/census-rows.nix` is the helper that renders the tables into the one JSON document this reads (`just census-render` shows it). `README.md`'s doc index points here from the fleet's table.
 
+**The host is retired for now (2026-12-19, `machines/services4/README.md`).** The timer lives only on `services4`, so while `10.3.1.23` is off no verdict arrives for *any* machine — the rule that silence is `unknown`, never `ok`, applies to the whole feature from the outside. `just census-status` and `just census-jobs` fail with `No route to host` until a `just deploy services4` brings the box back.
+
 ## The question it answers, in one sentence
 
 > *Did anything we declared stop being true, and when did we last know?*
