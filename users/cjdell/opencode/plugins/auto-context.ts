@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs"
+import { spawn } from "node:child_process"
 import { Model, Plugin, Provider } from "@opencode/plugin"
 
 // Unified dynamic-provider plugin: ONE plugin, given a LIST of OpenAI-compatible
@@ -21,6 +22,18 @@ import { Model, Plugin, Provider } from "@opencode/plugin"
 // than failing to load — the same graceful degradation as the brave MCP server
 // on hosts without sops.
 //
+// A lease-managed endpoint (one whose service only runs on demand) needs two
+// extra fields:
+//   staticModels  — the models it will serve, spelled out here so the provider
+//                   still registers while the server is down. Without it a dead
+//                   probe means the model never appears in the picker at all.
+//   wake          — a local shell command that brings the lane up (for the
+//                   RTX 2060 that is `ssh ... 'sudo gpu-mode llm'`, which stops
+//                   folding@home and loads the model). It is awaited on the
+//                   FIRST model request to that provider and deduplicated, so
+//                   the card is claimed exactly once per cold start; the 3-8
+//                   min cold load lands inside that first request.
+//
 // One entry may set `setDefault: true` (and optionally a `stableID` alias that
 // always tracks that server's currently-loaded model); that provider becomes
 // the catalog default. Exactly one should — the local strata lane.
@@ -35,6 +48,8 @@ type ServerEntry = {
   input?: string[]
   output?: string[]
   loaded: boolean
+  // Only set by staticModels; the picker shows it as the model's description.
+  description?: string
 }
 
 type ModelsResponse = {
@@ -62,6 +77,15 @@ type ServerConfig = {
   // nowhere the plugin can read). The server's own answer wins when present.
   input?: string[]
   output?: string[]
+  // Inventory to register when the server is not answering (see the header):
+  // without it a down lease-managed lane is simply not selectable.
+  staticModels?: Array<{ id: string; context?: number; input?: string[]; output?: string[]; description?: string }>
+  // Command (run locally, via bash) that wakes a lease-managed lane. Awaited
+  // before the first model request to this provider; `gpu-mode llm` itself
+  // waits for /health, so the command blocks until the model is loaded.
+  wake?: { command: string; timeoutSeconds?: number }
+  // Defaults to <endpoint without /v1>/health.
+  healthURL?: string
 }
 
 // The given list. Endpoints are not secret; keys are read from secretFile /
@@ -87,8 +111,12 @@ const SERVERS: ServerConfig[] = [
   },
   {
     // kabylakeitx-nixos RTX 2060 (ik_llama.cpp, Qwen4-35B-A3B UD-IQ2_XS,
-    // :8181). Lease-managed — `gpu-mode llm` on that box must be running or
-    // the probe stays down and the provider never registers. No bearer key.
+    // :8181). Lease-managed: nothing loads at boot, so the probe is down until
+    // something claims the card. `wake` claims it on the first request —
+    // `gpu-mode llm` stops folding@home, starts llama-qwen4 and blocks until
+    // /health answers (3-8 min cold: 24.5 GB through DDR4 + mmproj warmup).
+    // The lane then STAYS up: only `gpu-mode fah` / `gpu-mode off` gives the
+    // card back. No bearer key.
     providerID: "rtx2060",
     endpoint: "http://192.168.49.55:8181/v1",
     endpointEnv: "RTX2060_ENDPOINT",
@@ -96,6 +124,20 @@ const SERVERS: ServerConfig[] = [
     // fallback above) nor architecture (-> static input below: the server
     // runs --mmproj, so it accepts images).
     input: ["text", "image"],
+    // Must match hosts/kabylakeitx-nixos/llm.nix: --alias qwen4-35b-a3b, -c 65536.
+    staticModels: [
+      {
+        id: "qwen4-35b-a3b",
+        context: 65536,
+        description: "RTX 2060 lane (kabylakeitx-nixos) — first request wakes it, ~3-8 min cold load",
+      },
+    ],
+    wake: {
+      // SSH key for cjdell@.55 is the default id_ed25519 on this fleet; wheel
+      // sudo is passwordless on kabylakeitx-nixos (common/system.nix).
+      command: "ssh -o BatchMode=yes -o ConnectTimeout=8 cjdell@192.168.49.55 'sudo gpu-mode llm'",
+      timeoutSeconds: 1500,
+    },
   },
 ]
 
@@ -130,6 +172,7 @@ export default Plugin.define({
         endpoint,
         apiKey: resolveKey(s),
         modelsURL: `${endpoint.replace(/\/+$/, "")}/models`,
+        healthURL: s.healthURL ?? `${endpoint.replace(/\/+$/, "").replace(/\/v1$/, "")}/health`,
       }
     })
 
@@ -137,11 +180,92 @@ export default Plugin.define({
     // the transforms below.
     const detected = new Map<string, ServerEntry[]>()
 
+    // A lease-managed lane is not up at boot, so its models are declared here
+    // rather than discovered. The live probe below replaces them the moment the
+    // server answers, and a later probe failure keeps the last known inventory.
+    for (const s of servers) {
+      if (s.staticModels?.length) {
+        detected.set(
+          s.providerID,
+          s.staticModels.map((m) => ({
+            id: m.id,
+            ...(m.context ? { nCtx: m.context } : {}),
+            input: m.input ?? s.input,
+            output: m.output ?? s.output,
+            loaded: false,
+            ...(m.description ? { description: m.description } : {}),
+          })),
+        )
+      }
+    }
+
+    // Wake a lease-managed lane: awaited before that provider's model request
+    // and deduplicated per provider, so a cold start runs exactly one wake even
+    // if several sessions ask at once. `gpu-mode llm` blocks until /health
+    // answers, so the first request simply takes the load time.
+    const isHealthy = async (s: (typeof servers)[number]): Promise<boolean> => {
+      try {
+        return (await fetch(s.healthURL, { signal: AbortSignal.timeout(4000) })).ok
+      } catch {
+        return false
+      }
+    }
+
+    // Plain node child_process: the plugin runtime is not guaranteed to expose
+    // Bun's spawn, and gpu-mode itself blocks until /health answers, so the
+    // timeout is only a guard against a hung ssh.
+    const runShell = (command: string, timeoutMs: number): Promise<{ rc: number; out: string }> =>
+      new Promise((resolve) => {
+        const proc = spawn("bash", ["-c", command], { stdio: ["ignore", "pipe", "pipe"] })
+        let out = ""
+        proc.stdout?.on("data", (d: Buffer) => (out += d.toString()))
+        proc.stderr?.on("data", (d: Buffer) => (out += d.toString()))
+        const timer = setTimeout(() => {
+          proc.kill("SIGTERM")
+          out += "\n[wake command timed out]"
+        }, timeoutMs)
+        proc.on("close", (rc) => {
+          clearTimeout(timer)
+          resolve({ rc: rc ?? -1, out })
+        })
+      })
+
+    const wakes = new Map<string, Promise<boolean>>()
+    // A failed wake is not retried every request — ssh + a 24 GB load would
+    // otherwise pile up behind OpenCode's own retry loop.
+    let lastWakeFailure = 0
+    const wake = async (s: (typeof servers)[number]): Promise<boolean> => {
+      if (!s.wake) return true
+      if (await isHealthy(s)) return true
+      const running = wakes.get(s.providerID)
+      if (running) return running
+      if (Date.now() - lastWakeFailure < 60_000) return false
+      const run = (async () => {
+        try {
+          const { rc, out } = await runShell(s.wake!.command, (s.wake!.timeoutSeconds ?? 1500) * 1000)
+          if (rc !== 0) console.error(`auto-context: wake of ${s.providerID} failed (rc ${rc}): ${out.trim()}`)
+          else console.log(`auto-context: woke ${s.providerID}: ${out.trim()}`)
+          const ok = rc === 0 && (await isHealthy(s))
+          if (!ok) lastWakeFailure = Date.now()
+          return ok
+        } catch (e) {
+          console.error(`auto-context: wake of ${s.providerID} errored:`, e instanceof Error ? e.message : e)
+          lastWakeFailure = Date.now()
+          return false
+        } finally {
+          wakes.delete(s.providerID)
+        }
+      })()
+      wakes.set(s.providerID, run)
+      return run
+    }
+
     const toInfo = (providerID: string, id: string, entry: ServerEntry, stableID?: string) => {
       const info = Model.Info.default(Provider.ID.make(providerID), Model.ID.make(id)) as any
       // The alias keeps its catalog ID but sends requests as the loaded model.
       info.modelID = entry.id
       if (id !== stableID) info.name = entry.id
+      if (entry.description) info.description = entry.description
       info.capabilities = {
         ...info.capabilities,
         tools: true,
@@ -240,6 +364,21 @@ export default Plugin.define({
       if (current?.providerID === def.providerID && current.modelID === target.id) return
       editor.default.set(def.providerID, target.id)
     })
+
+    // Lease-managed providers: claim the card on the first request that names
+    // them. Title generations do not wake a lane — they should not cost a
+    // 3-8 min cold load.
+    for (const s of servers) {
+      if (!s.wake) continue
+      await ctx.session.hook(
+        "model.request",
+        async (event) => {
+          if (event.kind === "title") return
+          await wake(s)
+        },
+        { providerID: s.providerID },
+      )
+    }
 
     // Force one registry rebuild so the transforms run at least once (they
     // register the detected inventory and set the default).

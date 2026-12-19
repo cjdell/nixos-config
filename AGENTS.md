@@ -539,6 +539,20 @@ the only reliable check; fixed in `e0ccee6` with `/swapfile`).
 
 Full write-up + the working recipe: **`docs/ik-llama-cuda-build.md`**.
 
+## Qwen4-35B-A3B on the kabylakeitx-nixos RTX 2060 — selectable in opencode as `rtx2060/qwen4-35b-a3b`
+
+- The lane is lease-managed like zen3's engines: `llama-qwen4.service` has no
+  `wantedBy`, `gpu-mode llm` claims the 6 GiB card (stopping `fah-client`) and
+  `gpu-mode fah` hands it back. Neither loads at boot.
+- opencode offers it **even while the card is idle**: `users/cjdell/opencode/plugins/auto-context.ts`
+  declares the model in the `SERVERS` entry's `staticModels` (a dead probe
+  otherwise registers no provider at all), and the same entry's `wake` command
+  (`ssh cjdell@192.168.49.55 'sudo gpu-mode llm'`) is awaited on that provider's
+  **first model request**, deduplicated per provider, with a 60 s cooldown after a
+  failure. Title calls never wake a lane. The card stays claimed until `gpu-mode fah`.
+- Mechanics, the ssh prerequisite, and the `Bun.spawn` trap: **`docs/ik-llama-cuda-build.md`**,
+  "Selecting it from opencode".
+
 ## Web fetching (context safety)
 
 `fetch` returns the **entire page** into the conversation with no size cap — a single large fetch can overflow the model's context window. Follow this order:

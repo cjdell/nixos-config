@@ -184,3 +184,43 @@ Model auto-detected as `qwen4exp 35B.A3B IQ2_XS - 2.3125 bpw`, 22.33 GiB / 55.52
 **Gotchas hit during the run (each cost one pass):** `llama-server` logs **`HTTP server listening`**, not llama.cpp's `server is listening` — a correct 131K+vision server was SIGTERMed by its own readiness poller twice before the marker was fixed; tool calls need **`--jinja`** (else `500: tools param requires --jinja flag`); hand-typed base64 PNGs kept coming out corrupt (generate with stdlib `zlib` instead); a `[ -s file ] ||` guard resurrected the stale invalid PNG across one rerun. The 131K+vision combo sits at ~350 MiB of headroom on 5751 usable — it loaded once and transiently refused on a later run; treat 65K+vision / 131K-text as the reliable envelopes on 6 GiB.
 
 Reproduce: `/tmp/opencode/q4/run-bench.sh {bench|chain}` (`NO_VISION=1` for text-only; `SERVER_WAIT` for cold-load ceilings; `RESULTS.md` beside it).
+
+## Selecting it from opencode: the wake-on-request lane (2026-12-19)
+
+`users/cjdell/opencode/plugins/auto-context.ts` registers every OpenAI-compatible
+endpoint in its `SERVERS` list. The 2060 lane is lease-managed — nothing loads at
+boot — so its entry carries two fields the others don't:
+
+- **`staticModels`** — the inventory spelled out in the plugin (`qwen4-35b-a3b`,
+  65536, text+image). A provider whose probe fails registers *nothing*, so without
+  this the model would never appear in the picker when the card is idle. The live
+  probe replaces the static entry the moment llama-server answers, and a later
+  probe failure keeps the last known inventory.
+- **`wake`** — a shell command run before that provider's **first** model request:
+  `ssh -o BatchMode=yes cjdell@192.168.49.55 'sudo gpu-mode llm'`. `gpu-mode llm`
+  stops `fah-client`, starts `llama-qwen4` and blocks until `/health` answers, so
+  the 3–8 min cold load lands inside the first request rather than failing it.
+
+Mechanics: `ctx.session.hook("model.request", …, { providerID: "rtx2060" })` runs
+before dispatch; it checks `/health`, and only if that fails does it run the wake.
+The wake is deduplicated per provider in-process (`wakes` map), so five sessions
+naming the lane on the same card trigger one load, not five. Title generations are
+skipped — a title should not cost a cold load. The lane then **stays up**: nothing
+hands the card back to folding@home except `gpu-mode fah` (or `gpu-mode off`).
+
+Two things to know before blaming the plugin:
+
+- **ssh from the box running opencode must reach `.55`** (default `id_ed25519`
+  key on this fleet; wheel sudo is passwordless there). A host that can't ssh gets
+  a wake failure logged to the server log and the request goes out anyway, which
+  shows up as `ECONNREFUSED`.
+- The wake uses `node:child_process`, not `Bun.spawn`: the plugin runtime does not
+  reliably expose Bun's spawn (the first version silently threw inside the try and
+  every wake returned false).
+
+Verified 2026-12-19: with the lane down, a named request wakes it (`gpu-mode llm`
+stops folding, VRAM 5364 MiB, `/health` ok) and the turn completes; `rtx2060/qwen4-35b-a3b`
+is selectable with the lane idle. Note that in `opencode run -m …` the CLI can
+resolve the model **before** the plugin's first registration lands (a ~100 ms
+catalog-snapshot race); in the TUI, where the picker is read after startup, it is
+there.
