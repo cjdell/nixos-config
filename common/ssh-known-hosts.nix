@@ -83,20 +83,19 @@ in {
     hostNames = [HOSTS.services2];
     publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICw1DA6most5SuQgeSajkpQXpWIhcKGIYdN00PWpK0xl";
   };
-  # services3, scanned 2026-11-11 with `just known-hosts` and cross-checked against
-  # `/etc/ssh/ssh_host_*.pub` on the box itself (`sudo cat`, hashes agree), because a
-  # pinned key copied from a scan alone is exactly the thing this file exists to avoid.
-  # Their comment field still reads `root@hp-z240-xeon-1240v6-nixos` — the name the
-  # box had when these keys were generated in Aug 2025, three renames ago.  A comment is
-  # not an identity; the bytes are the identity, and they are unchanged by the box being
-  # renamed to services3, which is why the hop works before and after the first switch.
+  # services3, re-pinned **2026-12-19** after the NVMe reinstall regenerated the keys.
+  # Scanned with `just known-hosts` and cross-checked against `/etc/ssh/ssh_host_*.pub`
+  # on the box itself (`sudo cat`, byte-for-byte), because a pinned key copied from a
+  # scan alone is exactly the thing this file exists to avoid. The previous pair dated
+  # Aug 2025 (`root@hp-z240-xeon-1240v6-nixos`, the name the box had three renames ago)
+  # died with the dead SATA SSD's install; the new ones read `root@services3`.
   "services3-rsa" = {
     hostNames = [HOSTS.services3];
-    publicKey = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQC0BfNrOnoOrrrWSrWcsRhzmUMd2B620VeB9wxppvPBjZr8c64oKMOVo0PQsf5fagO6WCmoDVPamkUPSdJkLye2sZ3Bj8lQYK63Srr/tL6uGam6gBRD5VV1tV0KDfrimesJQ4zuf4fAyJXc5CYzpaq3LfRsCnOMwKqzLn6J0QWqa3/RyJ4BJTfz+R9Zlk8CZ3s/bd+ZnCy544m3FYSfVU3jZ3Ver+k3CQG6y8aaDqmlcH59MgjY52YylXeDcVI+jF0dOZeWCzqCsWa3eRNtHZhrQETi3qpwG2KAky4aauuYOuJJF/6AByn5LPcJExPaSGz2wHe0GN7G0gQFMd1FNTkRZL2zvTuYeCM2TXoygd927SSUHA9+aV1Jq+5cGZW+vUj9t9tldMNMJTFN0TGthUP72m9YmtWcoMi1BBqgaW/MlgwhAIHjyu0VszHuWmO50rMPJeCe4hFFnR4ICYmbGPc3wNfCFt8GbUY1Lc4+FiNmM39jJXn4U5fWWrsnAqNG+ZAsMyrPjaqU0+RcGHRjTRypzQjTYHxWFvHN8QJG21GitxoeUOQL+t1CIDcnbW0G24bLrkrFeF1c66MlxKVNwNwYQH0+2V1WdXpvXSIepU00xGuEMpureYsgCY4YUUKRxIDpRwJwbQx3o19dLruESph3tBgA1lzVZ9kZgYbsYsTo5w==";
+    publicKey = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQCNIJh0Y3aGLBHZ4pCR3+ha1PlhTKcgEhIzmPNJjDopZGB86ouJqpXkcgxGx65VRlCom8xmEDwvZtFH9iwmXLlaKbwvzaF+r26c+XWzH94Wvnr+n4Q5w8PVMuZHiM4aijuScChEKhRLKdlMpug246WCAGSp9E7IuNB9s82hAuiv/ntB/UQcos64SkZel9woX9X5bDxVf6L8PACXb+7sVfwWQfKxU+WNrjiutbbFmU9/WbzDj5lg7xEHzEoqbuJgGQLzT+glrXMuNEgcHjZMlSPnWSXb8OnRWpYeFzIcvlv0Pdz9n13u7YDi5HMthT5VZxtjsxe/unWIEWal84sqmhNM++hwk7X012xltkvCD1uZRX84nIUnkyiyhAbwWw1EQpR7jh3nviIvU3sOeaHCDHVZsQeH17vRfRTokaMq6uvGiduhRhllb/J0svpdRFpKPckq/LtBvyZkpP1WnonBduv1bD6fy7mWjOvCBX+UQXPvWW31UUIuv3pA33v6QexGlUVMjdvmOABW1mzTR+cEGIphXwaTs6tFcVbZe7B2hC/GcJQRvKyzj5ChA9jK7hSvheZi38/uXy2cTkUEl9qE/gWtR0z/TGVvnbwHZoLqbLqUMSbEjHT/RnB4em5kpvPR49ntuSIIdufebPmJ8EZP4hvi+vOJWcouEemuxYglW1si2Q==";
   };
   "services3-ed25519" = {
     hostNames = [HOSTS.services3];
-    publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICEUwlnQnO5m1rTpxH/VKCXL9VoaROvBRY4eQvwHyACO";
+    publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAIFt5Ggx1MKyOUmd5n131dSpNGYXMLGFnoIgZXYuLY/";
   };
   # services4, adopted 2026-12-03.  Scanned from services1 with
   # `ssh-keyscan -T 5 -t rsa,ed25519 10.3.1.191` — the address the box was answering on at
