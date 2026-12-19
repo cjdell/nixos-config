@@ -38,6 +38,8 @@ BOOTCTL=/run/current-system/sw/bin/bootctl
 PROFILE=/nix/var/nix/profiles/system
 GOOD=/nix/var/nix/profiles/system-good
 ENTRIES=/boot/loader/entries
+EFIVARS=/sys/firmware/efi/efivars
+SYSTEMD_GUID=4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
 
 run() {
   echo "+ $*" >&2
@@ -66,6 +68,9 @@ fi
 
 # The BLS entry whose `options` line boots this exact store path.  NixOS
 # names the entry `nixos-<sha>.conf`; `bootctl set-default` takes the stem.
+# The scan runs **after** `set-default`: `switch-to-configuration switch`
+# regenerates the entries (`systemd-boot-generator`), so the entry file
+# looked up beforehand can already be stale by the time confirm runs.
 entry=""
 for f in "$ENTRIES"/nixos-*.conf; do
   if grep -q "init=$cur" "$f" 2>/dev/null; then
@@ -81,7 +86,16 @@ fi
 
 run "$BOOTCTL" set-default "$entry"
 
-default=$("$BOOTCTL" get-default)
+# Read the pin back off the firmware.  `bootctl list`'s `(default)` column
+# follows `/boot/loader/loader.conf`'s `default nixos-*` glob, which resolves
+# to the highest `version` — the *newest* entry, even one `set-default` just
+# overrode.  `LoaderEntryDefault` is the value systemd-boot itself prefers
+# over the config file, so it is the only honest read of what the next boot
+# selects.  It is a UTF-16LE string behind the 4-byte EFI attribute header.
+# Trim the four attribute bytes **first**, then strip the UTF-16 NUL halves:
+# the attribute bytes themselves contain NULs, and `tr` before `sed` would
+# eat them and mis-count the prefix.
+default=$(cat "$EFIVARS/LoaderEntryDefault-$SYSTEMD_GUID" 2>/dev/null | sed 's/^....//' | tr -d '\0')
 if [ "$default" != "$entry" ]; then
   echo "MISMATCH: the bootloader default is '$default', not '$entry'" >&2
   exit 1
