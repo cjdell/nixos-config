@@ -148,7 +148,14 @@ in {
       integration.agent = {
         enabled = true;
       };
+      # `enabled = true` is load-bearing. nixpkgs' headplane module emits this block only when
+      # `settings.oidc.enabled` is true; its default flipped to `false` upstream, so a block that
+      # only sets issuer/client_id/secret is dropped from the generated /etc/headplane/config.yaml
+      # and headplane falls back to API-key login. Read it back after a switch with
+      # `sudo grep -A6 oidc /etc/static/headplane/config.yaml`: no `oidc:` section means no
+      # Authentik button.
       oidc = {
+        enabled = true;
         issuer = "https://${CONFIG.AUTHENTIK_DOMAIN}/application/o/headplane/";
         client_id = "uvJnUrNJuaUXw3K8cJhT9fX7IMQ9amcBY5vTYJTQ";
         client_secret_path = CONFIG.HEADPLANE_CLIENT_SECRET_FILE;
