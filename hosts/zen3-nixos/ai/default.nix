@@ -26,6 +26,10 @@
 #                         a from-scratch Vulkan 1.3 engine (./qwen4-vk-package.nix)
 #                         on the official FP8 safetensors + DFlash2 K=4 (:8102 +
 #                         qwen4-vk. subdomain; NOT a :8080 swap entry)
+#   mistral5-nano.nix   - Mistral 5 Nano (NemoChonk 95B-A7B, 2026-12-17) on stock
+#                         llama.cpp HIP — a :8080 swap lane (:8103) until Strata
+#                         grows the arch; see the module header for the flake-pin
+#                         gate before its first start
 #   sd-server.nix       - Flux-schnell stable-diffusion.cpp server + sd. subdomain
 #                         (started by gpu-mode, NOT at boot)
 #   gpu-mode.nix        - the `gpu-mode` command: lease the R9700 to llm / sd /
@@ -89,6 +93,13 @@
     # :8080 swap entry (no /v1/status); its own :8102 + vhost, and it joins
     # the gpu-mode lease stop list via ai.strataEngineUnits (mkAfter).
     ./qwen4-vk.nix
+    # The Mistral 5 Nano (NemoChonk) lane: stock llama.cpp HIP (the arch
+    # landed on mainline 2026-12-17; Strata has no mistral5 family), a
+    # :8080 swap entry on :8103 via ai.swapEngines. ConditionPathExists
+    # keeps it inert until scripts/fetch-mistral5-nano.sh has run — and
+    # the locked llama-cpp pin predates the arch, so a flake update is
+    # the gate on first start (see the module header).
+    ./mistral5-nano.nix
     # ./ollama-bridge.nix
     ./recallium.nix
     # SD shares the card with Strata via the gpu-mode lease (./gpu-mode.nix):
