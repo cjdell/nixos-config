@@ -527,6 +527,7 @@ in {
             # metrics are unauthenticated, and the scraper is the only client.  Before this
             # rule existed the router was the only machine in the fleet whose drive nobody
             # could see except from a console (`docs/ssd-write-endurance.md`).
+            ip saddr ${HOSTS.services1} tcp dport { 9100, 9558, 9633 } accept
           }
         '';
       };
