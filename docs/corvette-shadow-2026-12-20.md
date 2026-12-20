@@ -55,20 +55,27 @@ Recording volume, one hour, from `index.sqlite`, against Frigate's own directori
 
 ### The decode and inference numbers, read from corvette itself
 
-`serve` binds a loopback HTTPS API only when the config has an `https` section. Put a self-signed chain and key under the config directory, run `init-admin`, log in and read `/api/stats`. One 160 s run over the seven feeds then loaded, from aibox:
+`serve` binds a loopback HTTPS API only when the config has an `https` section. Put a self-signed chain and key under the config directory, run `init-admin`, log in and read `/api/stats`. One 240 s run on aibox, 2026-12-20 19:10 UTC:
 
 ```
-camera            decoded frames   decode_dropped   fallback   inference runs   detections
-main_space              512                0          no                7            6
-workshop                513                0          no                5            5
-workshop_corridor      1245                3          no                8            4
-social_space             25                0          no                0            0
-woodwork                 10                0          no                0            0
+camera            motion samples   inference runs   inference busy   detections
+main_space              1158               61              277           49
+workshop                1158               13              220           17
+workshop_corridor       1181               17              220            6
+pi_room                   49                0                2            0
 ```
 
-Totals: 61 inference runs in 160 s, 41 detections, **~320 ms per inference**. `decode_dropped` was 0 on every camera except `workshop_corridor` (3), so decode keeps up; inference is the limit, and it only runs on motion samples. `eco_keyframe_idle` is on by default, so a quiet camera decodes only keyframes: `camera_fps` reported 10 Hz for main_space and 25 Hz for workshop_corridor because those had motion.
+(The raw JSON of that call is in `/home/leigh-admin/Projects/corvette-work/corvette-stats-sample.json`.)
 
-A Coral TPU runs the same class of model in tens of milliseconds. **The CPU MobileNet in corvette is roughly an order of magnitude slower per frame than Frigate's Coral**, and that is the real gap to close before corvette can carry nine cameras on one box.
+Totals: 94 inference runs in 240 s, 66 detections. `decode_dropped` was 0 or 1 on every camera, so **decode keeps up**. Inference does not: `main_space` produced 1158 motion samples in 240 s and only 61 of them reached the model, with 277 counted as `inference_busy`.
+
+`inference_us` is the duration of the last successful run, not a sum, so read it directly: main_space's last MobileNet run took 2,236,666 µs. A separate offline probe of the pinned model on aibox, 10 runs of `MobileNet::detect` on a 1920x1080 I420 frame, gave **2.19 s per inference**. So one inference occupies the shared model for about two seconds.
+
+That is the design, not a bug. `pipeline.rs` loads **one** MobileNet for the whole box, and `Worker::submit` in `bins/corvette-nvr/src/analysis/live.rs` takes it with `try_lock_owned()`: if the model is already running, the crop is dropped and `inference_busy` is incremented. One model, one inference at a time, for every camera. Across the 240 s window, 755 crops were dropped this way and 94 ran.
+
+The ceiling scales with model instances, not cameras. An offline probe that loads N copies of the model and runs them in parallel on aibox measured: 1 instance 0.45 inferences/s, 2 → 0.89, 4 → 1.73, 8 → 3.04, 12 → 3.90. Twelve cores give about 4 detections per second for the whole box. Frigate's configured 5 fps on nine cameras is 45 detections per second, and the Coral TPU sustains it at 130 % CPU on services1.
+
+**That is the real gap between corvette and Frigate here, and it is not decode.** Decode on the iGPU is nearly free. Detection throughput is the wall: the shared single CPU MobileNet caps the box at a fraction of a detection per second, and adding cameras only adds contention.
 
 Segment integrity: every segment probed with `ffprobe` is a valid H264 file at the camera's native resolution (main_space: 3840x2160, 12.08 s). Segments overlap by 1 s at the boundary, which is why the coverage sums above come out just under 100 % rather than over it. The first 72 minutes were broken by the two activation failures above: the recorder was not running, so nothing was recorded.
 
@@ -94,6 +101,6 @@ Decode and inference numbers need a second instance in a scratch directory with 
 
 ## What still has to be measured before any replacement claim
 
-1. **Detection throughput.** Frigate's Coral answers in tens of milliseconds; corvette's CPU MobileNet took ~320 ms per run here. Nine cameras at 5 fps on one CPU is the number that decides whether corvette can replace Frigate, and it is not yet measured on the box with the GPU that matters.
+1. **Detection throughput.** Measured: corvette's shared CPU MobileNet on aibox answers about one detection every 2.2 s, and twelve parallel model instances reach about 4 detections/s for the whole box. Frigate's Coral runs 5 fps on nine cameras at 130 % CPU. That is roughly a hundred-fold gap, and it is the number that decides whether corvette can replace Frigate. Closing it needs an ONNX Runtime / OpenVINO / NPU backend (upstream #52 and #56) or a pool of model instances, not more cameras.
 2. **Detection events.** Nothing writes `object_timeline`. Until the tracker is wired, corvette cannot produce the events Home Assistant and `crates/camera-feed` consume.
 3. **`services1` itself.** The swap, if it happens, happens on the box that holds the NAS mount, the UniFi controller, the MQTT broker and the PBX. The shadow on aibox says nothing about what corvette does beside those.
