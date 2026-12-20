@@ -53,6 +53,10 @@
     # flash-next), moved on request — the module's header is the argument, and the menu
     # half lives in common/llm-plans.nix.
     ./llm-node.nix
+    # Shadow comparison rig: corvette-nvr recording the same cameras Frigate
+    # records on services1. Its header owns the pin, the comparison recipe and
+    # the reason its MQTT publish is left unset.
+    ./corvette-shadow.nix
 
     flakeInputs.sops-nix.nixosModules.sops
   ];
@@ -70,7 +74,11 @@
   # The apps below (frigate-monitor, immich, alexandria) are leaf services that
   # the front door proxies directly.
 
-  services.strata.enable = true;
+  # Operator decision 2026-12-20: strata stays off until it is asked for. The
+  # module stays imported so the dials, the watchdog and the card packing are
+  # one flag away, not a rewrite away.
+  services.strata.enable = false;
+  services.corvette-shadow.enable = true;
 
   # **This box is the fleet's build cache** (`common/build-cache.nix`): every other machine
   # publishes what it builds here and pulls from here before a switch, and the published

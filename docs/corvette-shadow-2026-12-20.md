@@ -1,0 +1,95 @@
+# The corvette shadow on aibox (2026-12-20)
+
+`machines/aibox/corvette-shadow.nix` runs upstream `corvette-nvr` beside Frigate. The point is not to replace Frigate; it is to measure, on the same cameras, what a second recorder costs and what it can see. This doc holds the numbers. The module header holds the contract.
+
+## What is running
+
+Seven cameras, the seven Frigate feeds that are on the air. `cam8` is off the air, so it is absent rather than failing. `main_space`, `social_space`, `woodwork`, `workshop`, `workshop_corridor` are Hikvision; `cnc` is OpenIPC on `cam7`; `pi_room` is thingino on `cam5`. Every camera has `roles: [record, detect]`, `decode: true`, `hwaccel: vaapi` and `mobilenet: true`. Detection runs at 5 fps, motion `contour_area: 20`, retention 1 day.
+
+The pin is upstream main `2eb5d10`. Nothing here is forked: the flake fetches `luizbon/corvette-nvr` from GitHub and Crane builds it with its own `Cargo.lock`. It shares nothing with `crates/`.
+
+Two things are deliberately not set:
+
+* **`frigate_mqtt` is unset.** Corvette's compat publish writes the `frigate/events` topic. Published into `mqtt.int` it would be indistinguishable from Frigate's own events for Home Assistant and for `crates/camera-feed`. A comparison needs two event streams, not one.
+* **No object filters.** Upstream `main` has no `objects` key. `cjdell/corvette-nvr` PR #180 adds it. Until it merges, the per-label floors we measured against Frigate cannot be expressed in this config.
+
+## The two startup failures, and what they teach
+
+**One: the model is not in the config's own directory.** Corvette loads `mobilenet.tflite` from the directory holding the YAML it is given (`config_dir` in `bins/corvette-nvr/src/lib.rs`), opens it with `NOFOLLOW` and refuses it unless the sha256 matches the pinned `138a58d0bf37fa48f86669c0978f8b60fdd465942bbd17faf9ff750f75a1c432`. A `writeText` puts the YAML in a store directory with nothing beside it. The unit then logs `Cannot start recording: cannot load pinned mobilenet.tflite`, restarts five times in ten seconds, hits `start-limit-hit`, and the activation exits 4. `/run/current-system` had already become the new generation, `nixos-confirm` never ran, `system-good` stayed on the previous one, and `auto-rollback.timer` rebooted the box. That is AGENTS.md rule 4's worst shape, reached by a service nobody depends on.
+
+**Two: an absolute storage path is refused.** `child()` in `bins/corvette-nvr/src/recording.rs` passes every storage path through `confine_relative_path` (`crates/corvette-security/src/path_guard.rs`), which rejects absolute paths outright. `directory: /var/lib/corvette-shadow/recordings` gives `cannot open recording storage`. The directory is relative to the config file, so the unit installs the config and the model into its `StateDirectory` and `directory: recordings` means `/var/lib/corvette-shadow/recordings`.
+
+**And the small one:** the first copy leaves the store's read-only mode (0444) on the file. A plain `cp` on the next start cannot reopen it, the control process exits 1, and the unit fails. `install -m 0644` writes a fresh file each start.
+
+Read back the rendered unit before trusting any of this: `systemctl cat corvette-shadow`.
+
+## Measured on aibox, 2026-12-20
+
+Steady state, seven cameras:
+
+| | corvette (aibox) | Frigate (services1) |
+| --- | --- | --- |
+| cameras on air | 7 | 9 |
+| CPU, sustained over 120 s | ~108 % of a core | ~130 % (`podman stats`) |
+| RSS | ~0.59 GB | ~5.76 GB |
+| decode | VA-API, radeonsi | go2rtc + QSV |
+| detector | MobileNet SSD, CPU, tract | Coral TPU |
+| recordings | fMP4, ~13 s segments, SQLite index | fMP4, `/mnt/cameras/storage` |
+
+**VA-API does not work on aibox out of the box, and the reason is a loader path, not the GPU.** `hwaccel: vaapi` with nothing else logs `hardware decode unavailable; falling back to software CPU decode codec=H264 stage=Library`. NixOS does not put `libva` or mesa's `radeonsi_drv_video.so` on the system loader path. Naming both in the unit's `LD_LIBRARY_PATH` fixes it, and the log then reads `opened VA-API H264 decoder on "/dev/dri/renderD128"` for all seven cameras. The same seven-camera config, run twice for 120 s each: 212.6 % CPU and 582 MB with CPU decode, 108.2 % CPU and 480 MB with VA-API. **That is why the unit sets `LD_LIBRARY_PATH` explicitly**: without it the rig measures CPU decode and the comparison with Frigate's QSV decode is meaningless. Note `pkgs.libva` is a multi-output package and bare `pkgs.libva` is the `-dev` output, which has no `lib/` directory at all — `pkgs.libva.out` is the one with the `.so`.
+
+Recording volume, from `index.sqlite`:
+
+```
+camera            segments  MB      GB/day
+workshop_corridor   587    3057      27.3
+social_space        634    1634      14.6
+main_space          582    1198      10.7
+workshop            585    1156      10.3
+woodwork            562     836       7.5
+cnc                 245     516       4.6
+pi_room             511     335       3.0
+```
+
+About 78 GB per day for seven cameras. Frigate's own continuous recordings for 2026-12-20 were 133 GB for nine cameras on the NAS. Disk on aibox is 423 GB free, and retention is 1 day, so the shadow is not a disk problem.
+
+A bounded two-camera test at 16:00 UTC, 60 s, `/proc` thread accounting:
+
+| config | fps | MobileNet | CPU |
+| --- | --- | --- | --- |
+| CPU decode only | 1 | off | 0 % |
+| CPU decode only | 5 | off | 39 % |
+| CPU decode + inference | 5 | on | 123 % |
+| VA-API decode + inference | 5 | on | 91 % |
+
+MobileNet inference on the CPU is the part that costs: inference alone adds ~84 % of a core for two cameras. `/sys/class/drm/card0/device/gpu_busy_percent` read 0 during the VA-API run, so the GPU is not saturated; the decode is real but cheap.
+
+Recording coverage, first 72 minutes, from `index.sqlite`:
+
+```
+camera            segments   covered s   span s   gap s
+main_space        190        2467         4316     1849
+social_space      205        2473         4307     1834
+workshop          190        2451         4305     1854
+workshop_corridor 191        2470         4317     1847
+pi_room           183        2450         4313     1863
+cnc               82         1430         4279     2849
+```
+
+The gap in the coverage numbers is the period between the two activation failures and the restarts: the recorder was not running, so nothing was recorded. `cnc` logged three `recording input interrupted` restarts on its own; that camera is the one whose stream is not clean. Every segment probed with `ffprobe` is a valid H264 file at the camera's native resolution (main_space: 3840x2160, 12.08 s).
+
+## What the shadow cannot yet do
+
+`object_timeline` and `custom_events` are both 0, and every `recording_segments` row has `motion_count = 0`. Nothing in the live path writes those columns: `analysis.rs` sets `tracker: None`, and no caller of `append_timeline` exists outside `corvette-api` and the tests. Motion gating and MobileNet inference run (the CPU numbers above prove it), and their counts land in `DecodeStats`, but they never reach the index. Until PR #180 lands and the tracker is wired, the shadow proves ingest, decode, motion gating and recording. It does not prove object detection, and a Frigate replacement claim cannot be made from it.
+
+## Reading it back
+
+```
+systemctl status corvette-shadow
+sudo sqlite3 /var/lib/corvette-shadow/recordings/index.sqlite \
+  'select camera_id, count(*), sum(segment_size_bytes) from recording_segments group by camera_id;'
+systemctl show corvette-shadow -p CPUTime -p MemoryCurrent
+journalctl -u corvette-shadow -t corvette-nvr --since "-1 h"
+```
+
+The unit is a comparison rig, not a service anyone dials. It publishes nothing, serves no HTTP, and has no public port.
