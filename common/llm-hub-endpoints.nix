@@ -3,6 +3,24 @@
 # The rows `llm-hub` renders into `/etc/llm-hub/endpoints.json` (`crates/llm-hub`),
 # one per card on `llm.int.leighhack.org`: what to call the endpoint and where to ask.
 #
+# ## Two rows, 2026-12-20: the probe asks exactly the boxes the menu offers
+#
+# The hub's menu (`common/llm-plans.nix`) is one model on two boxes, so this table has two
+# rows. A card here is not a listing of what exists on the LAN: it is the list of endpoints the
+# prober *asks*, and the outer join in `crates/llm-hub/src/plan.rs` can only report a card it
+# asked. Removing a row therefore removes that box from the page **and** from the menu's
+# unplanned half — which is why a box that is merely not offered still shows up until its row
+# is deleted here.
+#
+# * **aibox is not offered, and is deleted, not parked.** Its Radeon engine still runs and still
+#   answers `strata-aibox.int.leighhack.org` (`machines/aibox/strata.nix`), and the door still
+#   serves that name; the hub simply never asks it. Deciding whether that engine should still
+#   load a ~50 GiB pack at boot is a box question, not a hub one, and it is open in
+#   `docs/follow-ups.md`.
+# * **services4 is gone for good.** The box was retired on 2026-12-19 (powered off, config kept,
+#   `docs/follow-ups.md` "services4 / retirement") and its CPU engine is not coming back, so its
+#   card is deleted rather than left dark on the page.
+#
 # ## Why a table, when the addresses are already in `common/llm-endpoints.nix`
 #
 # That table is *chat failover*: `agentOrder`, the pi/agent vocabulary (`api`, `compat`,
@@ -28,17 +46,12 @@
 # `strataBearer = true`, so the door injects the engine key on the LAN and the hub holds
 # no LLM credential at all (rule 31's other half).
 let
-  hubOrder = [
-    # One card per box, since 2026-12-12. `services2-magnitude` was here too: Magnitude ran a
-    # second engine on the same card under its own name, which is why a card id is not the box
-    # id in `plan.rs` and why `common/llm-plans.nix` has a `card` field at all. The engine is
-    # gone; the field and the join stay, because they are the crate's vocabulary for a box that
-    # answers twice (`docs/llm-hub.md` §11).
-    "services2"
-    "aibox"
-    "services3"
-    "services4"
-  ];
+  # One card per box that the menu names. `services2-magnitude` was here until 2026-12-12:
+  # Magnitude ran a second engine on the same card under its own name, which is why a card id is
+  # not the box id in `plan.rs` and why `common/llm-plans.nix` has a `card` field at all. The
+  # engine is gone; the field and the join stay, because they are the crate's vocabulary for a
+  # box that answers twice (`docs/llm-hub.md` §11).
+  hubOrder = ["services2" "services3"];
 
   endpoints = {
     "services2" = {
@@ -47,24 +60,10 @@ let
       note = "CUDA 13 / sm_86, the tuned engine; `machines/services2/strata.nix`";
     };
 
-    "aibox" = {
-      name = "aibox — Radeon iGPU";
-      baseUrl = "https://strata-aibox.int.leighhack.org/v1";
-      note = "HIP / gfx1030 on 59 GiB of RAM; one card, two packs moved on request (Qwen4 Ultra is the boot pack; the 125B flash-next is the controller-owned one); `machines/aibox/llm-node.nix`";
-    };
-
     "services3" = {
       name = "services3 — GTX 1080 Ti";
       baseUrl = "https://strata-services3.int.leighhack.org/v1";
       note = "CUDA 12.8 / sm_61 (Pascal), the full 180B at 2-bit since 2026-12-10; `machines/services3/strata.nix`";
-    };
-
-    # No card at all, so `name` says what the box has instead — which is the only honest
-    # label for a row whose speed is set by an AVX2-only CPU, not by a GPU tier.
-    "services4" = {
-      name = "services4 — no GPU, CPU only";
-      baseUrl = "https://qwen4.int.leighhack.org/v1";
-      note = "12× Haswell-E, AVX2 only, DDR4-2400; llama.cpp with no layer offloaded (`--n-gpu-layers 0`); `machines/services4/llm-qwen4.nix`";
     };
   };
 in {

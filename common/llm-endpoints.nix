@@ -109,23 +109,13 @@ let
         that now 502s) stays retired rather than repointed.'';
     };
 
-    # The mirror of the hub's `services4` card, at the byte-identical address the hub
-    # guard can check — **and deliberately absent from `agentOrder` above.** That list is
-    # the quality ordering, and this box answers at ~3.8 tok/s from a 1.5625 bpw quant on
-    # 12 AVX2-only threads with no GPU to offload a layer to; nothing a person asks a bot
-    # should land on it while a 3060 and a 1080 Ti are answering. It is here so the two
-    # tables cannot drift about the address, which is the file header's stated invariant.
-    "llama-services4" = {
-      name = "llama.cpp (services4, no GPU — CPU-only, slowest)";
-      shortName = "services4 (CPU only)";
-      baseUrl = "https://qwen4.int.leighhack.org/v1";
-      note = ''
-        `machines/services4/llm-qwen4.nix`, door row `qwen4.int.leighhack.org`
-        (`strataBearer`, like the other inference names). Not in `agentOrder`: no usable
-        GPU (`--n-gpu-layers 0`), so a 3.8B-active MoE of ~56B total params decodes on
-        AVX2-only Haswell-E at ~3.8 tok/s — the row exists so the hub's address and this
-        one cannot drift, not to serve a chat turn.'';
-    };
+    # services4's CPU engine has no row here as of 2026-12-20. It used to exist for one reason
+    # — `common/llm-hub-endpoints.nix` had a `services4` card, and a mirrored address is a pair
+    # a guard can compare — and the hub deleted that card for good when the menu came down to
+    # one model on two boxes (`docs/llm-hub.md` §8). Dead config is deleted, not parked (AGENTS.md
+    # rule 23): nothing dials `qwen4.int` from this table, `agentOrder` never included it, and the
+    # door's `qwen4.int` row and the `int-dns.nix` label stay for the box's own retirement record
+    # in `machines/services4/README.md`.
 
     "strata-zen3" = {
       name = "Strata (zen3, R9700 — off-network, faster, bigger context)";

@@ -16,8 +16,8 @@
 #     indistinguishable from an engine that is down — a card with no answer either way.
 #     `docs/router-and-dns.md` owns why the table, not a hosts file, is the fact.
 #   * **a row the door does not serve at all.** A name in the DNS table and not in the
-#     door table resolves and then answers nothing. Note what this is *not*: the three
-#     Strata rows are `direct` door rows (`upstream = "http://<engine box>:8080"`), not
+#     door table resolves and then answers nothing. Note what this is *not*: the two Strata
+#     rows the hub asks are `direct` door rows (`upstream = "http://<engine box>:8080"`), not
 #     `origin` ones, and that is right — the row describes where the **door** sends the
 #     request, not where the hub runs. The hub's own name, `llm.int`, is the one that must
 #     be an origin row, and `machines/services1/int-dns.nix` already asserts that side

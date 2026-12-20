@@ -355,12 +355,13 @@ pub fn unplanned(plans: &[Combo], cards: &[Card]) -> Vec<(String, String)> {
 /// ## Why `/props` stays refused, and is not answered per model either
 ///
 /// `/props` describes **one loaded model** — `model_alias` names which, and
-/// `default_generation_settings.n_ctx` is that one's window. This endpoint serves four
-/// rows over three cards with three windows and at most one resident, so one body cannot
-/// carry the menu, and the reader's one-direction rule (`apply_props` fills every row the
-/// list left blank and never overwrites one it filled) would turn that single number into
-/// four claims labelled `/props default_generation_settings.n_ctx` — the one fact §1 exists
-/// to keep apart, collapsed silently, with provenance naming the wrong engine. llama.cpp's
+/// `default_generation_settings.n_ctx` is that one's window. This endpoint serves the menu's
+/// rows over several boxes with several windows and at most one resident on any one card, so
+/// one body cannot carry the menu, and the reader's one-direction rule (`apply_props` fills
+/// every row the list left blank and never overwrites one it filled) would turn that single
+/// number into a claim for every row labelled `/props default_generation_settings.n_ctx` — the
+/// one fact §1 exists to keep apart, collapsed silently, with provenance naming the wrong
+/// engine. llama.cpp's
 /// own router server meets the same point the same way: it puts the per-model numbers in
 /// the list and refuses a GET that names no model. A refusal here is therefore the honest
 /// answer, and its body says where the numbers are rather than pretending the route is

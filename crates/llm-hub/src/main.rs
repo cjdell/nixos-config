@@ -337,9 +337,9 @@ fn handle(route: &str, state_path: &str, router: Option<&Router>) -> common_web:
         // here holds a credential, so a client reading this line needs no login.
         "/health" => common_web::Reply::json(200, "{\"status\":\"ok\",\"api_key\":false}"),
         // `/props` is refused, in both forms, rather than answered. See `plan.rs`'s header for
-        // why: that endpoint states **one loaded model's** settings, and this socket answers
-        // four menu rows over three cards with three context windows, of which at most one is
-        // resident — answering it would put one number on four rows and label them with a
+        // why: that endpoint states **one loaded model's** settings, and this socket answers the
+        // menu's rows over several cards with different context windows, of which at most one is
+        // resident — answering it would put one number on every row and label them with a
         // source line for a request that never ran, which is the one fact §1 exists to keep
         // apart. The body says where the numbers actually are rather than presenting the route
         // as missing, because a client that reads a bare 404 falls back to a documented default
