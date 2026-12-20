@@ -12,6 +12,29 @@
   `scripts/deploy-meter-relay.sh` (rebuild the `crates/meter-relay-rs` crate on
   grafton-router, confirm, verify — see that section).
   Do not paste HA tokens/curls inline in agent sessions — call the script.
+- **Back external claims with a web search before asserting them.** Whenever a
+  reply states what an upstream project *supports*, what a model *fits in*, or
+  what a piece of hardware *can't do*, search the upstream README, release
+  notes and issue tracker plus recent first-person benchmarks **before**
+  saying it — local `docs/` and model memory are snapshots, and upstreams ship
+  the missing feature next week. Label every number **measured** (who, on what,
+  which version) vs **estimated** ("will it run" calculator sites are always
+  estimates), and name the source inline.
+  The 2026-12-20 Strata-on-the-2060 exchange is the case study: an
+  "all routed experts in VRAM is the design point → laughable on 6 GiB"
+  answer was *wrong in kind* — the engine's published floor is
+  **12 GB VRAM + 32 GB RAM** (officially measured on an RTX 5070 12GB:
+  94 tok/s Q2_0, ~53 tok/s IQ3_S) with a documented tier of VRAM-hot experts
+  + a full pinned-RAM expert pool (CPU computes misses in parallel with the
+  GPU, n-gram table on SSD), and a community run hit 25 tok/s on a 1080 11GB.
+  The defensible claim was narrower and *local*: this box's 5.75 GiB usable
+  VRAM sits ~6 GiB below that published floor (its 32 GiB RAM is exactly at
+  the minimum), so the single-card lane stays out of reach — while the same
+  search surfaced the actual sub-12 GB path (multi-PC split-layer pooling,
+  e.g. `fragtion/StrataPool` running a 5060 **8 GB** laptop in a pool).
+  Searching first converts "impossible" into "below the published floor,
+  here's the supported route" — which is the difference between a wrong
+  dismissal and an actionable answer.
 - **Set timeouts on everything that talks to the network** (`timeout N cmd`);
   bare `ssh`/`curl`/`ping` to a flaky or dead host will stall the session.
   Never `pgrep -f`/`pkill -f` with a pattern that matches your own shell's
