@@ -230,9 +230,27 @@ in
       default = "14:00";
       example = "14:00";
       description = ''
-        Local time folding resumes (fah-client is started — unless a
-        `llama-server.service` GPU lease is active, in which case folding is
-        left down rather than stealing the card back). Exclusive.
+        Local time folding resumes (fah-client is started — unless one of
+        {option}`services.folding-at-home-native.leaseGuardUnits` is active,
+        in which case folding is left down rather than stealing the card
+        back). Exclusive.
+      '';
+    };
+
+    leaseGuardUnits = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ "llama-server.service" ];
+      example = [ "llama-qwen4.service" ];
+      description = ''
+        Units whose `active` state means another tenant holds the GPU lease
+        (`gpu-mode llm`): at the {option}`pauseEnd` edge the window leaves
+        fah-client stopped rather than starting it beside a live model.
+        The unit name is host-specific — the default is the `llama-server`
+        lease unit, so a host whose LLM service is named differently (e.g.
+        kabylakeitx-nixos' `llama-qwen4.service`) must set it here, or the
+        timer starts folding mid-lease (proven 2026-12-19/20 on
+        kabylakeitx-nixos: the 14:00 edge double-booked the RTX 2060 with
+        llama-qwen4).
       '';
     };
   };
@@ -421,10 +439,24 @@ in
                 || echo "fah-pause did not confirm; stopping anyway" >&2
             fi
             systemctl stop fah-client.service
-          elif systemctl is-active --quiet llama-server.service; then
-            echo "fah-client left stopped: llama-server.service (gpu-mode llm) is active"
           else
-            systemctl start fah-client.service
+            # Lease guard: an active lease unit means gpu-mode llm owns the
+            # card, so leave fah-client stopped rather than start it beside
+            # a live model. Which unit spells "lease live" is host-specific
+            # (cfg.leaseGuardUnits — llama-server.service is only zen3's
+            # name, and a missing unit simply reads inactive).
+            lease=""
+            for unit in ${lib.escapeShellArgs cfg.leaseGuardUnits}; do
+              if $systemctl is-active --quiet "$unit"; then
+                lease="$unit"
+                break
+              fi
+            done
+            if [ -n "$lease" ]; then
+              echo "fah-client left stopped: $lease (gpu-mode llm) is active"
+            else
+              systemctl start fah-client.service
+            fi
           fi
         '';
       };

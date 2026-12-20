@@ -42,9 +42,14 @@
   # wantedBy=multi-user.target — correct for the pure heaters, but here it
   # means every `nixos-rebuild switch` re-starts fah-client mid-lease (proven
   # live 2026-12-17: a switch started it beside a loading llama-qwen4 and the
-  # FAH core grabbed 5314 MiB of the ~5751 usable). The shared pause-window
-  # guard cannot help: it checks `llama-server.service` (zen3's unit name),
-  # which does not exist here. Drop wantedBy so only `gpu-mode fah` starts it.
+  # FAH core grabbed 5314 MiB of the ~5751 usable). Drop wantedBy so only
+  # `gpu-mode fah` starts it — and name this host's LLM unit to the shared
+  # pause-window guard, whose default `llama-server.service` (zen3's name)
+  # does not exist here: the 14:00 `pauseEnd` edge started fah-client beside
+  # a live llama-qwen4 twice (2026-12-19 14:00:01, 2026-12-20 14:00:05), and
+  # opencode's wake short-circuits on the lane's `/health` still answering,
+  # so nothing re-asserted the lease and the RTX 2060 ran both tenants.
+  services.folding-at-home-native.leaseGuardUnits = [ "llama-qwen4.service" ];
   systemd.services.fah-client.wantedBy = lib.mkForce [ ];
   systemd.sleep.settings.Sleep = {
     AllowSuspend = "yes";
