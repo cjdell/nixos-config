@@ -64,19 +64,41 @@ A bounded two-camera test at 16:00 UTC, 60 s, `/proc` thread accounting:
 
 MobileNet inference on the CPU is the part that costs: inference alone adds ~84 % of a core for two cameras. `/sys/class/drm/card0/device/gpu_busy_percent` read 0 during the VA-API run, so the GPU is not saturated; the decode is real but cheap.
 
-Recording coverage, first 72 minutes, from `index.sqlite`:
+### The decode and inference numbers, read from corvette itself
+
+`serve` binds a loopback HTTPS API only when the config has an `https` section. Put a self-signed chain and key under the config directory, run `init-admin`, log in and read `/api/stats`. One 160 s run over all seven cameras, from aibox:
 
 ```
-camera            segments   covered s   span s   gap s
-main_space        190        2467         4316     1849
-social_space      205        2473         4307     1834
-workshop          190        2451         4305     1854
-workshop_corridor 191        2470         4317     1847
-pi_room           183        2450         4313     1863
-cnc               82         1430         4279     2849
+camera            decoded frames   decode_dropped   fallback   inference runs   detections
+main_space              512                0          no                7            6
+workshop                513                0          no                5            5
+workshop_corridor      1245                3          no                8            4
+social_space             25                0          no                0            0
+woodwork                 10                0          no                0            0
 ```
 
-The gap in the coverage numbers is the period between the two activation failures and the restarts: the recorder was not running, so nothing was recorded. `cnc` logged three `recording input interrupted` restarts on its own; that camera is the one whose stream is not clean. Every segment probed with `ffprobe` is a valid H264 file at the camera's native resolution (main_space: 3840x2160, 12.08 s).
+Totals: 61 inference runs in 160 s, 41 detections, **~320 ms per inference**. `decode_dropped` was 0 on every camera except `workshop_corridor` (3), so decode keeps up; inference is the limit, and it only runs on motion samples. `eco_keyframe_idle` is on by default, so a quiet camera decodes only keyframes: `camera_fps` reported 10 Hz for main_space and 25 Hz for workshop_corridor because those had motion.
+
+A Coral TPU runs the same class of model in tens of milliseconds. **The CPU MobileNet in corvette is roughly an order of magnitude slower per frame than Frigate's Coral**, and that is the real gap to close before corvette can carry nine cameras on one box.
+
+Segment integrity: every segment probed with `ffprobe` is a valid H264 file at the camera's native resolution (main_space: 3840x2160, 12.08 s). Coverage of the first 72 minutes was broken by the two activation failures below — the recorder was not running, so nothing was recorded.
+
+### The same hour, both recorders
+
+Hour 17:00–18:00 on 2026-12-20, seven cameras, from Frigate's own directories on the NAS and corvette's index:
+
+| camera | corvette MB/h | Frigate MB/h | corvette seconds covered | Frigate segments |
+| --- | --- | --- | --- | --- |
+| workshop_corridor | 1106 | 1300 | 3213 | 360 |
+| social_space | 716 | 845 | 3228 | 359 |
+| main_space | 508 | 623 | 3212 | 361 |
+| workshop | 404 | 501 | 3214 | 360 |
+| cnc | 280 | 483 | 2023 | 197 |
+| woodwork | 291 | 372 | 3202 | 360 |
+| pi_room | 133 | 156 | 2773 | 175 |
+| **total** | **3438** | **4280** | | |
+
+Frigate's segments are 10 s, corvette's are ~13 s. Both cover the hour on the wired cameras. Frigate writes ~25 % more bytes per hour for the same streams. `cnc` and `pi_room` are the two unstable feeds for **both** systems: Frigate's watchdog logged 2612 `pi_room` and 110 `cnc` ffmpeg crashes in the same six hours, corvette logged 93 and 85 stalls.
 
 ## What the shadow cannot yet do
 
@@ -89,7 +111,15 @@ systemctl status corvette-shadow
 sudo sqlite3 /var/lib/corvette-shadow/recordings/index.sqlite \
   'select camera_id, count(*), sum(segment_size_bytes) from recording_segments group by camera_id;'
 systemctl show corvette-shadow -p CPUTime -p MemoryCurrent
-journalctl -u corvette-shadow -t corvette-nvr --since "-1 h"
+journalctl -u corvette-shadow --since "-1 h" | grep -cE 'status=Stalled|worker failed'
 ```
 
 The unit is a comparison rig, not a service anyone dials. It publishes nothing, serves no HTTP, and has no public port.
+
+Decode and inference numbers need a second instance in a scratch directory with an `https` block (`port: 8971`, `certificate: tls/chain.pem`, `private_key: tls/key.pem`, both regular files under the config directory) and an `init-admin` password. Then `curl -sk -c cookie -X POST https://127.0.0.1:8971/api/login` and `curl -sk -b cookie https://127.0.0.1:8971/api/stats` return `decode_dropped`, `decode_fallback`, `inference_runs` and `inference_us` per camera. The deployed shadow has no `https` section, so it exposes no API.
+
+## What still has to be measured before any replacement claim
+
+1. **Detection throughput.** Frigate's Coral answers in tens of milliseconds; corvette's CPU MobileNet took ~320 ms per run here. Nine cameras at 5 fps on one CPU is the number that decides whether corvette can replace Frigate, and it is not yet measured on the box with the GPU that matters.
+2. **Detection events.** Nothing writes `object_timeline`. Until the tracker is wired, corvette cannot produce the events Home Assistant and `crates/camera-feed` consume.
+3. **`services1` itself.** The swap, if it happens, happens on the box that holds the NAS mount, the UniFi controller, the MQTT broker and the PBX. The shadow on aibox says nothing about what corvette does beside those.

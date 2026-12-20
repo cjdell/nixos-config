@@ -8,7 +8,7 @@
 # Frigate importer) lands upstream: until then the schema has no `objects` key
 # and the live pipeline builds no tracker (`tracker: None` in
 # `bins/corvette-nvr/src/analysis.rs`), so the filters we wrote are inert in
-# the shadow. This rig measures ingest, motion, CPU decode and recording only.
+# the shadow. This rig measures ingest, motion, decode and recording only.
 #
 # Deliberately unset: `frigate_mqtt` compat publish. corvette's publish-only
 # mode speaks the `frigate/events` topic; publishing it into `mqtt.int` would
@@ -25,13 +25,16 @@
 # ingest against it was proven from this box on 2026-12-20, so it runs with the
 # vendor default creds inline.
 #
-# Decode is VA-API on this box's Radeon 660M/680M iGPU. NixOS does not put libva or
-# the radeonsi VA-API driver on the system loader path, so the unit names them in
-# `LD_LIBRARY_PATH`. Measured 2026-12-20: without that line corvette logs
+# Decode is VA-API on this box's Radeon 660M/680M iGPU. NixOS puts neither libva
+# nor mesa's radeonsi VA-API driver on the system loader path, so the unit names
+# them in `LD_LIBRARY_PATH`. Measured 2026-12-20: without that line corvette logs
 # `hardware decode unavailable; falling back to software CPU decode codec=H264
-# stage=Library`; with it it logs `opened VA-API H264 decoder on
-# "/dev/dri/renderD128"`, and two cameras at 5 fps cost 8 % of a core instead of 47 %.
-# Retention is 1 day: a shadow needs a rolling window, not an archive.
+# stage=Library` and the seven cameras cost 213 % of a core; with it it logs
+# `opened VA-API H264 decoder on "/dev/dri/renderD128"` and the same seven cost
+# 108 %. Of that, ~320 ms per MobileNet inference run is the ceiling, not decode.
+# The numbers, the segment volumes and the read-back commands are in
+# `docs/corvette-shadow-2026-12-20.md`. Retention is 1 day: a shadow needs a
+# rolling window, not an archive.
 #
 # How to compare the two systems after a run (read-only):
 #   Frigate:  ssh services1 'sudo podman stats frigate' and the event-DB copy
