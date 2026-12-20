@@ -16,9 +16,8 @@
 # for `crates/camera-feed` (`docs/camera-slack-feed.md`). The comparison needs
 # two separate event streams, not one merged one.
 #
-# Cameras: the seven Frigate feeds that are on the air. cam8 is off the air, so
-# it is absent here rather than failing. The Hikvisions and the OpenIPC units
-# share the Basic-auth password that sops renders to
+# Cameras: the eight Frigate feeds that are on the air. The Hikvisions and the
+# OpenIPC unit share the Basic-auth password that sops renders to
 # `/run/secrets/CORVETTE_RTSP_PASSWORD`; the `${...}` placeholder below stays
 # unexpanded in the file and corvette resolves it at startup (AGENTS.md rule
 # 13). cam5 (`pi_room`) gates RTSP with thingino's qop-less Digest; native
@@ -29,9 +28,9 @@
 # nor mesa's radeonsi VA-API driver on the system loader path, so the unit names
 # them in `LD_LIBRARY_PATH`. Measured 2026-12-20: without that line corvette logs
 # `hardware decode unavailable; falling back to software CPU decode codec=H264
-# stage=Library` and the seven cameras cost 213 % of a core; with it it logs
-# `opened VA-API H264 decoder on "/dev/dri/renderD128"` and the same seven cost
-# 108 %. Of that, ~320 ms per MobileNet inference run is the ceiling, not decode.
+# stage=Library` and the cameras cost 213 % of a core; with it it logs
+# `opened VA-API H264 decoder on "/dev/dri/renderD128"` and the same set costs
+# 116 %. Of that, ~320 ms per MobileNet inference run is the ceiling, not decode.
 # The numbers, the segment volumes and the read-back commands are in
 # `docs/corvette-shadow-2026-12-20.md`. Retention is 1 day: a shadow needs a
 # rolling window, not an archive.
@@ -39,10 +38,13 @@
 # How to compare the two systems after a run (read-only):
 #   Frigate:  ssh services1 'sudo podman stats frigate' and the event-DB copy
 #             recipe in docs/frigate-false-positives-2026-11-12.md §9.
-#   corvette: sudo sqlite3 /var/lib/corvette-shadow/recordings/index.sqlite \
-#             'select camera, count(*) from recording_segments group by camera;' \
-#             'select camera, count(*) from object_timeline group by camera;'
-#   CPU/RAM:  systemctl show corvette-shadow -p CPUTime -p MemoryCurrent
+#   corvette: there is no sqlite3 on this box; python3 has sqlite3 in its
+#             standard library:
+#               sudo python3 -c "import sqlite3; d=sqlite3.connect('/var/lib/corvette-shadow/recordings/index.sqlite'); print(d.execute('select camera_id,count(*),sum(segment_size_bytes) from recording_segments group by camera_id').fetchall())"
+#   CPU/RAM:  systemd's cgroup is the honest number, because the process is
+#             multithreaded: read usage_usec from
+#             /sys/fs/cgroup/system.slice/corvette-shadow.service/cpu.stat twice
+#             a minute apart and divide.
 {
   config,
   lib,
@@ -132,6 +134,12 @@
         motion: {contour_area: 20}
       cnc:
         streams: [{url: "rtsp://root:''${CORVETTE_RTSP_PASSWORD}@cam7.int.leighhack.org:554/stream=0", roles: [record, detect]}]
+        decode: true
+        hwaccel: vaapi
+        mobilenet: true
+        motion: {contour_area: 20}
+      cam8:
+        streams: [{url: "rtsp://thingino:thingino@cam8.int.leighhack.org:554/ch0", roles: [record, detect]}]
         decode: true
         hwaccel: vaapi
         mobilenet: true

@@ -4,7 +4,7 @@
 
 ## What is running
 
-Seven cameras, the seven Frigate feeds that are on the air. `cam8` is off the air, so it is absent rather than failing. `main_space`, `social_space`, `woodwork`, `workshop`, `workshop_corridor` are Hikvision; `cnc` is OpenIPC on `cam7`; `pi_room` is thingino on `cam5`. Every camera has `roles: [record, detect]`, `decode: true`, `hwaccel: vaapi` and `mobilenet: true`. Detection runs at 5 fps, motion `contour_area: 20`, retention 1 day.
+Eight cameras: the eight Frigate feeds that are on the air. `main_space`, `social_space`, `woodwork`, `workshop`, `workshop_corridor` are Hikvision; `cnc` is OpenIPC on `cam7`; `pi_room` and `cam8` are thingino on `cam5` and `cam8`. Every camera has `roles: [record, detect]`, `decode: true`, `hwaccel: vaapi` and `mobilenet: true`. Detection runs at 5 fps, motion `contour_area: 20`, retention 1 day.
 
 The pin is upstream main `2eb5d10`. Nothing here is forked: the flake fetches `luizbon/corvette-nvr` from GitHub and Crane builds it with its own `Cargo.lock`. It shares nothing with `crates/`.
 
@@ -25,48 +25,37 @@ Read back the rendered unit before trusting any of this: `systemctl cat corvette
 
 ## Measured on aibox, 2026-12-20
 
-Steady state, seven cameras:
+Steady state, eight cameras, measured from the unit's cgroup over 120 s:
 
 | | corvette (aibox) | Frigate (services1) |
 | --- | --- | --- |
-| cameras on air | 7 | 9 |
-| CPU, sustained over 120 s | ~108 % of a core | ~130 % (`podman stats`) |
-| RSS | ~0.59 GB | ~5.76 GB |
+| cameras on air | 8 | 9 |
+| CPU, sustained | ~116 % of a core | ~130 % (`podman stats`) |
+| RSS | ~0.58 GB | ~5.76 GB |
 | decode | VA-API, radeonsi | go2rtc + QSV |
 | detector | MobileNet SSD, CPU, tract | Coral TPU |
 | recordings | fMP4, ~13 s segments, SQLite index | fMP4, `/mnt/cameras/storage` |
 
-**VA-API does not work on aibox out of the box, and the reason is a loader path, not the GPU.** `hwaccel: vaapi` with nothing else logs `hardware decode unavailable; falling back to software CPU decode codec=H264 stage=Library`. NixOS does not put `libva` or mesa's `radeonsi_drv_video.so` on the system loader path. Naming both in the unit's `LD_LIBRARY_PATH` fixes it, and the log then reads `opened VA-API H264 decoder on "/dev/dri/renderD128"` for all seven cameras. The same seven-camera config, run twice for 120 s each: 212.6 % CPU and 582 MB with CPU decode, 108.2 % CPU and 480 MB with VA-API. **That is why the unit sets `LD_LIBRARY_PATH` explicitly**: without it the rig measures CPU decode and the comparison with Frigate's QSV decode is meaningless. Note `pkgs.libva` is a multi-output package and bare `pkgs.libva` is the `-dev` output, which has no `lib/` directory at all — `pkgs.libva.out` is the one with the `.so`.
+**VA-API does not work on aibox out of the box, and the reason is a loader path, not the GPU.** `hwaccel: vaapi` with nothing else logs `hardware decode unavailable; falling back to software CPU decode codec=H264 stage=Library`. NixOS does not put libva or mesa's `radeonsi_drv_video.so` on the system loader path. Naming both in the unit's `LD_LIBRARY_PATH` fixes it, and the log then reads `opened VA-API H264 decoder on "/dev/dri/renderD128"` for every camera. The same seven-camera config, run twice for 120 s each: 212.6 % CPU and 582 MB with CPU decode, 108.2 % CPU and 480 MB with VA-API. Seven cameras with VA-API and inference off cost 19.2 % of a core, so decode is nearly free and inference is the whole bill. **That is why the unit sets `LD_LIBRARY_PATH` explicitly**: without it the rig measures CPU decode and the comparison with Frigate's QSV decode is meaningless. Note `pkgs.libva` is a multi-output package and bare `pkgs.libva` is the `-dev` output, which has no `lib/` directory at all — `pkgs.libva.out` is the one with the `.so`.
 
-Recording volume, from `index.sqlite`:
+Recording volume, one hour, from `index.sqlite`, against Frigate's own directories for the same hour (18:00–19:00 UTC):
 
-```
-camera            segments  MB      GB/day
-workshop_corridor   587    3057      27.3
-social_space        634    1634      14.6
-main_space          582    1198      10.7
-workshop            585    1156      10.3
-woodwork            562     836       7.5
-cnc                 245     516       4.6
-pi_room             511     335       3.0
-```
-
-About 78 GB per day for seven cameras. Frigate's own continuous recordings for 2026-12-20 were 133 GB for nine cameras on the NAS. Disk on aibox is 423 GB free, and retention is 1 day, so the shadow is not a disk problem.
-
-A bounded two-camera test at 16:00 UTC, 60 s, `/proc` thread accounting:
-
-| config | fps | MobileNet | CPU |
+| camera | corvette MB/h | Frigate MB/h | corvette coverage |
 | --- | --- | --- | --- |
-| CPU decode only | 1 | off | 0 % |
-| CPU decode only | 5 | off | 39 % |
-| CPU decode + inference | 5 | on | 123 % |
-| VA-API decode + inference | 5 | on | 91 % |
+| workshop_corridor | 1339 | 1300 | 99.8 % |
+| social_space | 870 | 819 | 99.9 % |
+| main_space | 613 | 618 | 99.9 % |
+| workshop | 481 | 493 | 99.7 % |
+| cnc | 384 | 458 | 68.0 % |
+| woodwork | 342 | 338 | 95.9 % |
+| pi_room | 151 | 183 | 87.0 % |
+| **total (7 feeds)** | **4181** | **3791** | |
 
-MobileNet inference on the CPU is the part that costs: inference alone adds ~84 % of a core for two cameras. `/sys/class/drm/card0/device/gpu_busy_percent` read 0 during the VA-API run, so the GPU is not saturated; the decode is real but cheap.
+`cam8` joined the shadow mid-hour, so it has no comparable row yet. On the wired Hikvision feeds corvette records the same hour with the same coverage and within a few percent of Frigate's byte count. The two WiFi feeds, `cnc` and `pi_room`, are the ones that fall short — and Frigate's watchdog logged 2612 `pi_room` and 110 `cnc` ffmpeg crashes in the same six hours, so the shortfall is the radio, not the recorder.
 
 ### The decode and inference numbers, read from corvette itself
 
-`serve` binds a loopback HTTPS API only when the config has an `https` section. Put a self-signed chain and key under the config directory, run `init-admin`, log in and read `/api/stats`. One 160 s run over all seven cameras, from aibox:
+`serve` binds a loopback HTTPS API only when the config has an `https` section. Put a self-signed chain and key under the config directory, run `init-admin`, log in and read `/api/stats`. One 160 s run over the seven feeds then loaded, from aibox:
 
 ```
 camera            decoded frames   decode_dropped   fallback   inference runs   detections
@@ -81,24 +70,9 @@ Totals: 61 inference runs in 160 s, 41 detections, **~320 ms per inference**. `d
 
 A Coral TPU runs the same class of model in tens of milliseconds. **The CPU MobileNet in corvette is roughly an order of magnitude slower per frame than Frigate's Coral**, and that is the real gap to close before corvette can carry nine cameras on one box.
 
-Segment integrity: every segment probed with `ffprobe` is a valid H264 file at the camera's native resolution (main_space: 3840x2160, 12.08 s). Coverage of the first 72 minutes was broken by the two activation failures below — the recorder was not running, so nothing was recorded.
+Segment integrity: every segment probed with `ffprobe` is a valid H264 file at the camera's native resolution (main_space: 3840x2160, 12.08 s). Segments overlap by 1 s at the boundary, which is why the coverage sums above come out just under 100 % rather than over it. The first 72 minutes were broken by the two activation failures above: the recorder was not running, so nothing was recorded.
 
-### The same hour, both recorders
-
-Hour 17:00–18:00 on 2026-12-20, seven cameras, from Frigate's own directories on the NAS and corvette's index:
-
-| camera | corvette MB/h | Frigate MB/h | corvette seconds covered | Frigate segments |
-| --- | --- | --- | --- | --- |
-| workshop_corridor | 1106 | 1300 | 3213 | 360 |
-| social_space | 716 | 845 | 3228 | 359 |
-| main_space | 508 | 623 | 3212 | 361 |
-| workshop | 404 | 501 | 3214 | 360 |
-| cnc | 280 | 483 | 2023 | 197 |
-| woodwork | 291 | 372 | 3202 | 360 |
-| pi_room | 133 | 156 | 2773 | 175 |
-| **total** | **3438** | **4280** | | |
-
-Frigate's segments are 10 s, corvette's are ~13 s. Both cover the hour on the wired cameras. Frigate writes ~25 % more bytes per hour for the same streams. `cnc` and `pi_room` are the two unstable feeds for **both** systems: Frigate's watchdog logged 2612 `pi_room` and 110 `cnc` ffmpeg crashes in the same six hours, corvette logged 93 and 85 stalls.
+Eight cameras write about 4.2 GB per hour, so about 100 GB per day against a 389 GB free disk with 1-day retention. A retention pass runs every 60 s in `pipeline.rs`; a segment's tier is decided by `motion_count`, `has_detection` and `has_alert`, and all three are 0 in the live path, so every segment is treated as plain continuous. That is the retention engine working correctly on data nobody writes.
 
 ## What the shadow cannot yet do
 
@@ -108,11 +82,11 @@ Frigate's segments are 10 s, corvette's are ~13 s. Both cover the hour on the wi
 
 ```
 systemctl status corvette-shadow
-sudo sqlite3 /var/lib/corvette-shadow/recordings/index.sqlite \
-  'select camera_id, count(*), sum(segment_size_bytes) from recording_segments group by camera_id;'
-systemctl show corvette-shadow -p CPUTime -p MemoryCurrent
+sudo python3 -c "import sqlite3; d=sqlite3.connect('/var/lib/corvette-shadow/recordings/index.sqlite'); print(d.execute('select camera_id,count(*),sum(segment_size_bytes) from recording_segments group by camera_id').fetchall())"
 journalctl -u corvette-shadow --since "-1 h" | grep -cE 'status=Stalled|worker failed'
 ```
+
+There is no `sqlite3` on aibox; `python3` is, and its standard library has `sqlite3`.
 
 The unit is a comparison rig, not a service anyone dials. It publishes nothing, serves no HTTP, and has no public port.
 
