@@ -120,6 +120,28 @@
                 annotations.description = "Only {{ $value | humanize }}% free on {{ $labels.mountpoint }}";
               }
               {
+                # The drive's own write-life figure, not a byte count. `percentage_used` is
+                # what the device says about itself; the SMART total-write counter cannot be
+                # turned into arithmetic (`docs/ssd-write-endurance.md`), so this rule reads
+                # the indicator and not the tally. Nothing in the fleet is near 80 on 2026-12-20:
+                # services3 is the highest at 56.
+                alert = "DriveWearHigh";
+                expr = "smartctl_device_percentage_used > 80";
+                for = "1h";
+                labels.severity = "warning";
+                annotations.summary = "Drive {{ $labels.device }} on {{ $labels.instance }} has used {{ $value }}% of its rated write life";
+              }
+              {
+                # The other vendor's shape of the same fact: the Micron in `gw` reports no
+                # `percentage_used`, only `Media_Wearout_Indicator`, counting down from 100.
+                # Both rules exist because no single series covers the fleet.
+                alert = "DriveWearIndicatorLow";
+                expr = "smartctl_device_attribute{attribute_name=\"Media_Wearout_Indicator\", attribute_value_type=\"value\"} < 20";
+                for = "1h";
+                labels.severity = "warning";
+                annotations.summary = "Drive {{ $labels.device }} on {{ $labels.instance }} reports {{ $value }} of 100 wear indicator left";
+              }
+              {
                 alert = "HighLoad";
                 expr = "node_load5 > (count by (instance) (node_cpu_seconds_total{mode=\"idle\"}) * ${builtins.toString HEALTH.loadFactor})";
                 for = "10m";

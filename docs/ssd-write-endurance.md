@@ -1,101 +1,101 @@
-# How much a box writes, what its drive reports, and what the flake does about it
+# Write endurance, log volume, and the router's boot partition
 
-This file owns the measurement and the decisions that come out of it. Read it before changing a log level, a journald setting, a boot-loader option, or an exporter. The numbers are `gw`'s, taken on 2026-12-20, and the fleet table is read off each box's own `smartctl_exporter` on the same day.
+Router SSDs in this network get no attention until one fails. The router is the machine that cannot be down, so its drive is the one worth measuring. This file is the measurement and the changes that came out of it, not a general theory of SSDs.
 
-## How the write rate is measured, and what it says
+Measured on `gw` on 2026-12-20. Re-verify with the commands at the bottom.
 
-`/proc/diskstats` counts writes at the block layer. The tenth field on the `sda2` line is the cumulative sectors written, and it resets at every boot, so one boot gives one clean window:
+## The measurement, and what it is not
 
-```bash
-uptime                      # how long the counters have been running
-grep ' sda2' /proc/diskstats   # $10 = sectors written since boot
-```
+`/proc/diskstats` counts the sectors the block layer hands to the device. For `sda2` on `gw` on 2026-12-20 that was 13,012,064 sectors — 6.66 GB — across 23 h 26 min of uptime: about 6.8 GB a day. Short windows on the same box read between 0.8 GB/day and 6.8 GB/day, so the cumulative figure is the one to trust and a 30 s sample is not a rate.
 
-`gw` ran 19 h 50 min with 10,621,256 sectors written to `sda2`: 5.44 GB, or **6.6 GB a day**. Short windows agree with the long one (30 s: 1.9 MB, 60 s: 4.7 MB), so the rate is steady rather than a burst.
+That number is **host writes to the device**. It is not NAND wear. Wear is what the drive's own indicator reports: on this Micron `Media_Wearout_Indicator` read 99 of 100 after 1,561 power-on hours, while the block layer had written 6.7 GB in a single day. One point of that indicator costs roughly 420 GB of host writes at that rate. Do not do arithmetic with `Total_LBAs_Written`: on this drive it reads 5488, in a unit smartctl does not state, and it does not reconcile with the block layer. Trust the indicator, not the counter.
 
-The drive does not read that as wear. `smartctl -a /dev/sda` on the router reports `Media_Wearout_Indicator 99` (1 % used) after 1551 power-on hours, 0 reallocated sectors, 0 uncorrectable errors, 255 spare blocks untouched, and a temperature of 32 °C. One point of that indicator costs about 426 GB of host writes. At 6.6 GB a day the indicator runs out in roughly 18 years. **The router's SSD is not being thrashed.**
+The drive is not the problem. The boot partition was.
 
-Do not use `Total_LBAs_Written` for that arithmetic. On this Micron it reads 8,598,386,026 LBAs — 4.4 TB — against 426 GB of host writes counted at the block layer over the same 1551 hours. Vendor counters of this kind count internal rewriting as well, and the disagreement is a factor of twelve. The wear indicator and the block-layer count are the two numbers worth acting on, and they answer different questions: one is the drive's remaining life, the other is what the network actually sends it.
+## What writes, in order
 
-## Where the writes come from
+`gw` has no swap, ext4 with `relatime`, and a weekly `fstrim`. The writes come from logs.
 
-Journal lines are the volume, and `gw`'s journal carries 131,712 lines in 24 hours:
+Ranked by journal lines in 24 h on `gw`, 2026-12-20, before the change:
 
-| unit | lines in 24 h |
-| --- | --- |
+| Service | Journal lines in 24 h |
+| --- | ---: |
 | `gatus` | 65,275 |
 | `headscale-start` | 18,794 |
 | `nginx` | 13,439 |
 | `dnsmasq-dhcp` | 11,051 |
 | `systemd` | 8,566 |
 | `tailscaled` | 5,657 |
+| everything else | 27,640 |
 
-Gatus writes one INFO line for every endpoint it checks, and it checks 46 endpoints once a minute. Half of the router's journal is that one line.
+Total: 131,712 lines, and the journal holds 3.9 GB of them — systemd's own cap, reached in under two days. Stopping `gatus` for ten minutes took the drive's write rate from 41 MB to 32 MB in that window, so journal volume is a real share of the writes, not a rounding error.
 
-The journal on disk is 3.9 GiB across 68 files, against systemd's own cap of about 4 GiB. nginx's access log is a file already: 26 MB since the last rotation, 325 MB for the previous week, so roughly 46 MB a day. Its error log went to stderr, which on NixOS means journald, and every probe of an upstream that does not answer produced one journal line there.
+nginx's access log is a separate stream: 756 KB in a 20 min window, about 54 MB a day, rotated weekly.
 
-The amplification from a log line to a sector is not one to one. Stopping `gatus` for ten minutes took the drive's writes from 41 MB to 32 MB — 22 % of the total, from a service whose text is a few megabytes a day. journald writes through mmap and ext4 rewrites whole blocks, so a line costs far more than its bytes. The mechanism is not measured here; the effect is, and it is large enough that cutting lines is the lever.
+## What changed
 
-## What changed on 2026-12-20, and why
-
-| change | where | effect |
+| Change | Where | Effect |
 | --- | --- | --- |
-| gatus runs at `GATUS_LOG_LEVEL=warn` | `machines/gw/gatus.nix` | removes the 65,275 verdict lines a day. The alert, the board and every gatus warning or error stay |
-| nginx writes its error log to `/var/log/nginx/error.log` | `machines/gw/http.nix` | 13,439 journal lines a day become a sequential file in a directory logrotate already owns |
-| headscale logs at `info`, not `debug` | `machines/gw/headscale.nix` | 155 lines a day, and no request line is lost |
-| the boot menu keeps 20 generations | `common/base.nix` | bounds `/boot/loader/entries` and the kernel/initrd files the loader garbage-collects |
-| `gw` runs the exporters every other box runs | `machines/gw/default.nix`, `machines/gw/firewall.nix`, `machines/services1/services/observability.nix` | the router's own drive is on the dashboard instead of only at a console |
+| `gatus` runs at `GATUS_LOG_LEVEL=warn` | `machines/gw/gatus.nix` | the per-check verdict line stops being written. The board page and the Slack alert are unaffected: the alert is sent by the process, not by its logger |
+| nginx error log goes to a file | `machines/gw/http.nix` | errors stop going through journald, and land in `/var/log/nginx/error.log`, which logrotate already manages |
+| `headscale` logs at `info`, not `debug` | `machines/gw/headscale.nix` | the debug lines stop. INFO still logs requests |
+| boot entries capped at 20 | `common/base.nix` | bounds `/boot/loader/entries` and the kernel/initrd files the boot builder copies |
+| `gw` runs the exporters every other box runs | `machines/gw/default.nix`, `machines/gw/firewall.nix`, `machines/services1/services/observability.nix` | the router's node, systemd and SMART metrics reach Prometheus, read by services1 only |
+| three dead gatus rows deleted | `common/monitoring-endpoints.nix` | `3d-1.int`, `3d-2.int` and `3d-3.int` are in no DNS table, so the board checked names that resolve to nothing. The print servers are measured by `moonraker-exporter` instead, and the board cannot show them as green |
 
-The ESP was the concrete risk. On 2026-12-20 `gw`'s `/boot` held 185 entries in `/boot/loader/entries` and 11 kernel/initrd files in `/boot/EFI/nixos`: 354 MB of a 1022 MB partition. Entries are 523 bytes each; a kernel/initrd pair is about 59 MB. The entry count is noise. The file count is what fills the partition, and `systemd-boot-builder.py` garbage-collects those files only for the generations the menu keeps, so an unlimited menu is an unbounded ESP. `configurationLimit = 20` is the upstream option for exactly this, and 20 generations is far past what `system.autoRollback` and `common/confirm-generation.sh` need: both work from the running generation and `system-good`, and activating a generation writes its entry again.
+After the switch, the journal rate on `gw` was 1,392 lines in an hour — about 33,000 a day, down from 131,712. Drive writes over the same settled window were 5.57 GB/day against 6.8 GB/day before. Lines fell by about 75 %, bytes by about 18 %: journald writes fixed-size blocks and ext4 journals its own metadata, so cutting the entry count helps, but it does not scale one-for-one. journald retention stays at systemd's default, because the fleet quotes journal history and the cap is already reached.
 
-The three gatus rows for `3d-1`, `3d-2` and `3d-3` went at the same time. Those names are in no DNS table and answer nothing, so the rows were red from the day they were written. The print servers are `3d-blue` (10.3.14.62) and `3d-lime` (10.3.14.61), and they are off more often than they are on, so a reachability row for them would be red by design. Their state is measured where it can be: `moonraker-exporter` polls their APIs, and the print-server dashboard and alerts read those series.
+The log level does not control the alert path. Proof from the same day: a copy of the live config with `webhook-url` pointed at a local listener and `failure-threshold: 1` posted 6 alert bodies while running at `GATUS_LOG_LEVEL=warn`. The verdict lines went, the messages did not.
 
-## What did not change, and why
+## The boot partition
 
-**journald retention stays as it is.** `SystemMaxUse` bounds the bytes stored, not the bytes written: the write rate follows the number of entries journald receives, not the size of the archive it keeps. Cutting the cap to 1 GiB would shorten the history the fleet quotes — `docs/` cites journal readings weeks and months old — for no measured reduction in writes. Anyone who wants to revisit it must measure writes with the cap in place, not assume it.
+`gw`'s ESP is 1,022 MB. Before the change it held 185 files in `/boot/loader/entries`, 11 kernel and initrd files in `/boot/EFI/nixos` (118 MB), and 354 MB of the partition (35 %).
 
-**`gw` keeps no swap and trims weekly.** Both are already true and both reduce work for the drive; neither needs a change.
+Each generation adds an entry, and the boot builder copies a kernel and an initrd for every generation it keeps. With no limit the ESP fills, and a router that cannot boot is not a router. `boot.loader.systemd-boot.configurationLimit = 20` is set in `common/base.nix`, and the same activation applied it: 20 entries, 113 MB of boot files, 114 MB used (12 %).
 
-## The fleet, from each box's own exporter
+`common/confirm-generation.sh` finds the boot entry by scanning the entries for the current generation's store path, so the limit does not break the rollback pointer. The auto-rollback unit writes its own boot entry on a rollback, inside the limit.
 
-Read on 2026-12-20 from `:9633` on each machine. `percentage_used` is the drive's own figure for its write life.
+## Fleet SMART state, from the SMART exporter
 
-| box | drive | `percentage_used` | bytes written | power-on | temperature |
-| --- | --- | --- | --- | --- | --- |
-| `gw` | Micron MTFDDAK256TDL 256 GB (SATA) | no `percentage_used`; wear indicator 99/100 | 5.44 GB counted at the block layer in 19.8 h | 1551 h | 32 °C |
-| `services1` | SK hynix BC511 256 GB | 5 | 40.6 TB | 115 days | 37 °C |
-| `services2` | Kingston SA2000M 250 GB | 5 | 10.3 TB | 319 days | 40 °C |
-| `services3` | SK hynix PC601 512 GB | 56 | 184 TB | 4.9 years | 44 °C |
-| `aibox` | Samsung SSD 990 PRO 1 TB | 1 | 15.4 TB | 114 days | 71 °C |
+Every machine that imports `common/exporters.nix` publishes SMART; `gw` did not import it, so the router's drive was invisible to Prometheus. It is now scraped by services1 on ports 9100, 9558 and 9633.
 
-`services3` is the box to plan around, not the box to worry about today: 56 % of the drive's reported write life is gone, but spare capacity is 100 %, media errors are 0, and the drive is 44 °C. The action is a replacement in the hardware plan. `aibox`'s 71 °C is inside that drive's operating limit (82 °C) and is the GPU box running hot, not the drive failing.
+| Box | Drive | Own wear figure | Written | Temperature |
+| --- | --- | --- | --- | --- |
+| `gw` | Micron MTFDDAK256TDL, 256 GB SATA | wear indicator 99 of 100 | no percentage series; 6.8 GB/day at the block layer | 32 °C |
+| `services1` | SK hynix BC511, 256 GB | 5 % used | 40.6 TB | 37 °C |
+| `services2` | Kingston SA2000M8250G, 250 GB | 5 % used | 10.3 TB | 40 °C |
+| `services3` | SK hynix PC601, 512 GB | 56 % used | 184 TB | 44 °C |
+| `aibox` | Samsung SSD 990 PRO, 1 TB | 1 % used | 15.4 TB | 71 °C |
+| `services4` | not measured | SSH unreachable on 2026-12-20: `No route to host` | — | — |
 
-`gw` had no exporter before 2026-12-20, so its row is the only one assembled from a console `smartctl` run. After the deploy it comes from the same socket as every other box.
+`services3` is the box to plan a replacement for: 56 % of its rated write life spent, 100 % spare blocks still available, 0 media errors. Nothing is failing. The number is a schedule, not an alarm.
+
+`machines/services1/services/observability.nix` carries two alert rules for these series: `DriveWearHigh` at `smartctl_device_percentage_used > 80`, and `DriveWearIndicatorLow` when a `Media_Wearout_Indicator` falls below 20 of 100. The second rule exists because `gw`'s Micron publishes no percentage series, so no single rule covers the fleet.
+
+## What deliberately did not change
+
+- journald retention: `SystemMaxUse` limits stored bytes, not bytes written. Reducing it removes history that every incident read in `docs/follow-ups.md` depends on, and does not make journald write less.
+- nginx access logging: it is the record the front door is built on, and it rotates weekly with `rotate 4` and compression.
+- The Nix GC stays at 30 days with `keep-outputs = true`. The store is read-mostly, and the weekly `nix-store --gc` is not a write source worth trimming.
+- `common/store-hygiene.nix` still checks for store paths modified after registration. That is a correctness guard, and it writes nothing.
 
 ## Re-verify
 
 ```bash
-# write rate: sectors written since boot, divided by uptime
-grep ' sda2' /proc/diskstats | awk '{print $10*512/1000000 " MB since boot"}'
-uptime
+# writes the device has actually seen, since boot
+grep ' sda2' /proc/diskstats                     # field 10 = sectors written
 
-# journal volume: the per-unit counts, before and after a change
-journalctl -S -24h --no-pager | grep -oE ' gw [a-z0-9_.-]+\[' | sort | uniq -c | sort -rn | head
+# journal volume, and who produces it
+journalctl --disk-usage
+journalctl -S -24h --no-pager | wc -l
+journalctl -S -24h --no-pager | grep -oE ' gw [a-z0-9_.-]+\[' | sort | uniq -c | sort -rn
 
-# gatus is quiet, and still alerts
-systemctl show gatus.service -p Environment --value      # GATUS_LOG_LEVEL=warn
-curl -s -o /dev/null -w '%{http_code}\n' https://gatus.int.leighhack.org   # 200
+# the boot partition
+ls /boot/loader/entries | wc -l                  # 20, not 185
+du -sh /boot/EFI/nixos
+df -h /boot
 
-# nginx errors are in the file, not the journal
-sudo tail -5 /var/log/nginx/error.log
-journalctl -u nginx -S -2h --no-pager | wc -l            # expect near zero
-
-# the boot menu is bounded
-ls /boot/loader/entries | wc -l                          # at most 20
-du -sh /boot/EFI/nixos; df -h /boot | tail -1
-
-# the router's drive is on the dashboard
-curl -s http://10.3.1.1:9633/metrics | grep -v '^#' | grep smartctl | head
+# the router's own SMART series, and services1 reading it
+curl -s http://127.0.0.1:9633/metrics | grep -E 'smartctl_device_(temperature|power_on_seconds)|Media_Wearout'
+ssh leigh-admin@services1 'curl -s -m 8 http://10.3.1.1:9633/metrics | head -3'
 ```
-
-A gatus row can still be proved to fail: stop the service the row dials, watch Slack for the alert, start it, and watch for the resolved message. The journal is no longer where that trail lives.

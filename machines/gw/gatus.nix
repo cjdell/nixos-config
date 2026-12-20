@@ -123,15 +123,19 @@
 #
 # ## Why the board's verdicts are not in the journal
 #
-# Gatus writes one INFO line per endpoint per check.  Forty-six endpoints checked every 60 s
-# is 66,240 lines a day: measured on this box on 2026-12-20, 131,712 journal lines in 24 h,
+# Gatus writes one INFO line per endpoint per check.  Forty-three endpoints checked every 60 s
+# is 61,920 lines a day: measured on this box on 2026-12-20, 131,712 journal lines in 24 h,
 # 65,275 of them `gatus[`.  Stopping gatus for ten minutes cut this drive's writes by 22 %,
 # which is why the level is not left at INFO.  `docs/ssd-write-endurance.md` carries the write
 # measurement, the SMART reading under it, and what the number does not mean.
 #
 # What WARN keeps: the Slack alert (the alert is sent by the process, not by its logger), the
 # board page, the failed-unit signal, and every gatus error or warning — the provider's own
-# `call to ... alert returned status code %d` is a WARN and stays.
+# `call to ... alert returned status code %d` is a WARN and stays.  That is measured, not
+# assumed: on 2026-12-20 a copy of the live config with `webhook-url` pointed at a local
+# listener and `failure-threshold: 1` posted 6 alert bodies at `GATUS_LOG_LEVEL=warn`.
+# Re-run it with `socat -u TCP-LISTEN:9999,reuseaddr,fork SYSTEM:'cat >> /tmp/post.txt'` and
+# the binary at `$(systemctl show gatus.service -p ExecStart --value | awk '{print $1}')`.
 #
 # What it drops is the per-check verdict line, which no runbook needs: the same fact is on the
 # page, and the harness below reads it at INFO from a copy of the config, without the unit.
