@@ -72,7 +72,12 @@
 #
 #   systemctl show gatus.service -p ExecStart -p EnvironmentFile --value
 #   curl -s -o /dev/null -w '%{http_code}\n' https://gatus.int.leighhack.org   # 200
-#   sudo journalctl -u gatus --since "-10 min" | tail -20                       # success= lines
+#   systemctl show gatus.service -p Environment --value                         # GATUS_LOG_LEVEL=warn
+#
+# The unit runs at `GATUS_LOG_LEVEL=warn` for the reason in "Why the board's verdicts are not
+# in the journal" below, so `journalctl -u gatus` shows only what went wrong with the checker
+# itself.  The verdicts are the page and the Slack messages; the `success=` lines are still
+# readable by running the binary directly, which is what the harness below does.
 #
 # ## The Slack message: only two fields are ours
 #
@@ -116,6 +121,21 @@
 #   # configured provider, and move `web.port` off 8999 so the two can coexist.
 #   GATUS_CONFIG_PATH=/tmp/q.yaml timeout 30 $(systemctl show gatus.service -p ExecStart --value | awk '{print $1}')
 #
+# ## Why the board's verdicts are not in the journal
+#
+# Gatus writes one INFO line per endpoint per check.  Forty-six endpoints checked every 60 s
+# is 66,240 lines a day: measured on this box on 2026-12-20, 131,712 journal lines in 24 h,
+# 65,275 of them `gatus[`.  Stopping gatus for ten minutes cut this drive's writes by 22 %,
+# which is why the level is not left at INFO.  `docs/ssd-write-endurance.md` carries the write
+# measurement, the SMART reading under it, and what the number does not mean.
+#
+# What WARN keeps: the Slack alert (the alert is sent by the process, not by its logger), the
+# board page, the failed-unit signal, and every gatus error or warning — the provider's own
+# `call to ... alert returned status code %d` is a WARN and stays.
+#
+# What it drops is the per-check verdict line, which no runbook needs: the same fact is on the
+# page, and the harness below reads it at INFO from a copy of the config, without the unit.
+#
 # Read the per-endpoint `success=` lines.  A copy that reports the same verdicts as the
 # live instance on the rows you did not touch is the proof the harness works, and it is
 # not a formality: this one was believed too early twice, once after its own
@@ -138,11 +158,15 @@
   # Slack attachment title per board group. The prose of the message is fixed by the
   # provider (see the header); this is the only field that can say *which part* of the
   # network is talking, before the reader opens the row.
+  #
+  # There is no `Fabrication` title, because there is no `Fabrication` row: the guard below
+  # refuses a title for a group no row uses, and the three print-server rows that used to
+  # make this group exist dialled names the network never had (`common/monitoring-endpoints.nix`,
+  # the Fabrication section, says why they were deleted rather than retargeted).
   groupTitles = {
     Infrastructure = ":construction: Infrastructure";
     Inference = ":brain: Inference";
     Cameras = ":camera: Cameras";
-    Fabrication = ":hammer_and_wrench: Fabrication";
     "Network Switches" = ":twisted_rightwards_arrows: Network Switches";
   };
   # Every group the board actually uses, sorted for comparison.
@@ -228,6 +252,9 @@ in {
       after = [
         "dnsmasq.service"
       ];
+      # See "Why the board's verdicts are not in the journal" above: the per-check INFO line
+      # is half of this router's journal.
+      environment.GATUS_LOG_LEVEL = "warn";
     }
     // INFRA.mkNeverGiveUpOverride;
 }

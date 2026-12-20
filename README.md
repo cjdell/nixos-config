@@ -163,6 +163,7 @@ Every `.md` in this tree, including `AGENTS.md` and this file, is stored as **on
 | `netd-2026-11-26.md` | The dnsmasq replacement — built and **not deployed**: the four faults it makes inexpressible, the config contract, the cutover runbook |
 | `procurve-switches.md` | The three switches: access, privilege, and the RADIUS root cause behind `Can't reach RADIUS server.` |
 | `nas-and-borg.md` | The NAS appliance, its passwordless-sudo trap, and the borg pipeline |
+| `ssd-write-endurance.md` | How much a box writes, what its drive reports, and the log levels, the boot-entry limit and the router's exporters that came out of the measurement |
 | `monster-proxmox.md` | The hypervisor, its VMs and their storage — nothing there is declarative, and "the flake no longer references it" is not "it is off" |
 | `monster-powercut-runbook.md` | What to do with `monster1` and its VMs after an outage |
 | `unifi-os-server.md` | The UniFi controller, and why its `.unf` backups are encrypted with a key that is not on disk |

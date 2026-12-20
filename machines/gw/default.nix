@@ -104,6 +104,13 @@
     ./http.nix
     ./networking.nix
     ./network-status.nix
+    # The per-box metrics exporters — node :9100, systemd :9558, smartctl :9633.  This was the
+    # one machine in the fleet without them, which meant the router's own drive had no SMART
+    # series anywhere: the wear number for the box that answers DNS for the building was only
+    # readable by running `smartctl` at a console.  The other two halves of the decision are
+    # the scrape rows in `machines/services1/services/observability.nix` and the input rule in
+    # ./firewall.nix; `docs/ssd-write-endurance.md` is why the number is worth having.
+    ../../common/exporters.nix
     ./llm-hub.nix
     # The two things its `/api/connections` table needs from the machine itself:
     # the conntrack accounting sysctl, and group read access to

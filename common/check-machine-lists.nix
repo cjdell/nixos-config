@@ -114,7 +114,7 @@ let
       label = "machines/services1/services/observability.nix";
       anyOf = n: ["\${HOSTS.${n}}:"];
       skipping = ["gw"];
-      why = "services1's Prometheus scrape rows (the router's metrics come off network-status on :8091, not off a :9100)";
+      why = "services1's Prometheus scrape rows (the needle is `\${HOSTS.gw}:`, and common/hosts.nix names the router's address `router`, so gw can never match it: it is scraped as `\${HOSTS.router}`)";
     }
     {
       file = ../common/ssh-hop.nix;

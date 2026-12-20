@@ -248,6 +248,11 @@ in {
       # services4**, added 2026-12-03: its rows are live the moment that box takes
       # 10.3.1.23, and red until then, which is a deploy ordering rather than a fault —
       # read `just cache-status`/the box's own :9100 before believing the target list.
+      # gw is in these three lists too, added 2026-12-20: the router now runs the same
+      # exporters as every other box (`machines/gw/default.nix` imports
+      # `common/exporters.nix`), and `machines/gw/firewall.nix` lets this box read them and
+      # nobody else.  Its drive is the one the network depends on and the one nobody could
+      # previously see except from a console.
       {
         job_name = "node";
         static_configs = [
@@ -256,6 +261,7 @@ in {
           {targets = ["${HOSTS.services3}:9100"];}
           {targets = ["${HOSTS.services4}:9100"];}
           {targets = ["${HOSTS.aibox}:9100"];}
+          {targets = ["${HOSTS.router}:9100"];}
         ];
       }
       {
@@ -266,6 +272,7 @@ in {
           {targets = ["${HOSTS.services3}:9558"];}
           {targets = ["${HOSTS.services4}:9558"];}
           {targets = ["${HOSTS.aibox}:9558"];}
+          {targets = ["${HOSTS.router}:9558"];}
         ];
       }
       {
@@ -276,6 +283,7 @@ in {
           {targets = ["${HOSTS.services3}:9633"];}
           {targets = ["${HOSTS.services4}:9633"];}
           {targets = ["${HOSTS.aibox}:9633"];}
+          {targets = ["${HOSTS.router}:9633"];}
         ];
         # SMART queries can be slow on large/degraded disks.
         scrape_interval = "5m";

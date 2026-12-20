@@ -583,21 +583,21 @@
     })
 
     # --- Fabrication -----------------------------------------------
-    (mkHttp {
-      name = "3D-1";
-      url = "http://3d-1.int.leighhack.org";
-      group = "Fabrication";
-    })
-    (mkHttp {
-      name = "3D-2";
-      url = "http://3d-2.int.leighhack.org";
-      group = "Fabrication";
-    })
-    (mkHttp {
-      name = "3D-3";
-      url = "http://3d-3.int.leighhack.org";
-      group = "Fabrication";
-    })
+    # No rows here, and that is a decision rather than an omission.
+    #
+    # The three rows that were here dialled `http://3d-1.int.leighhack.org`, `3d-2` and
+    # `3d-3`: `getent` answers NXDOMAIN for all three and `common/dns-records.nix` has never
+    # carried those devices, so the checks were red from the day they were written
+    # (`docs/follow-ups.md`, opened 2026-10-15).  The network's print servers are `3d-blue`
+    # (10.3.14.62) and `3d-lime` (10.3.14.61) (`docs/printer-servers.md`), and there is no
+    # third printer to name `3D-3`.
+    #
+    # The printers are measured where measurement is possible: `moonraker-exporter` polls
+    # their APIs (`machines/services1/services/printer-monitoring.nix`), and the print-server
+    # dashboard and its alerts read those series.  A gatus row is a reachability check for
+    # something expected to be up, and these two Pis are off more often than they are on, so a
+    # row here would be red by design.  Re-add one only for a print server that is expected to
+    # answer, and give it a group that has a title in `machines/gw/gatus.nix`.
 
     # --- Cameras ---------------------------------------------------
     # Frigate is a service on services1, so it keeps the standard alert;

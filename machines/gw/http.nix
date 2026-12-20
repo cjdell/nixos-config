@@ -340,6 +340,14 @@ in {
     recommendedOptimisation = true;
     recommendedGzipSettings = true;
 
+    # nixpkgs' default is `error_log stderr`, and stderr here is journald: 13,439 journal
+    # lines in the 24 h measured on 2026-12-20, most of them `connect() failed` against an
+    # upstream the board probes every minute.  The access log already lives in this directory
+    # and logrotate already owns it (`/var/log/nginx/*.log`, weekly, 26 rotations), so the
+    # error log goes to the same place: a sequential file write instead of a journal entry.
+    # `sudo tail -F /var/log/nginx/error.log` is the read-back.
+    logError = "/var/log/nginx/error.log";
+
     # ~60 vhosts, several of them long (`services1-status.int` is not the longest); nginx's
     # own failure here is at startup, which on this box means the front door is down while
     # the router keeps answering DNS and looks healthy. Inherited from services1 before it

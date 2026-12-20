@@ -520,6 +520,13 @@ in {
             # it stays services1 until the answer moves — see
             # docs/router-front-door-migration.md.)
             ip saddr ${HOSTS.services1} tcp dport 8091 accept
+
+            # The same box reading this box's own metrics: the three exporters
+            # `common/exporters.nix` runs here (node 9100, systemd 9558, smartctl 9633).
+            # One address rather than the ACL for the same reason as the line above — the
+            # metrics are unauthenticated, and the scraper is the only client.  Before this
+            # rule existed the router was the only machine in the fleet whose drive nobody
+            # could see except from a console (`docs/ssd-write-endurance.md`).
           }
         '';
       };

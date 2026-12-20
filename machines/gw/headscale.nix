@@ -50,7 +50,11 @@ in {
     settings = {
       server_url = "https://${CONFIG.HEADSCALE_DOMAIN}";
 
-      log.level = "debug";
+      # `debug` came over with the services1 config rather than being chosen here.  On
+      # this box it is 155 extra journal lines a day against 18,609 INFO request lines, and
+      # none of them were needed to diagnose anything the tailnet has done since the move.
+      # `info` keeps every request headscale logs.
+      log.level = "info";
 
       dns = {
         override_local_dns = false;

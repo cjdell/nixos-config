@@ -54,6 +54,19 @@
   boot.loader.systemd-boot.enable = true;
   boot.loader.efi.canTouchEfiVariables = true;
 
+  # Bound the boot menu, and with it the ESP.  Without a limit the loader keeps an entry for
+  # every generation that still exists, and `systemd-boot-builder.py` garbage-collects the
+  # kernel/initrd files only for the generations the menu keeps.  Measured on `gw` on
+  # 2026-12-20: 185 entries in `/boot/loader/entries` and 11 kernel/initrd files in
+  # `/boot/EFI/nixos`, 354 MB of a 1022 MB ESP — the entries are 523 bytes each and the
+  # boot files are ~60 MB a pair, so the file count, not the entry count, is what fills the
+  # partition.  20 generations is far past what `system.autoRollback` and
+  # `common/confirm-generation.sh` need (they work off the running generation and
+  # `system-good`, and activating a generation writes its entry again), and it is the number
+  # a person can actually read at the boot menu.  `docs/ssd-write-endurance.md` has the
+  # measurement and the re-verify commands.
+  boot.loader.systemd-boot.configurationLimit = 20;
+
   time.timeZone = "Europe/London";
 
   i18n.defaultLocale = "en_GB.UTF-8";
