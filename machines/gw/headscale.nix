@@ -165,4 +165,22 @@ in {
       };
     };
   };
+
+  # The flag above is the contract, and a module default is not ours to inherit. nixpkgs'
+  # headplane module writes the `oidc` block only when `settings.oidc.enabled` is true; its
+  # default flipped from true to false with the 2026-12-17 re-pin, so a line deleted here
+  # would silently return the API-key login page. This refuses the build instead:
+  # `nixos-rebuild` evaluates the assertions before it activates, on the box being switched.
+  # Verify a running box with `sudo grep -A9 '^oidc' /etc/static/headplane/config.yaml`.
+  assertions = [
+    {
+      assertion = !config.services.headplane.enable || (config.services.headplane.settings.oidc.enabled or false);
+      message = ''
+        headplane writes no OIDC block without services.headplane.settings.oidc.enabled = true.
+        Without it https://tailscale.leighhack.org/admin asks for a headscale API key and
+        Authentik never appears — the gatus row "Tailnet admin login (headplane to Authentik)"
+        is what pages that, and it dials the same 501 this assertion refuses to build.
+      '';
+    }
+  ];
 }

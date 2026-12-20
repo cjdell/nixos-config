@@ -457,6 +457,19 @@
       name = "Authentik";
       url = "https://id.leighhack.org";
     })
+    # The tailnet's own admin login.  This row is not "is the door up": headplane answers
+    # `/admin/oidc/start` with **501** (`OIDC is unavailable: …`) whenever its OIDC connector
+    # is not ready, and 302 to Authentik when it is — read off the running 0.8.2 bundle
+    # (`app/routes/auth/oidc-start.ts`, `if (oidc.state !== "enabled") throw data(..., {status: 501})`).
+    # gatus follows redirects, so a live connector lands on 200 and a dropped one is red.
+    # Added 2026-12-19 after nixpkgs' headplane module began writing no `oidc` block unless
+    # `settings.oidc.enabled = true`: the login page silently fell back to an API-key form and
+    # no evaluation could see it (`docs/nix-dev-workflow.md`, "the module default is not ours").
+    (mkHttp {
+      name = "Tailnet admin login (headplane to Authentik)";
+      url = "https://tailscale.leighhack.org/admin/oidc/start";
+      group = "Infrastructure";
+    })
     # kuma accepted 200 or a 302 login-redirect here. gatus follows
     # redirects by default (reports the final status), so a 302 ->
     # /login lands on 200 and this condition is correct. (gatus's

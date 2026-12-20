@@ -50,7 +50,39 @@ check: check-eval
     # described above, so a fresh worktree or clone fails this line on *any* box, warm store or
     # not, and one full evaluation (or any deploy) writes them and it passes. Which is why
     # `check-eval` exists as the half you can always trust.
-    nix flake check --no-build
+    #
+    # AGENTS.md rule 9 says a warning is a finding. Until 2026-12-19 `nix flake check` printed
+    # them and exited 0, so nothing read them: the class this catches is a nixpkgs module whose
+    # *default* changes with no change in this repo (the headplane OIDC block, docs/nix-dev-workflow.md).
+    # The baseline is a fact about the lock, not about the tree: re-read it when the pin moves.
+    baseline=(
+        "stdenv.isAarch64 is deprecated"   # upstream, at nixpkgs dab4bb3
+        "stdenv.isDarwin is deprecated"    # upstream, at nixpkgs dab4bb3
+        "cudaPackages.cuda_cccl is deprecated" # upstream, from the strata/cuda inputs
+        "Git tree"                         # a dirty working tree before a commit is normal here
+    )
+    flakeRc=0
+    checkOutput="$(nix flake check --no-build 2>&1)" || flakeRc=$?
+    printf '%s\n' "$checkOutput"
+    newWarning=0
+    while IFS= read -r line; do
+        known=0
+        for needle in "${baseline[@]}"; do
+            case "$line" in *"$needle"*) known=1; break ;; esac
+        done
+        if [ "$known" -eq 0 ]; then
+            echo "  NEW evaluation warning, not in the baseline: $line" >&2
+            echo "  Fix it, or add it to the baseline above with what it is and which pin it came from." >&2
+            newWarning=1
+        fi
+    done <<< "$(printf '%s\n' "$checkOutput" | grep -iE 'warning' || true)"
+    if [ "$newWarning" -eq 1 ]; then exit 1; fi
+    if [ "$flakeRc" -ne 0 ]; then
+        echo "  nix flake check failed (exit $flakeRc). Rule 9: read the error against clean" >&2
+        echo "  HEAD before blaming your change; this gate's known non-green baseline is in" >&2
+        echo "  docs/nix-dev-workflow.md." >&2
+        exit "$flakeRc"
+    fi
 
 # The eval-only half of `just check`, and the whole gate on `gw`: none of it evaluates a
 # *machine*, so none of it can be made to build something by a crane helper that reads sources at
