@@ -4,7 +4,11 @@
 #
 # The 2026-12-15/16 experiment (full backstory + measured numbers:
 # docs/ik-llama-cuda-build.md): mainline ik_llama.cpp serves Qwen4-35B-A3B
-# UD-IQ2_XS on a 6 GiB Turing card — 65K context + vision + --jinja tools,
+# UD-IQ2_XS on a 6 GiB Turing card — 131K context + --jinja tools (text-only
+# since 2026-12-20: dropping --mmproj frees the ~0.9 GB vision encoder, and
+# with q4_0 KV the measured 131K envelope (5401 MiB *with* vision) leaves
+# room for the load-bearing 768 MiB expert cache — 512 is the cliff: 3.21 %
+# expert-cache hit rate and 22.9 t/s sustained, vs 29.9 t/s at 768).
 # 30 t/s sustained decode, needle recall correct. The GPU is a LEASE, zen3
 # style, but with the fleet's other tenant: `gpu-mode llm` takes the card
 # for llama-server (./gpu-mode.nix + ./gpu-mode.sh), `gpu-mode fah` gives
@@ -79,8 +83,7 @@ let
   serve = pkgs.writeShellScript "llama-qwen4-run" ''
     exec ${ik-llama-cuda}/bin/llama-server \
       -m /home/cjdell/models/qwen4/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf \
-      --mmproj /home/cjdell/models/qwen4/mmproj-F16.gguf \
-      -ngl 99 -ncmoe 40 -c 65536 \
+      -ngl 99 -ncmoe 40 -c 131072 \
       -ctk q4_0 -ctv q4_0 -fa 1 \
       --moe-cache-mib 768 \
       --jinja --alias qwen4-35b-a3b --host 0.0.0.0 --port 8181 \
@@ -106,7 +109,7 @@ in
   # through DDR4-2400 + mmproj graph warmup), so the start timeout is
   # generous and gpu-mode waits on /health before declaring ready.
   systemd.services.llama-qwen4 = {
-    description = "Qwen4-35B-A3B (ik_llama.cpp UD-IQ2_XS, 65K+vision) on the RTX 2060";
+    description = "Qwen4-35B-A3B (ik_llama.cpp UD-IQ2_XS, 131K text) on the RTX 2060";
     serviceConfig = {
       User = "cjdell";
       Group = "users";

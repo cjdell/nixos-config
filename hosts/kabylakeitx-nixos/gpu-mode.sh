@@ -26,12 +26,11 @@ usage() {
 gpu-mode — give the RTX 2060 to exactly one thing at a time
 
   gpu-mode            who holds the card right now (default)
-  gpu-mode llm        Qwen4-35B-A3B (ik_llama.cpp, UD-IQ2_XS, 65K + vision,
+  gpu-mode llm        Qwen4-35B-A3B (ik_llama.cpp, UD-IQ2_XS, 131K text,
                       --jinja tools): web UI + OpenAI API at
                         http://192.168.49.55:8181/
                       stops folding@home first, then waits for the model to
-                      actually load (3-8 min cold: 24.5 GB through
-                      DDR4-2400 + mmproj graph warmup).
+                      actually load (3-8 min cold: 24.5 GB through DDR4-2400).
   gpu-mode fah        Folding@home (./folding.nix) — stops the LLM server.
   gpu-mode off        free the GPU (aliases: free, game)
 
@@ -42,8 +41,9 @@ is how you ask for the model, and 'gpu-mode fah' is how you hand the card
 back to the heater.
 
 Measured on this card (docs/ik-llama-cuda-build.md): 30 t/s sustained
-decode @ 65K, 35 t/s burst @ 131K (text), ~94 tok/s prefill (PCIe 3.0
-bound), needle recall correct, vision + tools work.
+decode (768 MiB cache; 22.9 t/s at the 512 MiB cliff), 35 t/s burst
+@ 131K, ~94 tok/s prefill (PCIe 3.0 bound — a full 131K prompt is
+~23 min), needle recall correct, tools work. Text-only since 2026-12-20.
 EOF
 }
 
@@ -104,7 +104,7 @@ mode_llm() {
   wait_health 1200 || return 1
   cat <<EOF
 
-LLM lease active — Qwen4-35B-A3B (UD-IQ2_XS, 65K + vision, tools).
+LLM lease active — Qwen4-35B-A3B (UD-IQ2_XS, 131K text, tools).
   web UI : $URL
   API    : http://192.168.49.55:8181/v1/chat/completions (OpenAI, --jinja tools)
 Folding is stopped; 'gpu-mode fah' gives the card back to the heater.

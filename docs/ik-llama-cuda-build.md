@@ -236,6 +236,31 @@ Two things to know before blaming the plugin:
   recovery is always `gpu-mode llm` — it stops folding outright, re-asserting the
   lease regardless of who broke it.
 
+## 131K text-only (2026-12-20): trading vision for the cache that matters
+
+The service line dropped `--mmproj` and moved `-c 65536` → `131072`, keeping
+`-ctk q4_0 -ctv q4_0 -fa 1 --moe-cache-mib 768`. Why it fits: the measured
+131K envelope was 5401/5751 MiB *with* the ~0.9 GB vision encoder resident
+and `q8_0` K-cache (`KV self size = 522 MiB` = K 341 + V 181); text-only +
+q4_0 K (~170 MiB) leaves the load-bearing 768 MiB expert cache at 131K.
+Why 768 is not negotiable — the **cliff, in numbers**: at 512 MiB the
+server logs `unique_key_hit_rate=3.21 %`, i.e. a *sustained* turn streams
+nearly every token's top-8 experts over PCIe 3.0 → **22.9 t/s** sustained
+600-token decode (the `llama-bench` `tg128` 35.1 t/s at 131K/512 is a
+pp-warmed-LRU burst); at 768 MiB the same sustained test measured
+**29.9 t/s**. 896 MiB sits ~5621/5751 and is the size that OOM'd
+mid-prefill with `q8_0` KV (`248a0e9`) — 768 is the validated floor.
+
+**Prefill does not care about any of this: ~94 t/s flat** (pp512 94.3 /
+pp1024 87.3 @ 131K; a real 8K prompt ~88 t/s) — `-ncmoe` streams ~570
+MiB/layer of IQ2 experts through the ~15.75 GB/s PCIe 3.0 ceiling, so the
+community's 580–830 t/s pp belongs to resident-expert engines, not this
+one. Practical envelope of the 131K lane: **deep reuse of an already-
+prefilled context** (`-ctx-ckpt-i 2048`), not bulk ingest — a cold full
+131K prompt is ~23 min of prefill on this bus. The plugin's
+`staticModels` (now `context: 131072`, `input: ["text"]`) mirrors the
+run line; the live probe's `max_model_len` remains the SSOT while up.
+
 Verified 2026-12-19 (twice, from an idle card): the hook fires, `gpu-mode llm` stops
 folding and loads the model, the retried request answers, and `rtx2060/qwen4-35b-a3b`
 is selectable in the picker with the lane down. Note that in `opencode run -m …` the CLI can

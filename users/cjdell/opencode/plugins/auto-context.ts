@@ -114,22 +114,25 @@ const SERVERS: ServerConfig[] = [
     // :8181). Lease-managed: nothing loads at boot, so the probe is down until
     // something claims the card. `wake` claims it on the first request —
     // `gpu-mode llm` stops folding@home, starts llama-qwen4 and blocks until
-    // /health answers (3-8 min cold: 24.5 GB through DDR4 + mmproj warmup).
+    // /health answers (3-8 min cold: 24.5 GB through DDR4). Text-only since
+    // 2026-12-20 (-c 131072; dropping --mmproj freed the vision encoder for
+    // the load-bearing 768 MiB expert cache at 131K). Prefill is PCIe-bound
+    // at ~94 t/s, so a cold full-131K prompt is ~23 min — the lane is for
+    // deep reuse, not bulk ingest.
     // The lane then STAYS up: only `gpu-mode fah` / `gpu-mode off` gives the
     // card back. No bearer key.
     providerID: "rtx2060",
     endpoint: "http://192.168.49.55:8181/v1",
     endpointEnv: "RTX2060_ENDPOINT",
     // llama-server /v1/models reports neither meta.n_ctx (-> max_model_len
-    // fallback above) nor architecture (-> static input below: the server
-    // runs --mmproj, so it accepts images).
-    input: ["text", "image"],
-    // Must match hosts/kabylakeitx-nixos/llm.nix: --alias qwen4-35b-a3b, -c 65536.
+    // fallback above) nor architecture (-> static input below).
+    input: ["text"],
+    // Must match hosts/kabylakeitx-nixos/llm.nix: --alias qwen4-35b-a3b, -c 131072.
     staticModels: [
       {
         id: "qwen4-35b-a3b",
-        context: 65536,
-        description: "RTX 2060 lane (kabylakeitx-nixos) — first request wakes it, ~3-8 min cold load",
+        context: 131072,
+        description: "RTX 2060 lane (kabylakeitx-nixos) — first request wakes it, ~3-8 min cold load; 131K text",
       },
     ],
     wake: {
