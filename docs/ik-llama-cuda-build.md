@@ -223,6 +223,18 @@ Two things to know before blaming the plugin:
 - The wake uses `node:child_process`, not `Bun.spawn`: the plugin runtime does not
   reliably expose Bun's spawn (the first version silently threw inside the try and
   every wake returned false).
+- **`/health` answering is trusted as "the lease is live"** — correct only while
+  `gpu-mode` is the sole writer of the card's state. The fleet-wide
+  `fah-pause-window` timer (the 10:00–14:00 electricity window in
+  `common/folding-at-home-native.nix`) starts `fah-client` at `pauseEnd` unless a
+  lease unit is active, and its guard checked `llama-server.service` — a unit that
+  exists only on zen3. On 2026-12-19 14:00:01 and 2026-12-20 14:00:05 the timer
+  started folding *beside* a running `llama-qwen4`, and a later model pick waked
+  nothing (health OK) — "selecting qwen4 on the 2060 did not stop folding@home".
+  Fix: the guard reads the new `services.folding-at-home-native.leaseGuardUnits`,
+  set to `llama-qwen4.service` in `hosts/kabylakeitx-nixos/folding.nix`. The
+  recovery is always `gpu-mode llm` — it stops folding outright, re-asserting the
+  lease regardless of who broke it.
 
 Verified 2026-12-19 (twice, from an idle card): the hook fires, `gpu-mode llm` stops
 folding and loads the model, the retried request answers, and `rtx2060/qwen4-35b-a3b`
