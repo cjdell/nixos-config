@@ -35,7 +35,6 @@
   ...
 }: let
   swapDir = "/var/swap";
-  swapFile = "${swapDir}/services3";
 in {
   config = lib.mkIf (config.swapDevices != []) {
     systemd.services.prepare-var-swap-dir = {
@@ -44,6 +43,16 @@ in {
       # and before the helper that writes into it.
       wantedBy = ["var-swap-services3.swap"];
       unitConfig.Before = ["mkswap-var-swap-services3.service"];
+      # **Default dependencies must be off, or systemd deletes this job.** Measured on
+      # the switch that shipped this unit (2026-12-21 03:02:38): `Found ordering cycle:
+      # prepare-var-swap-dir.service/start after basic.target/start after sysinit.target/start
+      # after swap.target/start after var-swap-services3.swap/start after
+      # mkswap-var-swap-services3.service/start` and then `Job prepare-var-swap-dir.service/start
+      # deleted to break ordering cycle`. A plain service is ordered after `basic.target`; swap
+      # units come up before it, so the wanted-by link closes a loop and systemd drops the very
+      # unit that makes the directory. `mkswap-var-swap-services3.service` is
+      # `DefaultDependencies=false` for the same reason.
+      unitConfig.DefaultDependencies = "no";
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
