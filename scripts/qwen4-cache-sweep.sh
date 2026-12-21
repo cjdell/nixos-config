@@ -8,14 +8,14 @@
 # either way). The risk is the sparse flash-attention scratch that OOM'd
 # mid-prefill when the cache left no reserve (docs/ik-llama-cuda-build.md).
 #
-#   ./scripts/qwen4-cache-sweep.sh                  # sweep 768 1024 1280 1536
-#   ./scripts/qwen4-cache-sweep.sh 1024 1280        # specific sizes
-#   DECODE_TOKENS=1024 PREFILL_FILE=... ./scripts/qwen4-cache-sweep.sh
+#   ./scripts/qwen4-cache-sweep.sh                       # 768 1024 1280 1536
+#   ./scripts/qwen4-cache-sweep.sh 1024 1536             # specific sizes
+#   DECODE_TOKENS=1200 PREFILL_FILE=docs/meter-relay.md ./scripts/qwen4-cache-sweep.sh 1024
 #
 # Takes the lane down: it stops llama-qwen4, runs each candidate as an ad-hoc
 # llama-server with the deployed flags, and leaves the service stopped. Deploy
 # the chosen number with nixos-rebuild switch afterwards.
-set -euo pipefail
+set -uo pipefail
 
 SUDO=${SUDO:-sudo}
 PORT=${PORT:-8181}
@@ -25,13 +25,7 @@ DECODE_TOKENS=${DECODE_TOKENS:-600}
 OUT=${OUT:-/tmp/opencode/qwen4-cache-sweep}
 mkdir -p "$OUT"
 
-# llama exposes Prometheus counters on /metrics; deltas across a request are
-# the honest measurement (no wall-clock guessing). Values are returned as
-# printed ("52879" or "737.057") and all arithmetic is done in awk.
-metric() {
-  curl -s -m 10 "http://127.0.0.1:$PORT/metrics" \
-    | awk -v n="$1" '$1 ~ "^"n"\\{" { s += $2 } END { print s + 0 }'
-}
+if [ $# -gt 0 ]; then sizes="$*"; else sizes="768 1024 1280 1536"; fi
 
 vram_now() { nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits; }
 
@@ -41,10 +35,15 @@ json_string() { # escape a file into a JSON string literal
 
 stop_lane() {
   $SUDO systemctl stop llama-qwen4 2>/dev/null || true
-  # a leftover ad-hoc server from a previous case would double-book the card
+  # a leftover ad-hoc server from the previous case would double-book the card
   for p in $(pgrep -x llama-server); do kill -KILL "$p" 2>/dev/null || true; done
   sleep 2
 }
+
+# llama prints exactly what we need per request:
+#   prompt eval time = 478694.49 ms / 29943 tokens ( ..., 62.55 tokens per second)
+#          eval time =  18673.80 ms /   600 tokens ( ..., 32.13 tokens per second)
+last_rate() { grep -aiE "$1" "$2" | tail -1; }
 
 run_case() {
   cache=$1
@@ -81,44 +80,41 @@ run_case() {
   loaded_vram=$(vram_now)
   prompt=$(json_string "$PREFILL_FILE")
 
-  # deep prefill: ~25K tokens of real prose, one token out. This is the step
-  # that springs the sparse-FA OOM.
-  p0=$(metric llamacpp:prompt_tokens_total); ps0=$(metric llamacpp:prompt_seconds_total)
+  # deep prefill: the step that springs the sparse-FA OOM
   curl -s -m 1200 "http://127.0.0.1:$PORT/completion" \
     -H 'Content-Type: application/json' \
     -d "{\"prompt\":\"$prompt\",\"max_tokens\":1,\"temperature\":0}" >/dev/null
-  p1=$(metric llamacpp:prompt_tokens_total); ps1=$(metric llamacpp:prompt_seconds_total)
 
   # sustained decode at that depth: the number that rides the expert cache
-  d0=$(metric llamacpp:tokens_predicted_total); ds0=$(metric llamacpp:tokens_predicted_seconds_total)
   curl -s -m 1200 "http://127.0.0.1:$PORT/completion" \
     -H 'Content-Type: application/json' \
     -d "{\"prompt\":\"$prompt\",\"max_tokens\":$DECODE_TOKENS,\"temperature\":0.6}" >/dev/null
-  d1=$(metric llamacpp:tokens_predicted_total); ds1=$(metric llamacpp:tokens_predicted_seconds_total)
 
   peak_vram=$(sort -n "$peakfile" | tail -1)
-  hit=$(grep -aoE "unique_key_hit_rate=[0-9.]+%" "$log" | tail -1)
-  upload=$(grep -aoE "logical_uploaded_bytes=[0-9]+" "$log" | tail -1)
+  pp=$(last_rate "prompt eval time" "$log")
+  tg=$(last_rate "^ *eval time" "$log")
+  tok=$(grep -aoE "cache_size = [0-9]+" "$log" | tail -1)
 
   awk -v c="$cache" -v loaded="$loaded_vram" -v peak="$peak_vram" \
-      -v pt1="$p1" -v pt0="$p0" -v ps1="$ps1" -v ps0="$ps0" \
-      -v dt1="$d1" -v dt0="$d0" -v ds1="$ds1" -v ds0="$ds0" '
+      -v pp="$pp" -v tg="$tg" '
     BEGIN {
-      pt = pt1 - pt0; ps = ps1 - ps0;
-      dt = dt1 - dt0; ds = ds1 - ds0;
-      pp = (pt > 0 ? ps / pt : 0);
-      tg = (dt > 0 ? ds / dt : 0);
-      printf "cache=%-5s loaded=%-4s MiB  peak=%-4s MiB  prefill=%.1f t/s (%d tok)  sustained decode=%.1f t/s (%d tok)\n",
-             c, loaded, peak, pp, pt, tg, dt;
+      # pull "... ms / N tokens ( ... , R tokens per second)" out of each line
+      match(pp, /\/ *([0-9]+) tokens.*([0-9.]+) tokens per second/, m);
+      p_n = m[1]; p_r = m[2];
+      match(tg, /\/ *([0-9]+) tokens.*([0-9.]+) tokens per second/, m);
+      d_n = m[1]; d_r = m[2];
+      printf "cache=%-5s  loaded=%-4s MiB  peak=%-4s MiB  reserve=%-4s MiB  prefill=%6.1f t/s (%d tok)  sustained decode=%6.2f t/s (%d tok)\n",
+             c, loaded, peak, 6144 - peak, p_r, p_n, d_r, d_n;
     }'
-  echo "          last-turn ${hit:-no hit-rate line}  ${upload:-no upload line}  log=$log"
 
   kill -KILL "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
   kill "$sampler" 2>/dev/null || true
-  sleep 3
+  sleep 2
+  echo "          depth after prefill: ${tok:-unknown} tokens  log=$log"
 }
 
-for c in ${1:-768 1024 1280 1536}; do
+for c in $sizes; do
   echo "=== --moe-cache-mib $c"
   run_case "$c" || echo "  (skipped)"
 done
