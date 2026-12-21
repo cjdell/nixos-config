@@ -108,6 +108,16 @@ Upstream's answer to that issue, [PR #190](https://github.com/luizbon/corvette-n
 
 Model load 211 ms vs 216 ms, kernel still `avx2_mmm_i32_8x8`, unaccounted 0.63 ms vs 0.61 ms, two detections in every call of both layouts. The six layers lose 19 % and the whole wall loses 6.6 %. Run spread was 12 ms on the direct side and 9 ms on the coalesced side, so the gap is not noise. It is a real win, and it is not enough: 6.6 % of 2.2 s is still 2.05 s per detection.
 
+Upstream's acceptance test for this is **three matched uninstrumented pairs**, and #190 reported only one. On aibox the other two are there, and they all point the same way. Warm wall medians, five warm calls per run:
+
+| pair | direct | coalesced | change |
+| --- | ---: | ---: | ---: |
+| 1 | 2266.12 ms | 2147.03 ms | −5.26 % |
+| 2 | 2275.97 ms | 2126.11 ms | −6.58 % |
+| 3 | 2354.42 ms | 2176.90 ms | −7.54 % |
+
+Pooled over the 15 warm calls per layout, 2274.62 → 2147.03, −5.61 %. The two layouts do not overlap at all: every direct value lies in 2256.12–2384.04 ms and every coalesced value in 2109.76–2220.95 ms. Two detections in each of the 30 calls. I posted the whole table on #189.
+
 ## What the shadow cannot yet do
 
 `object_timeline` and `custom_events` are both 0, and every `recording_segments` row has `motion_count = 0`. Nothing in the live path writes those columns: `analysis.rs` sets `tracker: None`, and no caller of `append_timeline` exists outside `corvette-api` and the tests. Motion gating and MobileNet inference run (the CPU numbers above prove it), and their counts land in `DecodeStats`, but they never reach the index. Until PR #180 lands and the tracker is wired, the shadow proves ingest, decode, motion gating and recording. It does not prove object detection, and a Frigate replacement claim cannot be made from it.
@@ -152,6 +162,22 @@ There is no `sqlite3` on aibox; `python3` is, and its standard library has `sqli
 
 `compare-day.py <date>` sums a whole UTC day on both sides. For 2026-12-21 up to 09:00, corvette wrote 54.20 GB across 18,232 segments and Frigate 56.56 GB across 21,110; the ratio per camera is 0.84 to 1.05, and the only cameras above 1.0 are `social_space` (1.05) and `pi_room` / `workshop_corridor` (1.00). Corvetty's segments are about 13 s with a 1 s overlap, Frigate's are 10 s, so corvette writes fewer files for the same wall-clock hour.
 
+A whole day, 2026-12-21 up to 14:40 UTC, 14.7 h of it, all eight feeds side by side:
+
+| camera | corvette segs | corvette GB | corvette cover | Frigate segs | Frigate GB | Frigate cover |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| cam8 | 5130 | 13.09 | 98.9 % | 5264 | 14.84 | 99.7 % |
+| cnc | 2733 | 8.90 | 77.2 % | 3835 | 9.73 | 72.7 % |
+| main_space | 4391 | 8.99 | 99.9 % | 5262 | 9.41 | 99.7 % |
+| pi_room | 2653 | 1.85 | 62.4 % | 3422 | 3.28 | 64.8 % |
+| social_space | 4866 | 14.99 | 97.1 % | 5259 | 14.93 | 99.7 % |
+| woodwork | 3895 | 6.27 | 91.5 % | 4804 | 6.55 | 91.0 % |
+| workshop | 4396 | 7.01 | 99.9 % | 5262 | 7.43 | 99.7 % |
+| workshop_corridor | 4360 | 25.20 | 98.3 % | 5263 | 25.69 | 99.7 % |
+| **total** | **23 431** | **86.30** | | **24 304** | **91.86** | |
+
+Corvetty writes 6 % less and holds coverage within a percentage point of Frigate on every feed except `social_space` (97.1 % against 99.7 %) and `cam8` (98.9 % against 99.7 %). On the two WiFi feeds it is within 3 points of Frigate, and both recorders lose the same 25–38 % of the day to the radio.
+
 Corvetty writes about 3 % less and covers more of the hour on every feed except `pi_room` and `cnc`, where both recorders lose the stream. The feeds corvette covers better are the ones Frigate drops, and the reason is visible in the Frigate log. Over the 3 h window ending 2026-12-21 09:00 UTC, `docker logs frigate --since 3h` printed `Ffmpeg process crashed unexpectedly for pi_room` 2,324 times and `... for woodwork` 785 times. The corvette shadow logged 108 `Stalled` and 22 `Offline` transitions for `pi_room` in the same window, and 23 and 17 for `woodwork`. Both recorders see the same unstable feeds; corvette's ingest restarts far less often and keeps more of the hour. Hour 06 gives 83.4 % coverage for `pi_room` on corvette against 51.2 % on Frigate, and 78.8 % against 66.3 % for `woodwork`; hour 07 gives 86.2 % against 35.4 % and 78.8 % against 62.6 %.
 
 Over 24 h the same asymmetry holds on the restart count alone: Frigate's watchdog crashed ffmpeg for `pi_room` 21,740 times, `woodwork` 4,131 times and `cnc` 220 times. Corvetty's supervisor restarted the camera worker 182, 143 and 50 times. Corvetty treats a gap as `Stalled` first and only then `Offline`, so a short pause does not kill the session; Frigate's ffmpeg exits and the watchdog starts a new process.
@@ -162,6 +188,6 @@ Decode and inference numbers need a second instance in a scratch directory with 
 
 ## What still has to be measured before any replacement claim
 
-1. **Detection throughput.** Measured: corvette's shared CPU MobileNet on aibox answers about one detection every 2.2 s, and twelve parallel model instances reach about 4 detections/s for the whole box. Frigate's Coral runs 5 fps on nine cameras at 130 % CPU. That is roughly a hundred-fold gap, and it is the number that decides whether corvette can replace Frigate. Closing it needs an ONNX Runtime / OpenVINO / NPU backend (upstream #52 and #56) or a pool of model instances, not more cameras.
-2. **Detection events.** Nothing writes `object_timeline`. Until the tracker is wired, corvette cannot produce the events Home Assistant and `crates/camera-feed` consume.
+1. **Detection throughput.** Measured on aibox: one pinned MobileNet instance runs 2224 ms, so one camera gets 0.45 detections/s. Twelve instances on the twelve cores reach 3.90 inferences/s for the whole box, and the speedup stops rising past eight. Frigate's ssd-mobilenet-v2 on the Coral answers 8.87 ms per inference, an ceiling of 113/s, and its own stats report 37 % of that. So corvette's CPU path is roughly **27× slower than the accelerator Frigate is actually using**, and about 4× the throughput Frigate's own detection rate needs. That gap is the number that decides whether corvette can replace Frigate, and it is an inference problem, not a decode problem: with inference off the whole eight-camera shadow costs 116 % of a core. Closing it needs a real accelerator backend (upstream #52, #56 and #181) or a pool of model instances, not more cameras.
+2. **Detection events.** Nothing writes `object_timeline`, and every live segment row has `motion_count = 0`, `object_count = 0`, `has_detection = false` and `has_alert = false`. Tiered retention therefore has nothing to tier on, and the reaper keeps every segment for `continuous_days`. Upstream tracks this as #191. Until the tracker is wired, corvette cannot produce the events Home Assistant and `crates/camera-feed` consume.
 3. **`services1` itself.** The swap, if it happens, happens on the box that holds the NAS mount, the UniFi controller, the MQTT broker and the PBX. The shadow on aibox says nothing about what corvette does beside those.
