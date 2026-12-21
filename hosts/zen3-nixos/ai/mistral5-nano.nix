@@ -31,13 +31,14 @@
 # this is a `kind = "llama"` swap engine like the old Inkling lane and
 # ./qwen27b.nix: the shim's /slots dialect decides when it is loaded.
 #
-# ⚠️ THE FLAKE PIN GATES FIRST START: the locked `llama-cpp` input is
-# 2026-11-23 — BEFORE #35028 — so `llama-server` here knows nothing about the
-# arch and the load fails with an unknown-architecture error. The unit is
-# staged, not live: run `nix flake update llama-cpp` (rebuilds every
-# llamaCppPkgs consumer: lfm3, qwen27b) before naming this model on :8080 in
-# earnest. Until then the shim's swap just 503s and rolls the previous engine
-# back — the standard failed-swap path, no stranding.
+# THE FLAKE PIN GATE, CLEARED 2026-12-21: this lane originally staged against
+# a llama-cpp pin from 2026-11-23 — BEFORE #35028 — and the load died with
+# "unknown model architecture: 'nemochonk'" (three failed swaps, then the
+# crash-looping unit was stopped). The input is now pinned to 6a72ead
+# (2026-12-20; carries #35028 + #35052) and the swap was verified end-to-end
+# on this box: full load + first token in ~30 s, `finish_reason: "stop"`.
+# If the pin ever regresses below 80ca635e the load fails the same way — the
+# shim's swap 503s and rolls the previous engine back, no stranding.
 #
 # THE FILES: scripts/fetch-mistral5-nano.sh pins repo REV + size + sha256 to
 # /models-nvme/Mistral-5-Nano-GGUF. `UD-Q4_K_XL` keeps Mistral's MXFP4 experts

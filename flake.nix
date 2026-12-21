@@ -126,10 +126,10 @@
       url = "github:nix-community/stylix/master";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    # Pinned to a0677c341b (2026-11-23) since 2026-11-23, NOT floating HEAD:
-    # HEAD's webui derivation fails to build here (@ggml-org/llama-brand
-    # brand-favicons copyfile EACCES onto the read-only flake source), hence
-    # the `useWebUi = false` override in llamaCppPkgs below.
+    # Pinned to 6a72ead81b (2026-12-20), NOT floating HEAD: HEAD's webui
+    # derivation fails to build here (@ggml-org/llama-brand brand-favicons
+    # copyfile EACCES onto the read-only flake source), hence the
+    # `useWebUi = false` override in llamaCppPkgs below.
     #
     # FLOORS for this pin:
     #  * b12611 / #32704 (2026-11-21) — inkling2_loop loop-slot layout. Older
@@ -143,11 +143,14 @@
     #    CPU — 194 graph splits/token. Same fix 19.1 -> 53.8 tok/s upstream.
     #    lfm3 only needs b11960; the rest is cream (#32725/#32727 non-UMA
     #    memset, #32799 ignore_merges tokenizer, #32833 inkling chat grammar).
+    #  * #35028 / 80ca635e (2026-12-17) + #35052 MTP (2026-12-18) — Mistral 5
+    #    Nano (NemoChonk) arch. Without them the mistral5-nano lane dies at
+    #    load with "unknown model architecture: 'nemochonk'".
     # Once upstream fixes the webui derivation: restore the floating
     # `url = "github:ggml-org/llama.cpp"`, `nix flake update llama-cpp`, keep
     # the floor notes only, and test-build.
     llama-cpp = {
-      url = "github:ggml-org/llama.cpp/a0677c341ba6bbfbbf74fa3c966f4dba74e1c830";
+      url = "github:ggml-org/llama.cpp/6a72ead8115d17ffe8d37bd32d49cd1135548f96";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     # PrismML's llama.cpp fork (`prism` branch): a superset of upstream that
