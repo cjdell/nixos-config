@@ -37,13 +37,13 @@
   swapDir = "/var/swap";
   swapFile = "${swapDir}/services3";
 in {
-  config = lib.mkIf (config.swapDevices != [ ]) {
+  config = lib.mkIf (config.swapDevices != []) {
     systemd.services.prepare-var-swap-dir = {
       description = "Create /var/swap before mkswap writes the swap file into it";
       # Wanted by the swap unit itself, so it runs whenever the swap is brought up,
       # and before the helper that writes into it.
-      wantedBy = [ "var-swap-services3.swap" ];
-      unitConfig.Before = [ "mkswap-var-swap-services3.service" ];
+      wantedBy = ["var-swap-services3.swap"];
+      unitConfig.Before = ["mkswap-var-swap-services3.service"];
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;

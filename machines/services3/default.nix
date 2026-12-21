@@ -41,6 +41,12 @@
     # measurement; `./bad-ram-pages.txt` is the receipt.
     ./bad-ram.nix
     ./hardware-configuration.nix
+    # The swap file ./hardware-configuration.nix declares needs a directory that nothing
+    # creates: nixpkgs' `mkswap-<device>` helper truncates the swap file before it mkdirs
+    # its parent, so on a fresh system the swap unit fails and the whole activation exits
+    # 4 (measured on the first switch that carried swap, 2026-12-21). ./swap.nix orders
+    # the mkdir before the helper.
+    ./swap.nix
     # The wired VLAN 225 wiring, since 2026-11-25.  Its own header is the record of what
     # was measured before it went in (the NIC has a carrier, the wire carries frames,
     # and the router answered a VLAN-225-tagged request on that NIC) and of why the box
