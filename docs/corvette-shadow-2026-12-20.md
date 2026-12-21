@@ -75,9 +75,7 @@ Totals: 94 inference runs in 240 s, 66 detections. `decode_dropped` was 0 or 1 o
 
 That is the design, not a bug. `pipeline.rs` loads **one** MobileNet for the whole box, and `Worker::submit` in `bins/corvette-nvr/src/analysis/live.rs` takes it with `try_lock_owned()`: if the model is already running, the crop is dropped and `inference_busy` is incremented. One model, one inference at a time, for every camera. Across the 240 s window, 755 crops were dropped this way and 94 ran.
 
-The ceiling scales with model instances, not cameras. An offline probe that loads N copies of the model and runs them in parallel on aibox measured: 1 instance 0.45 inferences/s, 2 → 0.89, 4 → 1.73, 8 → 3.04, 12 → 3.90. Twelve cores give about 4 detections per second for the whole box. Frigate's configured 5 fps on nine cameras is 45 detections per second, and the Coral TPU sustains it at 130 % CPU on services1.
-
-**That is the real gap between corvette and Frigate here, and it is not decode.** Decode on the iGPU is nearly free. Detection throughput is the wall: the shared single CPU MobileNet caps the box at a fraction of a detection per second, and adding cameras only adds contention.
+**That is the real gap between corvette and Frigate here, and it is not decode.** Decode on the iGPU is nearly free. Detection throughput is the wall, and the numbers are in the next section.
 
 Segment integrity: every segment probed with `ffprobe` is a valid H264 file at the camera's native resolution (main_space: 3840x2160, 12.08 s). Segments overlap by 1 s at the boundary, which is why the coverage sums above come out just under 100 % rather than over it. The first 72 minutes were broken by the two activation failures above: the recorder was not running, so nothing was recorded.
 
@@ -91,7 +89,16 @@ The ceiling scales with model instances, not cameras, because `pipeline.rs` load
 
 So the replacement decision is not "does corvette run on this box" — it does, cheaply. It is "can corvette detect fast enough", and with the shipped CPU MobileNet it cannot. Closing that gap needs a detector backend upstream already lists as requirements: ONNX Runtime with a GPU/NPU path (#52), vendor NPU plugins (#56), or the adaptive crop/micro-batch cropper (#51). A pool of CPU model instances is the cheapest first step and is worth a PR.
 
-Nine cameras at 5 fps need 45. The wall is the graph, not the plumbing. `corvette-nvr mobilenet-operators crates/corvette-inference/fixtures/coral` (added upstream in #188) attributes the warm calls node by node. On aibox, five warm calls: graph 2217 ms, unaccounted 0.6 ms. `OptMatMul` alone is 1812 ms, 81.7 % of the graph. Six of the 47 matmul calls have output `m=512, n=19` and take 661.7 ms together, 29.8 % of the graph. Every one of them dispatches to `avx2_mmm_i32_8x8`; the box has no AVX512 or VNNI, so tract has no wider int32 kernel to pick. `Add`, `Min`, `Sub`, `Mul`, `Max`, `Im2col`, `QSumB` and `QScale` together account for the remaining 242 ms. That is the shape upstream's [#189](https://github.com/luizbon/corvette-nvr/issues/189) is aimed at.
+`corvette-nvr mobilenet-operators crates/corvette-inference/fixtures/coral`, added upstream in #188, attributes a warm call node by node. On aibox, five warm calls: graph 2217 ms, unaccounted 0.6 ms. `OptMatMul` alone is 1812 ms, 81.7 % of the graph. Six of the 47 matmul calls have output `m=512, n=19` and take 661.7 ms together, 29.8 % of the graph. Every one of them dispatches to `avx2_mmm_i32_8x8`; the box has no AVX512 or VNNI, so tract has no wider int32 kernel to pick. `Add`, `Min`, `Sub`, `Mul`, `Max`, `Im2col`, `QSumB` and `QScale` together account for the remaining 242 ms. That is the shape upstream's [#189](https://github.com/luizbon/corvette-nvr/issues/189) is aimed at.
+
+Upstream's answer to that issue, [PR #190](https://github.com/luizbon/corvette-nvr/pull/190), batches the six pointwise layers' spatial rows into one `n` axis. Measured on aibox with the same command, three runs each, mean of five warm calls:
+
+| layout | warm wall | OptMatMul | the six layers |
+| --- | --- | --- | --- |
+| direct | 2207.8 ms | 1810.0 ms | `m=512 n=19`, 660.2 ms |
+| coalesced | 2062.3 ms | 1683.9 ms | `m=512 n=361`, 534.9 ms |
+
+Model load 211 ms vs 216 ms, kernel still `avx2_mmm_i32_8x8`, unaccounted 0.63 ms vs 0.61 ms, two detections in every call of both layouts. The six layers lose 19 % and the whole wall loses 6.6 %. Run spread was 12 ms on the direct side and 9 ms on the coalesced side, so the gap is not noise. It is a real win, and it is not enough: 6.6 % of 2.2 s is still 2.05 s per detection.
 
 ## What the shadow cannot yet do
 
@@ -133,12 +140,11 @@ There is no `sqlite3` on aibox; `python3` is, and its standard library has `sqli
 | --- | --- | --- | --- | --- |
 | 2026-12-21 04 | 5240 | 75.4 % – 100.6 % | 5419 | 66.8 % – 99.8 % |
 | 2026-12-21 05 | 5348 | 78.6 % – 100.4 % | 5512 | 51.6 % – 99.2 % |
+| 2026-12-21 07 | 5261 | 74.5 % – 100.4 % | 5416 | 35.4 % – 99.8 % |
 
-Corvetty writes about 3 % less and covers more of the hour on every feed except `pi_room` and `cnc`, where both recorders lose the stream. The feeds corvette covers better are the ones Frigate drops: `cnc` at 46–52 % on Frigate against 73–79 % here.
+`compare-day.py <date>` sums a whole UTC day on both sides. For 2026-12-21 up to 09:00, corvette wrote 54.20 GB across 18,232 segments and Frigate 56.56 GB across 21,110; the ratio per camera is 0.84 to 1.05, and the only cameras above 1.0 are `social_space` (1.05) and `pi_room` / `workshop_corridor` (1.00). Corvetty's segments are about 13 s with a 1 s overlap, Frigate's are 10 s, so corvette writes fewer files for the same wall-clock hour.
 
-The feeds corvette covers better are the ones Frigate drops, and the reason is visible in the Frigate log. Over the same 3 h window on 2026-12-21, `docker logs frigate --since 3h` printed `Ffmpeg process crashed unexpectedly for pi_room` 4,180 times and `... for woodwork` 1,748 times. The corvette shadow logged 133 `Stalled` and 34 `Offline` transitions for `pi_room`, and 59 and 43 for `woodwork`, over the same window. Both recorders see the same unstable feeds; corvette's ingest restarts far less often and keeps more of the hour. `compare-hour.py 2026-12-21 06` gives 83.4 % coverage for `pi_room` on corvette against 51.2 % on Frigate, and 78.8 % against 66.3 % for `woodwork`.
-
-The feeds corvette covers better are the ones Frigate drops, and the reason is visible in the Frigate log. Over the same 3 h window on 2026-12-21, `docker logs frigate --since 3h` printed `Ffmpeg process crashed unexpectedly for pi_room` 4,180 times and `... for woodwork` 1,748 times. The corvette shadow logged 133 `Stalled` and 34 `Offline` transitions for `pi_room`, and 59 and 43 for `woodwork`, over the same window. Both recorders see the same unstable feeds; corvette's ingest restarts far less often and keeps more of the hour. `compare-hour.py 2026-12-21 06` gives 83.4 % coverage for `pi_room` on corvette against 51.2 % on Frigate, and 78.8 % against 66.3 % for `woodwork`.
+Corvetty writes about 3 % less and covers more of the hour on every feed except `pi_room` and `cnc`, where both recorders lose the stream. The feeds corvette covers better are the ones Frigate drops, and the reason is visible in the Frigate log. Over the 3 h window ending 2026-12-21 09:00 UTC, `docker logs frigate --since 3h` printed `Ffmpeg process crashed unexpectedly for pi_room` 2,324 times and `... for woodwork` 785 times. The corvette shadow logged 108 `Stalled` and 22 `Offline` transitions for `pi_room` in the same window, and 23 and 17 for `woodwork`. Both recorders see the same unstable feeds; corvette's ingest restarts far less often and keeps more of the hour. Hour 06 gives 83.4 % coverage for `pi_room` on corvette against 51.2 % on Frigate, and 78.8 % against 66.3 % for `woodwork`; hour 07 gives 86.2 % against 35.4 % and 78.8 % against 62.6 %.
 
 Over 24 h the same asymmetry holds on the restart count alone: Frigate's watchdog crashed ffmpeg for `pi_room` 21,740 times, `woodwork` 4,131 times and `cnc` 220 times. Corvetty's supervisor restarted the camera worker 182, 143 and 50 times. Corvetty treats a gap as `Stalled` first and only then `Offline`, so a short pause does not kill the session; Frigate's ffmpeg exits and the watchdog starts a new process.
 
