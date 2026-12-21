@@ -204,6 +204,16 @@ mode_llm() {
       return 0
     fi
     if ! is_on strata; then
+      # The shim may have swapped the primary out seconds after starting it:
+      # a request naming another model is a legitimate swap, and 'gpu-mode llm'
+      # losing that race is not a failure — the card is still on the LLM lease,
+      # only the resident model moved. Report it instead of crying.
+      for u in "${LLM_UNITS[@]}"; do
+        if is_on "$u" && strata_loaded; then
+          echo "a request naming another model swapped the primary out: $u is live ($(json_field model)) — the LLM lease holds, :8080 answers."
+          return 0
+        fi
+      done
       echo "ERROR: strata.service is not active — journalctl -u strata" >&2
       return 1
     fi

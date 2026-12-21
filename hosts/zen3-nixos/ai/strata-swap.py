@@ -727,16 +727,19 @@ class Handler(BaseHTTPRequestHandler):
                     entry["meta"] = {"n_ctx": int(m["max_ctx"])}
                 data.append(entry)
         # The virtual names. "loaded" whenever an engine is resident — an alias
-        # never pays a swap, so its window is the LIVE engine's, whatever it
-        # happens to be; when nothing is resident it is the wake target's, which
-        # is what the alias will load on the first request.
+        # never pays a swap, so its window and its modalities are the LIVE
+        # engine's, whatever it happens to be; when nothing is resident they are
+        # the wake target's, which is what the alias will load on the first
+        # request.
+        by_id = {d.get("id"): d for d in data}
         for a in ALIASES:
             ctx_src = BY_ID[live] if live else BY_ID[a.get("wake") or BOOT]
+            arch_src = by_id.get(live) if live else None
             entry = {
                 "id": a["id"],
                 "object": "model",
                 "status": {"value": "loaded" if live else "unloaded"},
-                "architecture": {
+                "architecture": (arch_src or {}).get("architecture") or {
                     "input_modalities": a.get("modalities") or ["text", "image"],
                     "output_modalities": ["text"],
                 },
