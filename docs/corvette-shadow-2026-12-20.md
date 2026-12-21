@@ -81,7 +81,7 @@ The ceiling scales with model instances, not cameras. An offline probe that load
 
 Segment integrity: every segment probed with `ffprobe` is a valid H264 file at the camera's native resolution (main_space: 3840x2160, 12.08 s). Segments overlap by 1 s at the boundary, which is why the coverage sums above come out just under 100 % rather than over it. The first 72 minutes were broken by the two activation failures above: the recorder was not running, so nothing was recorded.
 
-Eight cameras write about 4.2 GB per hour, so about 100 GB per day against a 389 GB free disk with 1-day retention. A retention pass runs every 60 s in `pipeline.rs`; a segment's tier is decided by `motion_count`, `has_detection` and `has_alert`, and all three are 0 in the live path, so every segment is treated as plain continuous. That is the retention engine working correctly on data nobody writes.
+Eight cameras write about 4.2 GB per hour, so about 100 GB per day against a 389 GB free disk with 1-day retention. A retention pass runs every 60 s in `pipeline.rs`; a segment's tier is decided by `motion_count`, `has_detection` and `has_alert`, and all three are 0 in the live path, so every segment is treated as plain continuous. That is the retention engine working correctly on data nobody writes. Over 34,908 segments written by the live path, `motion_count > 0` is 0 rows, `object_count > 0` is 0 rows, `has_detection` is 0 and `has_alert` is 0. `segment_file.rs:25` builds every row with the four flags at zero, and no `UPDATE` on `recording_segments` exists in `crates/corvette-storage/`. Reported upstream as [#191](https://github.com/luizbon/corvette-nvr/issues/191).
 
 ## The throughput wall, in one line
 
@@ -90,6 +90,8 @@ Corvetty's live detector sustains **0.4 detections per second for the whole box*
 The ceiling scales with model instances, not cameras, because `pipeline.rs` loads a single MobileNet and `Worker::submit` serialises it with `try_lock_owned()`. An offline probe that loads N copies of the pinned model and runs them in parallel on aibox measured 0.45 inferences/s (1 instance), 0.89 (2), 1.73 (4), 3.04 (8), 3.90 (12) on a 12-core Ryzen 5 6600H. Twelve cores buy about 4 detections per second for the box. Nine cameras at 5 fps need 45.
 
 So the replacement decision is not "does corvette run on this box" — it does, cheaply. It is "can corvette detect fast enough", and with the shipped CPU MobileNet it cannot. Closing that gap needs a detector backend upstream already lists as requirements: ONNX Runtime with a GPU/NPU path (#52), vendor NPU plugins (#56), or the adaptive crop/micro-batch cropper (#51). A pool of CPU model instances is the cheapest first step and is worth a PR.
+
+Nine cameras at 5 fps need 45. The wall is the graph, not the plumbing. `corvette-nvr mobilenet-operators crates/corvette-inference/fixtures/coral` (added upstream in #188) attributes the warm calls node by node. On aibox, five warm calls: graph 2217 ms, unaccounted 0.6 ms. `OptMatMul` alone is 1812 ms, 81.7 % of the graph. Six of the 47 matmul calls have output `m=512, n=19` and take 661.7 ms together, 29.8 % of the graph. Every one of them dispatches to `avx2_mmm_i32_8x8`; the box has no AVX512 or VNNI, so tract has no wider int32 kernel to pick. `Add`, `Min`, `Sub`, `Mul`, `Max`, `Im2col`, `QSumB` and `QScale` together account for the remaining 242 ms. That is the shape upstream's [#189](https://github.com/luizbon/corvette-nvr/issues/189) is aimed at.
 
 ## What the shadow cannot yet do
 
@@ -124,6 +126,15 @@ ssh 10.3.1.20 "sudo du -b /mnt/cameras/storage/recordings/2026-12-20/21 | tail -
 ```
 
 There is no `sqlite3` on aibox; `python3` is, and its standard library has `sqlite3`.
+
+`/home/leigh-admin/Projects/corvette-work/compare-hour.py <date> <hour>` does the whole hour on both sides: it sums corvette's `recording_segments` rows for the window from the aibox index, unions the segment spans to get coverage, and counts Frigate's segment files over ssh. Frigate names its files `MM.SS.mp4`, so the script reads the start time from the name and treats each as 10 s. Two hours, eight feeds each:
+
+| hour (UTC) | corvette MB | corvette cover | Frigate MB | Frigate cover |
+| --- | --- | --- | --- | --- |
+| 2026-12-21 04 | 5240 | 75.4 % – 100.6 % | 5419 | 66.8 % – 99.8 % |
+| 2026-12-21 05 | 5348 | 78.6 % – 100.4 % | 5512 | 51.6 % – 99.2 % |
+
+Corvetty writes about 3 % less and covers more of the hour on every feed except `pi_room` and `cnc`, where both recorders lose the stream. The feeds corvette covers better are the ones Frigate drops: `cnc` at 46–52 % on Frigate against 73–79 % here.
 
 The unit is a comparison rig, not a service anyone dials. It publishes nothing, serves no HTTP, and has no public port.
 
