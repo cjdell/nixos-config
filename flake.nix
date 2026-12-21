@@ -150,7 +150,16 @@
     # `url = "github:ggml-org/llama.cpp"`, `nix flake update llama-cpp`, keep
     # the floor notes only, and test-build.
     llama-cpp = {
-      url = "github:ggml-org/llama.cpp/6a72ead8115d17ffe8d37bd32d49cd1135548f96";
+      # KI3P/llama.cpp 36f1f5f = master + PR #35314 (CUDA/HIP mul_mat path for
+      # K<=8), still unmerged upstream (opened 2026-12-20). Without it NemoChonk
+      # (Mistral 5 Nano) corrupts prefill on gfx1201 past ~1.3K tokens: its
+      # hyper-connection GEMVs (K=1..3, N=3072*ubatch) fall to rocBLAS, which
+      # silently miscomputes GEMMs with >65535 grid blocks (ROCm/rocm-libraries
+      # #14983; llama.cpp issue #35129, reproduced on this exact R9700 — agent
+      # prompts degenerated into token-loop garbage). The PR kernel fixes it
+      # and makes ROCm prefill ~2.5x faster. Revert to
+      # github:ggml-org/llama.cpp/<rev> once #35314 merges.
+      url = "github:KI3P/llama.cpp/36f1f5f942ac9783894376c9396b6fae3818331c";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     # PrismML's llama.cpp fork (`prism` branch): a superset of upstream that
