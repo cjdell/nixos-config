@@ -85,6 +85,14 @@ Eight cameras write about 4.2 GB per hour, so about 100 GB per day against a 389
 
 Corvetty's live detector sustains **0.4 detections per second for the whole box**. Frigate's Coral does 5 fps on nine cameras. Decode is not the problem: with inference off, the seven wired feeds cost 19 % of a core and 480 MB. Detection is the problem.
 
+### Where the accelerator actually is
+
+The Coral is on `services1`, not on `aibox`. `lspci` on services1 shows `02:00.0 System peripheral: Global Unichip Corp. Coral Edge TPU`, `/dev/apex_0` is present, and `lsmod` shows `gasket 143360 6 apex`; `machines/services1/configuration.nix` installs `pkgs.linuxKernel.packages.linux_6_18.gasket` because the running kernel's own package set has no gasket driver. `aibox` has no Coral at all, so the shadow has never had an accelerator to use.
+
+Measured on services1 (`docs/frigate-false-positives-2026-11-12.md` §3–§4): the Coral runs the 300² ssdlite in **8.87 ms**, about 113 inferences/s, and Frigate uses about 37 % of that. The same model through tract on aibox takes **2181 ms**. That 250-fold difference is the replacement gap, and a CPU pool closes only part of it.
+
+There is a pure-Rust Edge TPU runtime, [theohmwoa/coral-rs](https://github.com/theohmwoa/coral-rs) (Apache-2.0, hardware-verified bit-identical to `libedgetpu`), but it is **USB only**: its own table lists M.2/PCIe as out of scope. The instruction stream, CSR registers and DMA model it builds are the chip and would carry over; the DFU flash and bulk-endpoint transport would not, because a PCIe Coral is reached through the `gasket` kernel driver's ioctls on `/dev/apex_0`, not through USB. Anyone who wants Coral in corvette should ask upstream first: REQ-DET-006 puts vendor NPU plugins behind REQ-DET-005's sandboxed out-of-process IPC detector, and that boundary is the shape upstream designed for this.
+
 The ceiling scales with model instances, not cameras, because `pipeline.rs` loads a single MobileNet and `Worker::submit` serialises it with `try_lock_owned()`. An offline probe that loads N copies of the pinned model and runs them in parallel on aibox measured 0.45 inferences/s (1 instance), 0.89 (2), 1.73 (4), 3.04 (8), 3.90 (12) on a 12-core Ryzen 5 6600H. Twelve cores buy about 4 detections per second for the box. Nine cameras at 5 fps need 45.
 
 So the replacement decision is not "does corvette run on this box" — it does, cheaply. It is "can corvette detect fast enough", and with the shipped CPU MobileNet it cannot. Closing that gap needs a detector backend upstream already lists as requirements: ONNX Runtime with a GPU/NPU path (#52), vendor NPU plugins (#56), or the adaptive crop/micro-batch cropper (#51). A pool of CPU model instances is the cheapest first step and is worth a PR.
