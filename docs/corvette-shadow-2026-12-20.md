@@ -103,6 +103,26 @@ sudo python3 -c "import sqlite3; d=sqlite3.connect('/var/lib/corvette-shadow/rec
 journalctl -u corvette-shadow --since "-1 h" | grep -cE 'status=Stalled|worker failed'
 ```
 
+One hour of bytes on each side, so the comparison is reproducible without a script. Corvetty, on aibox:
+
+```sh
+sudo python3 -c "
+import datetime, sqlite3
+d = sqlite3.connect('/var/lib/corvette-shadow/recordings/index.sqlite')
+day, hour = '2026-12-20', 21
+lo = int(datetime.datetime.strptime(day + ' %H', '%Y-%m-%d %H').timestamp())
+hi = lo + 3600
+for cam, n, b in d.execute('select camera_id, count(*), sum(segment_size_bytes) from recording_segments where start_time_s >= ? and start_time_s < ? group by camera_id', (lo, hi)):
+    print(cam, n, b // 1048576, 'MB')
+"
+```
+
+Frigate, on services1:
+
+```sh
+ssh 10.3.1.20 "sudo du -b /mnt/cameras/storage/recordings/2026-12-20/21 | tail -1"
+```
+
 There is no `sqlite3` on aibox; `python3` is, and its standard library has `sqlite3`.
 
 The unit is a comparison rig, not a service anyone dials. It publishes nothing, serves no HTTP, and has no public port.
