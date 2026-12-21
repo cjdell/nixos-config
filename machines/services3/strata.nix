@@ -149,6 +149,21 @@
 # A `short by` line is the walk-back: the next lever is `STRATA_RESIDENT_HEADROOM_GIB` above
 # 8, and the one after that is the DIMMs.
 #
+# **Measured 35 minutes after the switch (the 02:47:55 start, live agent traffic):**
+# **0 physical-RAM refusals** (94 in the run before), **13 parks / 11 restores**, prompt reuse
+# **93.4 %** of 6,887,452 prompt tokens against **85.3 %** in the previous run, 3 cold reads
+# costing 962 s (the two before the switch cost 3,594 s over 22). Swap is doing the work the
+# gate cannot see: `swapon --show` reads **3.1 GiB used of 8 GiB** while two conversations sit
+# parked (`parked=2 bytes=5943874780`) and `MemAvailable` sits at 2.3 GiB — below the old 2560
+# floor, above the new 1024 one. Nothing else moved: decode median 24.2 tok/s (was 24.6),
+# cold prefill median 463 tok/s (was 478).
+#
+# **What 8 GiB of swap is and is not.** It is the ceiling of this purchase, not a licence to
+# park without limit: the engine's RSS is ~35.4 GiB of a 39 GiB box and the parked sessions
+# are inside that RSS, so swap's job is to hold the arena's overflow. Watch `swapon --show`'s
+# USED — when it reaches 8 GiB the `skip parking (physical RAM admission … short by …)` lines
+# come back, and the answer then is the two 16 GiB DIMMs `./README.md` names, not a lower floor.
+#
 # **Re-verify with** (all four, after any start of this unit):
 #   sudo grep -aE 'engine started|expert cache auto:|prompt chunk auto|resident RAM:' /var/lib/strata/strata.log | tail -4
 #   nvidia-smi --query-gpu=memory.used,memory.free --format=csv
