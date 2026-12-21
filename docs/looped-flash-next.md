@@ -32,8 +32,10 @@ reasoning" — the model refines the hidden state instead of emitting a
   of the original. The skeptic's math (karminski): per-token decode −31 %,
   wall-clock only ~+4–5 % on long-think tasks, −4.3 pp direct. That is the
   whole deal — win conditional on long-think-heavy traffic, which is exactly
-  what the opencode agents on this box generate, and the reason this is a
-  *swappable comparison lane*, not a boot default.
+  what the opencode agents on this box generate. As of 2026-12-21 that is why
+  it is the **PRIMARY** lane (`ai.strataModel = "qwen38-looped"`), not just a
+  swappable comparison lane: boot, `gpu-mode llm` and the virtual model
+  `r9700-current` all load it, and the stock v31 unit is now a partner.
 
 ## What runs here
 

@@ -179,7 +179,7 @@ sudo nixos-confirm
 
 `stable-diffusion-cpp` is installed as a **Vulkan build** (nixpkgs default is CPU-only). Since 2026-11-06 the service runs **FLUX.1-schnell**; SDXL remains on disk for ad-hoc `sd-cli` use. `sd-server` (`hosts/zen3-nixos/ai/sd-server.nix`) runs on `127.0.0.1:8085`, no `wantedBy` — `gpu-mode sd` starts it and waits until `GET /v1/models` answers.
 
-`gpu-mode` (`hosts/zen3-nixos/ai/gpu-mode.nix` + `./gpu-mode.sh`) makes the 32 GiB card a **lease**: `llm` (boot default, stops sd-server, starts strata, waits for `/v1/status` `loaded:true`), `sd` (stops strata, starts sd-server), `game`/`free`/`off` (stops both). The lease is exclusive by *unit state* — sd/game **stop** `strata.service` outright, so background traffic cannot auto-reload the 90 GB model into VRAM mid-game.
+`gpu-mode` (`hosts/zen3-nixos/ai/gpu-mode.nix` + `./gpu-mode.sh`) makes the 32 GiB card a **lease**: `llm` (boot default, stops sd-server, starts strata, waits for `/v1/status` `loaded:true`), `sd` (stops strata, starts sd-server), `game`/`free`/`off` (stops both). The lease is exclusive by *unit state* — sd/game **stop** `strata.service` outright, so background traffic cannot auto-reload the 90 GB model into VRAM mid-game. Every switch also writes **`/var/lib/gpu-mode/lease`** (`llm|sd|game`), which the swap shim reads before the virtual model `r9700-current` is allowed to load an engine from cold.
 
 Full details (weights, schnell recipe, VAE-tiling gotcha, SDXL test command, lease semantics): **`docs/sd-server.md`**.
 
