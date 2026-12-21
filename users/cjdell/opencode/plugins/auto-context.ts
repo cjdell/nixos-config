@@ -94,10 +94,17 @@ const SERVERS: ServerConfig[] = [
   {
     // Local Strata lane — the catalog default, with a stable alias that always
     // tracks the loaded model. No bearer key.
+    //   stableID since 2026-12-21 names the LOOPED Flash-Next lane, which is
+    //   also the PRIMARY unit (ai.strataModel = "qwen38-looped"), so the
+    //   go-to model is the one `gpu-mode llm` and a reboot load. The shim also
+    //   advertises a virtual model on :8080 — `r9700-current`, "whatever is
+    //   resident on the card" — which appears in the picker by itself and is
+    //   the right choice for agents that do not care which competent model
+    //   they get: naming it never triggers a swap.
     providerID: "strata",
     endpoint: "https://strata.ai.chrisdell.info/v1",
     endpointEnv: "STRATA_ENDPOINT",
-    stableID: "qwen3.8-flash-next-ud-iq4-xs",
+    stableID: "qwen3.8-flash-next-unsloth-ud-iq4-xs-v31-looped",
     setDefault: true,
   },
   {

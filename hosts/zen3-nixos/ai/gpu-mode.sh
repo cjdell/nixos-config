@@ -21,6 +21,13 @@ STATUS=http://127.0.0.1:8080/v1/status
 CHAT=http://127.0.0.1:8080/v1/chat/completions
 SD_HEALTH=http://127.0.0.1:8085/v1/models
 TOTAL_VRAM_MB=32624
+# gpu-mode records which lease is active here. ./strata-swap.py (the :8080
+# shim) reads it before it loads a model on behalf of the VIRTUAL model
+# `r9700-current`: "the llm lease is idle" and "the card belongs to Flux or a
+# game" both look like "no engine is running" from outside, and only the first
+# may be woken. Written before the units move, so there is never a window
+# where a half-switch reads as the previous lease.
+LEASE=/var/lib/gpu-mode/lease
 # The LLM units behind the strata-swap shim on :8080 (./strata.nix): the
 # primary (config.ai.strataModel) first, then one per other selectable model
 # (Qwen3.6-35B-A3B, the Coder IQ1_M, ...). ./gpu-mode.nix bakes the list in
@@ -88,6 +95,13 @@ sd_ready() { curl -sf -m 3 "$SD_HEALTH" -o /dev/null 2>/dev/null; }
 
 is_on() { systemctl is-active --quiet "$1"; }
 
+set_lease() { # $1 = llm | sd | game
+  $SUDO mkdir -p "$(dirname "$LEASE")" 2>/dev/null
+  printf '%s\n' "$1" | $SUDO tee "$LEASE" >/dev/null
+}
+
+read_lease() { cat "$LEASE" 2>/dev/null || echo "llm (never switched)"; }
+
 wait_free() { # $1 = wanted free MiB, $2 = max seconds
   local want=$1 limit=$2 waited=0 got
   while :; do
@@ -134,6 +148,7 @@ mode_status() {
   [ "$se" = active ] && [ "$llm_active" = 0 ] && lease="sd (Flux-schnell)"
   [ "$llm_active" = 1 ] && lease="llm (Strata)"
   echo "R9700 lease : $lease"
+  echo "  written to : $LEASE = $(read_lease)  (what strata-swap's virtual model reads before it loads one)"
   if [ "$llm_active" = 1 ]; then
     local ld fl md
     ld=$(json_field loaded)
@@ -159,6 +174,7 @@ mode_status() {
 
 mode_llm() {
   local was u waited=0
+  set_lease llm
   was=$(systemctl is-active strata 2>/dev/null) || true
   # The llm lease is one engine, and strata-swap holds the choice: if a
   # partner model is live, "llm" means the PRIMARY back, so stop whichever
@@ -202,6 +218,7 @@ mode_llm() {
 }
 
 mode_sd() {
+  set_lease sd
   warn_llm_inflight
   echo "handing the R9700 to Flux-schnell (stopping Strata — LLM endpoints go down)..."
   $SUDO systemctl stop "${LLM_UNITS[@]}"
@@ -237,6 +254,7 @@ EOF
 }
 
 mode_game() {
+  set_lease game
   warn_llm_inflight
   echo "freeing the R9700 (stopping Strata + sd-server — anything mid-run is interrupted)..."
   $SUDO systemctl stop "${LLM_UNITS[@]}" sd-server

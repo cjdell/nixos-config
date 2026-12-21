@@ -45,4 +45,12 @@
       exec ${pkgs.bash}/bin/bash ${./gpu-mode.sh} "$@"
     '')
   ];
+
+  # The directory gpu-mode writes its lease marker into (/var/lib/gpu-mode/lease
+  # = llm|sd|game), which ./strata-swap.py reads before the virtual model
+  # `r9700-current` is allowed to load an engine. Created at boot so the file
+  # exists before the first switch.
+  systemd.tmpfiles.rules = [
+    "d /var/lib/gpu-mode 0755 root root - -"
+  ];
 }

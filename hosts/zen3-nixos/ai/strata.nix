@@ -1443,6 +1443,23 @@ let
   # (the shim would route one model onto the other's engine). The assert lives
   # INSIDE this lazy binding, never at the module's `in`: forcing config at
   # module-collection time from a top-level assert is an infinite recursion.
+  # A VIRTUAL model: a name that means "the card", not an engine. Agents that
+  # do not care which competent model they get (subagents, title generators,
+  # classification passes, the supervisor's judge calls) can ask for
+  # `r9700-current` and never pay a reload: the shim answers with whatever is
+  # already resident. If nothing is resident it loads `wake` — the primary, the
+  # same lane `gpu-mode llm` and a reboot load — and only when gpu-mode's lease
+  # file says the card is on the llm lease, so a background agent can never
+  # take VRAM away from Flux or a game. Full contract: the header of
+  # ./strata-swap.py. Another virtual name is one more entry here.
+  swapAliases = [
+    {
+      id = "r9700-current";
+      wake = m.modelName;
+      description = "whatever model is resident on the R9700: never swaps; loads the primary lane if nothing is up";
+    }
+  ];
+
   swapConfig =
     let
       allPorts = [
@@ -1454,7 +1471,10 @@ let
         m.modelName
       ]
       ++ (map (p: p.mm.modelName) partnerModels)
-      ++ (map (e: e.id) config.ai.swapEngines);
+      ++ (map (e: e.id) config.ai.swapEngines)
+      # A virtual name must not shadow a real engine: the shim routes by id, so
+      # an alias spelled like a lane would be ambiguous.
+      ++ (map (a: a.id) swapAliases);
     in
     assert (lib.all (p: lib.count (q: q == p) allPorts == 1) allPorts);
     # ... and every `model` a client can put in a request resolves to exactly
@@ -1488,6 +1508,7 @@ let
           kind = e.kind;
           max_ctx = e.maxCtx;
         }) config.ai.swapEngines;
+        aliases = swapAliases;
       }
     );
 
@@ -1658,6 +1679,10 @@ in
     environment.SWAP_PROBE_MAX_TOKENS = "4";
     environment.SWAP_PROBE_MAX_CHARS = "1024";
     environment.SWAP_DRAIN_SECS = "180";
+    # The virtual model's wake guard: ./gpu-mode.sh writes this file on every
+    # lease switch, and the shim loads a model for `r9700-current` only while it
+    # says "llm" (absent = boot = llm). Same default as the script's own.
+    environment.SWAP_LEASE_FILE = "/var/lib/gpu-mode/lease";
     path = [
       pkgs.coreutils
       pkgs.rocmPackages.amdsmi

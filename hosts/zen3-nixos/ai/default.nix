@@ -168,6 +168,10 @@
     #                for Coder). "needs ~32 GB of RAM, faster; weaker outside
     #                coding" (setup.py). Needs scripts/fetch-strata-coder-iq1m.sh
     #                + scripts/repack-strata-coder-iq1m.sh.
+    # Enum = every key of ./strata.nix's `models` map, not just the ones this
+    # box has ever boot-loaded: a selectable lane that is not in the enum can
+    # never be made the primary, and Nix fails the evaluation with a message
+    # that does not name the models map.
     strataModel = lib.mkOption {
       type = lib.types.enum [
         "iq3s"
@@ -175,9 +179,14 @@
         "ud-iq4-xs-v31"
         "coder-iq1m"
         "qwen36-ud-q4-k-xl"
+        "qwen36-256k-fp8"
+        "qwen36-256k-fp4"
+        "qwen36-128k-fp8"
+        "qwen38-looped"
+        "qwen4-35b-a3b"
       ];
       default = "iq3s";
-      description = "the model Strata serves: iq3s (GSQ-RCO), ud-iq4-xs[-v31] or coder-iq1m (Flash-Next packs) or qwen36-ud-q4-k-xl (Qwen3.6-35B-A3B)";
+      description = "the model Strata serves as the PRIMARY (boot/wake) engine: an iq3s / ud-iq4-xs[-v31] / coder-iq1m Flash-Next pack, a qwen36 lane, qwen38-looped (the looped-adapter Flash-Next) or qwen4-35b-a3b";
     };
 
     # Every Strata engine unit, primary first, set by ./strata.nix from the
@@ -265,7 +274,18 @@
     # The old three-shard GGUFs and pack/ud-iq4-xs were deleted once v31 was
     # verified live, so "ud-iq4-xs" below is a schema entry only - switching
     # back to it means re-running scripts/fetch-strata-udiq4xs.sh + repack.
-    ai.strataModel = "ud-iq4-xs-v31";
+    #
+    # PRIMARY means three things at once: what `gpu-mode llm` starts, what a
+    # reboot serves, and what the virtual model `r9700-current` loads when the
+    # card is idle (see ./strata-swap.py). Since 2026-12-21 that is the LOOPED
+    # Flash-Next lane (docs/looped-flash-next.md): the same v31 weights with
+    # the recurrent-depth adapter, chosen because the fleet's agentic traffic
+    # is long-think traffic and the adapter's paired eval wins there
+    # (LiveCodeBench v6 +8 pp, thinking tokens -33.5 %) at ~30 % slower
+    # per-token decode. Every other selectable model is still individually
+    # selectable by name on :8080 - the primary is only the lane the box
+    # defaults to, not the only one it can run.
+    ai.strataModel = "qwen38-looped";
 
     environment.systemPackages = with pkgs; [
       rocmPackages.rocminfo

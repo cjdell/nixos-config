@@ -37,14 +37,36 @@ start only on demand):
                        it goes to the live engine untouched, which is how
                        Recallium's ancient "Qwen3-4B-Instruct" row and every
                        other name-blind client keeps working.
-  everything else      transparent pass-through to the live engine.
+  VIRTUAL MODELS (CFG["aliases"]).  An alias names the CARD, not an engine:
+                        `{"id": "r9700-current", "wake": "<table id>"}`. A
+                        request naming it NEVER swaps — it is answered by
+                        whatever is already resident, which is the whole point:
+                        an agent that does not care which competent model it
+                        gets should not pay a multi-minute reload for one. If
+                        nothing is resident it starts the entry `wake` names
+                        (default: the table's first entry, the primary/boot
+                        model) and waits for it to load, but only while
+                        gpu-mode's lease file says the card is on the llm lease
+                        (./gpu-mode.sh writes /var/lib/gpu-mode/lease on every
+                        switch); under `gpu-mode sd|game` the alias 503s like
+                        every other request, so a background agent can never
+                        take VRAM away from Flux or a game. The alias is
+                        advertised on /v1/models as "loaded" with the live
+                        engine's window, so a client can pick it without knowing
+                        what it is picking. A request through an alias is
+                        counted twice in /swap/metrics: against the lane that
+                        did the work, and against the alias.
+   everything else      transparent pass-through to the live engine.
 
 THE SWAP, and its rules (./gpu-mode.nix is the lease owner; this shim only
 ever moves WITHIN the llm lease):
 
-  * It NEVER starts an engine onto a silent card: with nothing live the shim
+  * It NEVER starts an engine onto a card gpu-mode has leased to something
+    else: with nothing live, a named-model request
     503s ("gpu-mode llm") — a stray request must not grab the VRAM mid-game,
-    the same invariant gpu-mode exists for.
+    the same invariant gpu-mode exists for. The one thing the shim may start
+    from cold is an ALIAS's `wake` target, and only when gpu-mode's lease file
+    says the card is on the llm lease.
   * Mismatch -> WAIT for the live engine to finish the request it is answering
     (activity.in_flight, up to SWAP_DRAIN_SECS), then stop the live unit, wait
     until amd-smi reports the target's vram_min_mib free, start the target
@@ -64,7 +86,8 @@ ever moves WITHIN the llm lease):
     reload into a killed request). Decisions are logged to the journal.
 
 Env: SWAP_CONFIG = the JSON table (written by ./strata.nix):
-  {"models": [{"id","unit","port","vram_min_mib","kind"?,"max_ctx"?}...], "default_port": N}
+  {"models": [{"id","unit","port","vram_min_mib","kind"?,"max_ctx"?}...],
+   "aliases": [{"id","wake"?,"description"?,"modalities"?}...], "default_port": N}
   kind (default "strata") is the engine's readiness/drain dialect:
     strata — GET /v1/status: loaded:true, activity.in_flight;
     llama  — GET /slots (a llama-server endpoint, answered only once the
@@ -109,6 +132,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 CONFIG_PATH = os.environ.get("SWAP_CONFIG", "/etc/strata-swap.json")
 LISTEN_PORT = int(os.environ.get("SWAP_LISTEN_PORT", "8080"))
+# ./gpu-mode.sh writes this on every lease switch. It is the only way the shim
+# can tell "the llm lease is idle" from "the card belongs to Flux or a game",
+# which is exactly what an alias wake must not do. Absent = never switched,
+# i.e. boot, i.e. the llm lease (nothing else can hold the card).
+LEASE_FILE = os.environ.get("SWAP_LEASE_FILE", "/var/lib/gpu-mode/lease")
 
 # A health/readiness completion must never cost a model swap: both of these
 # must hold (answer budget and total message text) for a request to be treated
@@ -161,6 +189,10 @@ with open(CONFIG_PATH) as f:
 MODELS = CFG["models"]
 BY_ID = {m["id"]: m for m in MODELS}
 BOOT = MODELS[0]["id"]  # the primary unit; also the boot model
+# Virtual models: names that mean "the card" rather than an engine. `wake` is
+# the table id to load when nothing is resident (default: the primary).
+ALIASES = list(CFG.get("aliases") or [])
+BY_ALIAS = {a["id"]: a for a in ALIASES}
 
 swap_lock = threading.Lock()
 
@@ -254,15 +286,23 @@ def count_proxy(port, delta):
 # harness always does) and answered with prose instead of a call: the turn that
 # ends without one is the turn that stalls the agent.
 STATS = {}
+# Same counters keyed by a VIRTUAL name: "how much traffic said 'whatever is
+# on the card'". A request through an alias is counted in both tables — the
+# lane that did the work, and the alias that asked for it.
+ALIAS_STATS = {}
 STATS_LOCK = threading.Lock()
 SWAPS = {"count": 0, "last_seconds": 0.0, "last_from": None, "last_to": None}
+# Cold starts the shim performed on behalf of an alias (nothing was resident
+# and the lease said the card was the LLM's). Distinct from SWAPS: no engine
+# was stopped.
+WAKES = {"count": 0, "failures": 0, "last_seconds": 0.0, "model": None}
 STARTED = time.time()
 _VRAM_CACHE = {"at": 0.0, "mib": None}
 
 
-def stat(model_id):
-    return STATS.setdefault(
-        model_id,
+def stat(table, key):
+    return table.setdefault(
+        key,
         {
             "requests": 0,
             "errors": 0,
@@ -279,6 +319,28 @@ def stat(model_id):
             "turns_no_tool_call": 0,
         },
     )
+
+
+def accumulate(table, key, acc, status, secs):
+    """Fold one proxied request's counters into a lane's (or an alias's) row."""
+    s = stat(table, key)
+    s["requests"] += 1
+    s["seconds"] += secs
+    s["stream_bytes"] += acc["bytes"]
+    if acc["first"] is not None:
+        s["first_token_seconds"] += acc["first"]
+        s["first_token_count"] += 1
+    s["tokens_out"] += acc["out"]
+    s["tokens_in"] += acc["in"]
+    s["draft_attempts"] += acc["draft"]
+    s["draft_accepted"] += acc["accepted"]
+    s["reasoning_chars"] += acc["reasoning"]
+    if acc["reasoning"] > s["reasoning_chars_max"]:
+        s["reasoning_chars_max"] = acc["reasoning"]
+    if acc["tools_declared"] and not acc["tool_calls"]:
+        s["turns_no_tool_call"] += 1
+    if (status or 0) >= 400:
+        s["errors"] += 1
 
 
 def vram_free_mib_cached():
@@ -417,6 +479,66 @@ def wait_loaded(model, timeout_s=1500):
     return False
 
 
+def lease_mode():
+    """Who gpu-mode handed the card to last. ./gpu-mode.sh writes the mode on
+    every switch; a missing/empty file means gpu-mode has never run since boot,
+    which is the llm lease (nothing else can hold the card). This is what keeps
+    an alias wake from loading a 90 GB model while someone is gaming."""
+    try:
+        with open(LEASE_FILE) as f:
+            mode = f.read().strip()
+    except OSError:
+        return "llm"
+    return mode or "llm"
+
+
+def wait_for_vram(need):
+    """Wait (<=120 s) for `need` MiB to be free. amd-smi not answering counts
+    as "go": the gate is a margin against a not-yet-dead predecessor, not a
+    reservation — the same posture as gpu-mode.sh's."""
+    if not need:
+        return True
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        free = free_vram_mib()
+        if free is None or free >= need:
+            return True
+        time.sleep(2)
+    return False
+
+
+def wake_default(alias):
+    """Bring up the engine an alias falls back to when nothing is resident.
+    Called only with swap_lock held, only when live_model() is None and the
+    lease is the llm one. No engine is stopped — there is nothing to stop.
+    True when the target is loaded."""
+    wake_id = alias.get("wake") or BOOT
+    if wake_id not in BY_ID:
+        log(f"alias {alias['id']} names wake {wake_id}, which is not in the table")
+        return False
+    target = BY_ID[wake_id]
+    t0 = time.monotonic()
+    log(f"WAKE {wake_id} (nothing resident; unit {target['unit']})")
+    if not wait_for_vram(int(target.get("vram_min_mib", 0))):
+        log(f"VRAM never reached {target.get('vram_min_mib')} MiB free; starting anyway")
+    try:
+        systemctl("start", target["unit"])
+    except Exception as e:
+        log(f"start {target['unit']} failed: {e}")
+        WAKES["failures"] += 1
+        return False
+    if wait_loaded(target):
+        secs = time.monotonic() - t0
+        WAKES["count"] += 1
+        WAKES["last_seconds"] = round(secs, 1)
+        WAKES["model"] = wake_id
+        log(f"wake done in {secs:.0f}s: {wake_id} loaded")
+        return True
+    WAKES["failures"] += 1
+    log(f"FAILED to bring up {wake_id}; journalctl -u {target['unit']}")
+    return False
+
+
 def do_swap(target_id):
     """Stop the live engine, start BY_ID[target_id], wait ready. True on success.
 
@@ -461,15 +583,9 @@ def do_swap(target_id):
     except Exception as e:
         log(f"stop {cur['unit']} failed: {e}; the live model stays put")
         return False
-    need = int(target.get("vram_min_mib", 0))
-    deadline = time.monotonic() + 120
-    while time.monotonic() < deadline:
-        free = free_vram_mib()
-        if free is None or free >= need:
-            break
-        time.sleep(2)
-    else:
-        log(f"VRAM did not reach {need} MiB free; starting anyway (before_load may stop sd-server)")
+    if not wait_for_vram(int(target.get("vram_min_mib", 0))):
+        log(f"VRAM did not reach {target.get('vram_min_mib')} MiB free; "
+            f"starting anyway (before_load may stop sd-server)")
     started = True
     try:
         systemctl("start", target["unit"])
@@ -491,10 +607,48 @@ def do_swap(target_id):
 
 
 def route(target_id):
-    """Resolve a request for `target_id` to a live engine port, or (None, 503 body)."""
+    """Resolve a request to (engine port, lane id), or (None, None, 503/409 body)."""
+    alias = BY_ALIAS.get(target_id)
+    if alias is not None:
+        # A virtual model names the CARD, not an engine: whatever is resident
+        # answers and a swap is never considered. If nothing is resident the
+        # alias may wake its `wake` target, but only while gpu-mode says the
+        # card is on the llm lease — a background agent must not take VRAM
+        # away from Flux or a game.
+        live = live_model()
+        if live is None:
+            mode = lease_mode()
+            if mode != "llm":
+                return None, None, {
+                    "error": {
+                        "type": "unavailable",
+                        "message": f"the R9700 is leased to gpu-mode {mode}: nothing is loaded, and "
+                        "the shim will not start a model while the card belongs to something else "
+                        "— run `gpu-mode llm` on zen3-nixos",
+                    }
+                }
+            with swap_lock:
+                live = live_model()  # a parallel request may have woken it while we queued
+                if live is None:
+                    wake_id = alias.get("wake") or BOOT
+                    if not wake_default(alias):
+                        return None, None, {
+                            "error": {
+                                "type": "server_error",
+                                "message": f"alias {target_id} could not load {wake_id}: "
+                                f"journalctl -u {BY_ID[wake_id]['unit']}",
+                            }
+                        }
+                    live = live_model()
+            if live is None:
+                return None, None, {
+                    "error": {"type": "unavailable", "message": "the card went idle mid-wake"}
+                }
+        return BY_ID[live]["port"], live, None
+
     live = live_model()
     if live is None:
-        return None, {
+        return None, None, {
             "error": {
                 "type": "unavailable",
                 "message": "no Strata engine is running: the R9700 is off the llm lease "
@@ -505,9 +659,9 @@ def route(target_id):
         with swap_lock:
             ok = do_swap(target_id)
         if ok is None:
-            return None, {"error": {"type": "unavailable", "message": "the card went idle mid-swap"}}
+            return None, None, {"error": {"type": "unavailable", "message": "the card went idle mid-swap"}}
         if ok == "busy":
-            return None, {
+            return None, None, {
                 "_status": 409,
                 "error": {
                     "type": "conflict",
@@ -516,14 +670,14 @@ def route(target_id):
                 }
             }
         if not ok:
-            return None, {
+            return None, None, {
                 "error": {
                     "type": "server_error",
                     "message": f"swap to {target_id} failed and {BY_ID[live]['id']} was restarted; "
                     f"journalctl -u {BY_ID[live]['unit']} -u {BY_ID[target_id]['unit']}",
                 }
             }
-    return BY_ID[target_id]["port"], None
+    return BY_ID[target_id]["port"], target_id, None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -572,8 +726,31 @@ class Handler(BaseHTTPRequestHandler):
                 if m.get("max_ctx"):
                     entry["meta"] = {"n_ctx": int(m["max_ctx"])}
                 data.append(entry)
+        # The virtual names. "loaded" whenever an engine is resident — an alias
+        # never pays a swap, so its window is the LIVE engine's, whatever it
+        # happens to be; when nothing is resident it is the wake target's, which
+        # is what the alias will load on the first request.
+        for a in ALIASES:
+            ctx_src = BY_ID[live] if live else BY_ID[a.get("wake") or BOOT]
+            entry = {
+                "id": a["id"],
+                "object": "model",
+                "status": {"value": "loaded" if live else "unloaded"},
+                "architecture": {
+                    "input_modalities": a.get("modalities") or ["text", "image"],
+                    "output_modalities": ["text"],
+                },
+            }
+            if ctx_src.get("max_ctx"):
+                entry["meta"] = {"n_ctx": int(ctx_src["max_ctx"])}
+            if a.get("description"):
+                entry["description"] = a["description"]
+            if a["id"] not in seen:
+                seen.add(a["id"])
+                data.append(entry)
         self._json(200, {"object": "list", "data": data,
-                         "swap": {"live": live, "default": BOOT}})
+                         "swap": {"live": live, "default": BOOT,
+                                  "aliases": [a["id"] for a in ALIASES]}})
 
     def _status_stub(self):
         """GET /v1/status with nothing live: gpu-mode.sh's json_field still parses this."""
@@ -639,6 +816,27 @@ class Handler(BaseHTTPRequestHandler):
                     ),
                     "turns_no_tool_call": s.get("turns_no_tool_call", 0),
                 })
+            # A virtual name gets its own row: how many requests said "whatever
+            # is on the card", and how much work that ask produced. The tokens
+            # are also counted against the lane that did them.
+            alias_rows = []
+            for a in ALIASES:
+                s = ALIAS_STATS.get(a["id"]) or {}
+                secs = s.get("seconds", 0.0)
+                out = s.get("tokens_out", 0)
+                alias_rows.append({
+                    "alias": a["id"],
+                    "wake": a.get("wake") or BOOT,
+                    "live": live,
+                    "requests": s.get("requests", 0),
+                    "errors": s.get("errors", 0),
+                    "seconds_busy": round(secs, 2),
+                    "tokens_out": out,
+                    "tokens_in": s.get("tokens_in", 0),
+                    "tok_per_s": round(out / secs, 1) if secs > 0 and out else None,
+                    "reasoning_chars": s.get("reasoning_chars", 0),
+                    "turns_no_tool_call": s.get("turns_no_tool_call", 0),
+                })
         return {
             "service": "strata-swap",
             "started": STARTED,
@@ -646,7 +844,10 @@ class Handler(BaseHTTPRequestHandler):
             "live": live,
             "vram_free_mib": vram_free_mib_cached(),
             "swaps": SWAPS,
+            "wakes": WAKES,
+            "lease": lease_mode(),
             "models": rows,
+            "aliases": alias_rows,
         }
 
     def _metrics_prometheus(self):
@@ -656,6 +857,8 @@ class Handler(BaseHTTPRequestHandler):
             f"strata_swap_uptime_seconds {m['uptime_seconds']}",
             f"strata_swap_swaps_total {m['swaps']['count']}",
             f"strata_swap_swap_seconds_last {m['swaps']['last_seconds']}",
+            f"strata_swap_wakes_total {m['wakes']['count']}",
+            f"strata_swap_wake_seconds_last {m['wakes']['last_seconds']}",
         ]
         if m["vram_free_mib"] is not None:
             lines.append(f"strata_swap_vram_free_mib {m['vram_free_mib']}")
@@ -681,6 +884,17 @@ class Handler(BaseHTTPRequestHandler):
             lines.append(f"strata_swap_reasoning_chars_total{{{q}}} {r['reasoning_chars']}")
             lines.append(f"strata_swap_reasoning_chars_max{{{q}}} {r['reasoning_chars_max']}")
             lines.append(f"strata_swap_turns_no_tool_call_total{{{q}}} {r['turns_no_tool_call']}")
+        for r in m["aliases"]:
+            q = f'alias="{r["alias"]}"'
+            lines += [
+                f"strata_swap_alias_requests_total{{{q}}} {r['requests']}",
+                f"strata_swap_alias_errors_total{{{q}}} {r['errors']}",
+                f"strata_swap_alias_seconds_total{{{q}}} {r['seconds_busy']}",
+                f"strata_swap_alias_tokens_out_total{{{q}}} {r['tokens_out']}",
+                f"strata_swap_alias_tokens_in_total{{{q}}} {r['tokens_in']}",
+                f"strata_swap_alias_reasoning_chars_total{{{q}}} {r['reasoning_chars']}",
+                f"strata_swap_alias_turns_no_tool_call_total{{{q}}} {r['turns_no_tool_call']}",
+            ]
         return "\n".join(lines) + "\n"
 
     CLIENT_POLL = 0.5  # seconds between downstream EOF checks
@@ -699,7 +913,7 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, ValueError):
             return True
 
-    def _proxy(self, method, body=None, model_id=None):
+    def _proxy(self, method, body=None, model_id=None, alias_id=None):
         """Stream through to `self.upstream_port` (chunk-by-chunk: SSE included),
         and CANCEL the upstream the moment the downstream client disappears.
 
@@ -797,26 +1011,12 @@ class Handler(BaseHTTPRequestHandler):
                         pass
             finally:
                 count_proxy(port, -1)
-                if model_id:
-                    with STATS_LOCK:
-                        s = stat(model_id)
-                        s["requests"] += 1
-                        s["seconds"] += time.monotonic() - t0
-                        s["stream_bytes"] += acc["bytes"]
-                        if acc["first"] is not None:
-                            s["first_token_seconds"] += acc["first"]
-                            s["first_token_count"] += 1
-                        s["tokens_out"] += acc["out"]
-                        s["tokens_in"] += acc["in"]
-                        s["draft_attempts"] += acc["draft"]
-                        s["draft_accepted"] += acc["accepted"]
-                        s["reasoning_chars"] += acc["reasoning"]
-                        if acc["reasoning"] > s["reasoning_chars_max"]:
-                            s["reasoning_chars_max"] = acc["reasoning"]
-                        if acc["tools_declared"] and not acc["tool_calls"]:
-                            s["turns_no_tool_call"] += 1
-                        if (acc["status"] or 0) >= 400:
-                            s["errors"] += 1
+                secs = time.monotonic() - t0
+                with STATS_LOCK:
+                    if model_id:
+                        accumulate(STATS, model_id, acc, acc["status"], secs)
+                    if alias_id:
+                        accumulate(ALIAS_STATS, alias_id, acc, acc["status"], secs)
                 if conn is not None:
                     try:
                         conn.close()
@@ -854,14 +1054,20 @@ class Handler(BaseHTTPRequestHandler):
         return h
 
     def _pick_target(self, body_bytes):
-        """The model a request asks for, exactly; anything unknown/absent -> live/BOOT."""
+        """The model a request asks for, exactly — a table engine OR a virtual
+        alias. Anything unknown/absent -> None, i.e. the live engine untouched.
+        (An unknown name already goes to whatever is live, so an alias would
+        work by accident; naming it here is what makes it advertised, drained
+        and counted rather than a typo that happens to land.)"""
         if not body_bytes:
             return None
         try:
             asked = json.loads(body_bytes.decode("utf-8", "replace")).get("model")
         except Exception:
             return None
-        return asked if isinstance(asked, str) and asked in BY_ID else None
+        if isinstance(asked, str) and (asked in BY_ID or asked in BY_ALIAS):
+            return asked
+        return None
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
@@ -900,11 +1106,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(413, {"error": {"type": "invalid_request", "message": "strata-swap: body too large"}})
         body = self.rfile.read(n) if n else b""
         target = self._pick_target(body) if path in MODEL_BODY_PATHS else None
-        if target is not None and _is_probe(body):
+        if target is not None and target not in BY_ALIAS and _is_probe(body):
             # "Are you still there?" is answered by whatever is live: a reload
             # (tens of GB, tens of seconds) to emit one token is pure waste, and
             # it would stop another client's turn. serve answers a foreign
-            # `model` name with the loaded engine — this is the nod.
+            # `model` name with the loaded engine — this is the nod. (An alias
+            # needs no such special case: it already goes to the live engine.)
             live_now = live_model()
             if live_now is not None and live_now != target:
                 log(f"NOD {target} -> {live_now} (probe: {n} body bytes; no swap)")
@@ -913,17 +1120,26 @@ class Handler(BaseHTTPRequestHandler):
             live = live_model()
             if live is None:
                 return self._json(503, {"error": {"type": "unavailable", "message": "the LLM lease is off: gpu-mode llm"}})
-            port, err = BY_ID[live]["port"], None
+            port, lane, err = BY_ID[live]["port"], live, None
         else:
-            port, err = route(target)
+            port, lane, err = route(target)
         if err:
+            if target in BY_ALIAS:
+                # The alias asked and the shim could not answer (leased away,
+                # or the wake failed). Count it: a virtual lane that is refused
+                # is as interesting as one that is served.
+                with STATS_LOCK:
+                    s = stat(ALIAS_STATS, target)
+                    s["requests"] += 1
+                    s["errors"] += 1
             return self._json(err.pop("_status", 503), err)
         self.upstream_port = port
-        # `target` is only set when the request named a table model, and after a
-        # successful swap the live lane IS that target; anything else goes to
-        # whatever is live. Either way the counters key on the engine that
-        # actually answered.
-        return self._proxy("POST", body, model_id=target or live)
+        # `target` is only set when the request named a table model or an alias,
+        # and after a successful swap the live lane IS that target; anything
+        # else goes to whatever is live. Either way the per-lane counters key on
+        # the engine that actually answered, and a request that came in through
+        # a virtual name is additionally counted against that name.
+        return self._proxy("POST", body, model_id=lane, alias_id=target if target in BY_ALIAS else None)
 
     do_PUT = do_POST  # serve has none today; treat like POST for completeness
 
@@ -940,4 +1156,7 @@ if __name__ == "__main__":
             log(f"WARNING: {u} not on PATH; swaps needing it will fail (check the unit's path=)")
     log(f"listening on 127.0.0.1:{LISTEN_PORT}; models: "
         + ", ".join(f"{m['id']} -> :{m['port']} ({m['unit']})" for m in MODELS))
+    if ALIASES:
+        log("virtual models: "
+            + ", ".join(f"{a['id']} -> whatever is resident (wake {a.get('wake') or BOOT})" for a in ALIASES))
     ThreadingHTTPServer(("127.0.0.1", LISTEN_PORT), Handler).serve_forever()

@@ -1660,6 +1660,28 @@ almost entirely fixed cost.
   `ai.strataModel` (only `strata.service` has wantedBy). `strata-batch` still
   means flash-next-batching; on the ownPath partner the batch2 config is
   `parallel = 1`, a documented no-op.
+- **A virtual model: `r9700-current` (2026-12-21).** The swap table gained a
+  second list, `aliases`, and the shim treats an alias as "the card" rather
+  than an engine: `model: "r9700-current"` is answered by **whatever is
+  resident** and is never considered for a swap, because an agent that does not
+  care which competent model it gets should not pay a 30-90 s reload for one.
+  If nothing is resident it *does* load something — the alias's `wake` entry
+  (default: the table's first entry, i.e. `config.ai.strataModel`, currently
+  `qwen38-looped`) — and that is the only case in which the shim starts an
+  engine from cold. It is gated on the lease marker `gpu-mode.sh` writes,
+  `/var/lib/gpu-mode/lease` (`llm|sd|game`, written before the units move; the
+  directory is a tmpfiles rule in `gpu-mode.nix`): under `sd` or `game` the
+  alias 503s like any other request, so a stray background call cannot take
+  VRAM away from Flux or a game. Wakes are logged as `WAKE` and counted apart
+  from swaps (`wakes` in `/swap/metrics`, `strata_swap_wakes_total` in
+  Prometheus); alias requests get their own row (`aliases`,
+  `strata_swap_alias_*`) *in addition to* the lane that did the work.
+  `/v1/models` advertises the alias as `loaded` with the **live** engine's
+  `meta.n_ctx` (the wake target's window when nothing is up) — exactly the
+  field opencode's auto-context plugin reads, so it appears in the picker with
+  no client-side config. Two consequences: an alias request arriving while a
+  swap is in flight queues on `swap_lock` behind it, and an alias never starts
+  an engine onto a card another lease is holding.
 - **A client that hangs up now cancels the request (`CANCEL` in the shim's
   log).** `_proxy()` runs the upstream leg in a worker thread and watches the
   *client* socket with `select`+`MSG_PEEK` every 0.5 s; on EOF it
