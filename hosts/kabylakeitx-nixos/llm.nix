@@ -23,11 +23,17 @@
 # swap (the 'building ... ssh-ng' lines doubling was the retry/fallback
 # loop; AGENTS.md, "nixpkgs cudaPackages compiles every CUDA arch").
 let
+  # Pin bumped 2026-12-21 to the merge of upstream PR 3215 (`lcp` context
+  # checkpoint eviction), which is the conversation-parking feature the run line
+  # below uses. Verified: ./sm75-arch.patch still applies cleanly to this rev
+  # (`patch -p1 --dry-run`). Measured result: the `lcp` eviction strategy itself
+  # is a regression on this box (see the comment on -ctx-ckpt-e below), so the
+  # bump is kept for the park/checkpoint code it carries, not for `lcp`.
   ik-src = pkgs.fetchFromGitHub {
     owner = "ikawrakow";
     repo = "ik_llama.cpp";
-    rev = "294604fa5941a2512d2cde14d8374103b9104eea";
-    sha256 = "sha256-TwoEQpE42Z1J24keu2o9gwPhqhjwMkycpRluidGNQOE=";
+    rev = "cd09dcac742026a700039dbb2004c83ad279fe36";
+    sha256 = "sha256-+H0ji/TjeB5XgYaP2SoGbc+08WBDfjK9uPlQlEOlagk=";
   };
   # Upstream's .devops/nix/package.nix defaults useCuda from `config`
   # (the flake's nixpkgs config) — callPackage injects pkgs.config
@@ -95,6 +101,49 @@ let
   # user units are gone from /etc/systemd/user and home-manager's Plasma
   # config is switched off by users/cjdell/default.nix (plasma6.enable is
   # false here), so no login or boot can bring it back.
+  # Conversation parking — a conversation's state is parked in HOST RAM so a
+  # conversation switch does not re-prefill. Two cooperating mechanisms in
+  # ik_llama.cpp, both host RAM and never VRAM:
+  #   -cram N      the parked-conversation cache. When the single slot is about
+  #                to lose a conversation (f_keep < -crs, default 0.5) the whole
+  #                seq state — KV cells *and* the Gated DeltaNet conv/recurrent
+  #                state, which cannot be rewound — is copied into a RAM cache;
+  #                a later request matching a parked entry is hot-swapped in with
+  #                llama_state_seq_set_data instead of being prefilled.
+  #                Default 8192 MiB; capped at 3072 here because this box has 31
+  #                GiB total and ~24.5 GiB of the model lives in the page cache
+  #                the CPU-resident experts read on every prefill: an unbounded
+  #                park evicts that page cache and prefill collapses. Measured
+  #                cost of one parked conversation: 898 MiB at 41,333 tokens
+  #                (8 checkpoints x 63 MiB + the KV state), so 3072 MiB holds
+  #                ~3 conversations.
+  #   -ctx-ckpt    per-slot context checkpoints: a state snapshot at a position,
+  #                so a continuation re-prefills only from the deepest VALID one.
+  #
+  # -ctx-ckpt 8 (default 32): measured, cap 8 and cap 16 re-prefill exactly the
+  # same tokens on the 41K-token replay, but cap 16 holds 1404 MiB of checkpoints
+  # per parked conversation instead of 898 MiB and pushed peak RSS to 26,071 MiB
+  # (vs 23,932 MiB) on a 31 GiB box. 8 is the point where more snapshots stop
+  # buying anything.
+  #
+  # -ctx-ckpt-e lcp is deliberately NOT used, despite being the reason the pin
+  # was bumped (upstream PR 3215, merged 2026-12-21). Measured with
+  # scripts/qwen4-park-ab.sh on this box, same replay, 41K-token conversation,
+  # cap 8:
+  #   variance: 76,467 tokens re-prefilled / 246.9 s   (A-back = 5 tokens)
+  #   lcp:      148,531 tokens re-prefilled / 431.6 s  (A-back = 17,001 tokens)
+  # `lcp` pins the slots on the longest-common-prefix root and then updates only
+  # that root, so the tail stops advancing: from turn 9 on every turn re-reads
+  # from 24,324 (6,798 -> 10,199 -> 13,600 -> 17,001 tokens), and the full parked
+  # restore that `variance` gets (5 tokens) never fires. At cap 4 — upstream's
+  # recommendation — it is worse still (62,879 tokens on the short replay: a
+  # subagent fork off the shared prefix re-reads all 3,931 prefix tokens instead
+  # of landing on the 2,048 checkpoint). Upstream's 127.3 s -> 6.92 ms result does
+  # not reproduce on this engine path/context size. Re-test if a future release
+  # changes the eviction code.
+  #
+  # -cram-n-min 2048: title/probe one-shot requests must not evict a parked
+  # conversation.
   # -ctx-ckpt-i 2048 (default 512): ik_llama.cpp stamps context checkpoints
   # from llama_kv_cache_seq_pos_max, which lags on this recurrent-hybrid
   # (Gated DeltaNet) path, so at interval 512 the entries come out
@@ -119,7 +168,8 @@ let
       --jinja --alias qwen4-35b-a3b --host 0.0.0.0 --port 8181 \
       --temp 0.6 --presence-penalty 1.0 \
       --metrics \
-      -ctx-ckpt-i 2048
+      -ctx-ckpt 8 -ctx-ckpt-i 2048 \
+      -cram 3072 -cram-n-min 2048
   '';
 in
 {

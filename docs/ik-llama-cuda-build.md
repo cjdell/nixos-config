@@ -341,3 +341,54 @@ candidate as an ad-hoc `llama-server` with the deployed flags plus `EXTRA_FLAGS`
 samples VRAM every second, and reports prefill/decode from llama's own per-request
 `prompt eval time` / `eval time` lines. Big prompts are posted from a file — a
 122K-token payload is ~400 KB of JSON and curl rejects it as argv.
+
+## 2026-12-21: conversation parking — host-RAM conversation state, and why upstream's `lcp` eviction does not reproduce here
+
+The Qwen4 lane has **one slot** (`-np 1`): a second slot would need its own share of the 721 MiB KV pool at 131K and the card has no room. So when the main agent and a subagent alternate, the single slot is handed over and the previous conversation's state is thrown away — the next turn re-reads the whole prompt. That is the journal line `prompt eval time = 78263 ms / 32615 tokens`: **78 s of prefill for one turn**. Over 12 h of live traffic before this change: 42 requests, **112,275 prompt tokens prefilled in 409 s**, worst single turn 32,615 tokens / 78.3 s, and 34 `dropping invalid context checkpoint` lines against only 3 checkpoint restores.
+
+ik_llama.cpp has two mechanisms that fix this without touching VRAM; both keep their state in **host RAM**:
+
+- **the parked-conversation cache** (`-cram`, `-crs`, `-cram-n-min`). When the slot is about to lose a conversation (`f_keep < -crs`, i.e. more than half of the cached prompt would be discarded), `prompt_save()` calls `llama_state_seq_get_data()` and copies the *entire* sequence state — KV cells **and** the Gated DeltaNet conv/recurrent state, which cannot be rewound — into a RAM cache. A later request that matches a parked entry is hot-swapped back with `llama_state_seq_set_data` instead of being prefilled. Measured: a parked 41,333-token conversation costs **898 MiB**.
+- **context checkpoints** (`-ctx-ckpt`, `-ctx-ckpt-i`). A snapshot of the state at a position, so a continuation re-prefills only from the deepest *valid* checkpoint (valid = `pos_min < pos_next - n_swa` — the reason the zero-width checkpoints at the default interval 512 were useless on this hybrid).
+
+Upstream shipped a new eviction strategy the same day: **PR 3215** (`--ctx-checkpoints-eviction lcp`, merged 2026-12-21, opt-in; `variance` stays the default). Its claim, on Qwen4-35B-A3B with OpenCode subagents: **127.3 s** of shared-prefix re-evaluation → **6.92 ms** checkpoint restore + 195 ms of new tokens, with `--ctx-checkpoints 4 --ctx-checkpoints-interval 0`.
+
+### Measured here: `lcp` is a regression on this box
+
+Harness: `scripts/qwen4-park-replay.sh` replays the shape agent traffic has on one slot — a conversation that grows turn by turn, a subagent fork off the **same** prefix, a return to the long conversation, a deep parked conversation, then a return again — and reads the tokens the engine really prefilled from its own API echo (`"prompt_n":N,"prompt_ms":M`). `scripts/qwen4-park-ab.sh` runs the same replay against ad-hoc servers so **only the parking flags differ** (each case is a cold model load). Tokens are counted per request; "5 tokens" means a full parked restore.
+
+Short replay (prefix ~3.9K tokens, 5 turns, conversation 13.2K):
+
+| config | tokens re-prefilled | prefill s | peak RSS | fork (B1) | return (A-back) |
+| --- | --- | --- | --- | --- | --- |
+| old pin, `variance`, ckpt 32, `-cram 8192` | 47,218 | 144.1 | 24,500 MiB | 1,883 | 5 |
+| new pin, `variance`, ckpt 8, `-cram 3072` | 47,218 | 141.8 | 23,009 MiB | 1,883 | 5 |
+| new pin, **`lcp`**, ckpt 4, interval 2048 | 62,879 | 195.8 | 23,145 MiB | 3,931 | 4,632 |
+| new pin, **`lcp`**, ckpt 4, interval 0 | 64,927 | 199.7 | 23,368 MiB | 3,931 | 4,632 |
+| new pin, **`lcp`**, ckpt 8, interval 2048 | 47,218 | 158.9 | 23,854 MiB | 1,883 | 5 |
+
+Deep replay (prefix ~3.9K tokens, 12 turns, conversation 41,333 tokens, deep park 60K) — the depth where eviction actually bites:
+
+| config | tokens re-prefilled | prefill s | peak RSS | parked checkpoints |
+| --- | --- | --- | --- | --- |
+| `variance`, ckpt **8**, `-cram 3072` | **76,467** | 246.9 | 24,022 MiB | 8 × 63 MiB = 898 MiB |
+| `variance`, ckpt **16**, `-cram 3072` | 76,467 | 246.8 | **26,071 MiB** | 16 × 63 MiB = 1,404 MiB |
+| `lcp`, ckpt **8**, `-cram 3072` | **148,531** | 431.6 | 24,531 MiB | 898 MiB |
+
+Why `lcp` fails here: it pins the checkpoint slots on the longest-common-prefix root and then updates **only that root**, so the tail stops advancing. From turn 9 on every turn re-reads from 24,324 (6,798 → 10,199 → 13,600 → 17,001 tokens growing each turn), and the parked-conversation full restore that `variance` gets (5 tokens) never fires — returning to the conversation re-prefills 17,001 tokens. At cap 4, upstream's own recommendation, it is worse still: the pinned roots consume the slots, the 2,048 interval checkpoint is gone, and a fork re-reads its entire 3,931-token prefix.
+
+`variance` at cap 8 keeps **both**: the root checkpoint at 2,048 is still there at 41K depth (the fork restores there, 1,883 of 3,941 tokens prefilled) *and* a rolling tail that advances every turn (17,521 → 41,320), so each turn only pays for what is new.
+
+### Deployed
+
+```
+-ctx-ckpt 8 -ctx-ckpt-i 2048 -cram 3072 -cram-n-min 2048
+```
+
+- `-ctx-ckpt-i 2048` (default 512) is load-bearing: at 512 the checkpoints come out zero-width on this Gated DeltaNet path and the validity rule drops them near the prompt end (28 `forcing full prompt re-processing` resets in 20 min of live play). Do **not** set it `<=0` — `apply_checkpoint` is called unconditionally, an empty checkpoint list hits the same `do_reset` branch, and every partial reuse re-prefills.
+- `-ctx-ckpt 8`: cap 16 re-prefills the identical tokens but costs 1.4 GiB of park RAM and 2 GiB of peak RSS on a 31 GiB box; 8 is where more snapshots stop buying anything.
+- `-cram 3072`: the wall is RAM, not the card — 24.5 GiB of the model is mmap'd page cache the CPU-resident experts read on every prefill, and an unbounded park evicts it. 3072 MiB holds ~3 conversations at 41K tokens.
+- `-cram-n-min 2048`: a title/probe one-shot must not evict a real parked conversation.
+- The pin bump to `cd09dcac…` is kept (it carries the park/checkpoint code and `sm75-arch.patch` still applies), **but `-ctx-ckpt-e lcp` is not used**. Re-test it if a future release changes the eviction code.
+
+Peak VRAM across every case: 5,338–5,360 MiB — parking never touches the card, which is the whole point on a 6 GiB GPU.
