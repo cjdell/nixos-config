@@ -113,11 +113,12 @@ let
     model
     "--alias"
     alias
-    # 131072, not the native 1048576: the single 256-dim KV head makes 128K
-    # cost ~1.5 GB, so the window is a client limit, not a memory problem —
-    # raising it is one line once the lane is trusted.
+    # 262144, not the native 1048576: the single 256-dim KV head makes even
+    # 256K cost ~3 GB, which spills to system RAM past the ~1.3 GB of free
+    # VRAM. Upstream only verified retrieval to 128K (#35208); deeper is
+    # empirically fine here. 512K/1M are one-line raises if ever needed.
     "--ctx-size"
-    "131072"
+    "262144"
     # fit default (NO --n-gpu-layers — see the header).
     "--ubatch-size"
     "2048"
@@ -149,7 +150,7 @@ let
     kind = "llama";
     # llama-server's /v1/models reports no meta; the shim advertises this as
     # meta.n_ctx so opencode's auto-context sizes the model correctly.
-    maxCtx = 131072;
+    maxCtx = 262144;
   };
 
 in
