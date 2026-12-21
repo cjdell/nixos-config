@@ -36,14 +36,14 @@
 #     "performance" (EPP=performance, intel_pstate max_perf_pct=100), but on
 #     intel_pstate it drives max_perf_pct/EPP, *not* scaling_max_freq —
 #     verified by toggling profiles with a cap applied: all eight policies
-#     stayed at 2400000 and cur_freq tracked it. So the cap survives PPD and
-#     the Plasma profile menu keeps working. Do NOT move this to
+#     stayed at 2400000 and cur_freq tracked it. So the cap survives PPD.
+#     Do NOT move this to
 #     `intel_pstate/max_perf_pct` instead: PPD does rewrite that one.
 #   * It does not need a resume hook to fight the driver. With
 #     `hardware.nvidia.powerManagement.enable = false` the TCC cooling driver
 #     never loads, so no in-kernel cooling device clamps these policies. The
 #     re-apply on suspend/resume below is only insurance (common/nosleep.nix
-#     is currently commented out, so this desktop can suspend).
+#     is currently commented out, so the box can still suspend).
 #
 # Change the ceiling by editing capKHz, or at runtime with `cpu-cap 2600`
 # (MHz or kHz, `cpu-cap off` removes it) — that is temporary until the next
