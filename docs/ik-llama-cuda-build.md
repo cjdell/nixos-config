@@ -260,6 +260,9 @@ prefilled context** (`-ctx-ckpt-i 2048`), not bulk ingest — a cold full
 131K prompt is ~23 min of prefill on this bus. The plugin's
 `staticModels` (now `context: 131072`, `input: ["text"]`) mirrors the
 run line; the live probe's `max_model_len` remains the SSOT while up.
+**Superseded 2026-12-21:** the ~62-94 t/s ceiling was a CPU/GPU offload
+*threshold*, not the bus — see "The expert-offload threshold" below; the
+same line now prefills at ~450 t/s and a cold 131K ingest is ~5 min.
 
 Verified 2026-12-19 (twice, from an idle card): the hook fires, `gpu-mode llm` stops
 folding and loads the model, the retried request answers, and `rtx2060/qwen4-35b-a3b`
@@ -267,3 +270,74 @@ is selectable in the picker with the lane down. Note that in `opencode run -m �
 resolve the model **before** the plugin's first registration lands (a ~100 ms
 catalog-snapshot race); in the TUI, where the picker is read after startup, it is
 there.
+
+## 2026-12-21: the expert-offload threshold — prefill 62 → 450 t/s
+
+The "PCIe is the ceiling" reading of the 62 t/s prefill was wrong. ik_llama.cpp
+(PR 520, discussion #1812) decides per matmul whether to compute a
+**CPU-resident** MoE expert block on the GPU by
+
+```
+ubatch * active_experts  >=  N * total_experts        (N = -cuda offload-batch-size)
+```
+
+with `N = 32` by default. For Qwen4-35B-A3B (256 experts, 8 routed per token)
+that threshold is **1024 tokens**, and this lane runs the default `-ub 512`, so
+*every* prefill batch took the CPU path: an i7-7700 whose governor caps at 2.4
+GHz doing 8 expert matmuls per token. `-cuda offload-batch-size=16` moves the
+threshold to exactly 512 and the experts are streamed to the card instead —
+prefill goes from ~62 t/s to **~450 t/s** on a 122K-token prompt, ~7×, with peak
+VRAM changed by ~4 MiB (the upload rides the compute buffers, not a new
+allocation).
+
+ikawrakow's own derivation of the optimum is `q × F_cpu / S_pcie`; for IQ2_XS
+(`q ≈ 0.29` bytes/weight), ~0.3 TFLOPS of CPU and 15.75 GB/s of PCIe 3.0 that is
+**6–16**, which is why the default 32 is simply the wrong number for this box —
+it is calibrated for a fast CPU and a slow link. Decode is untouched by the
+threshold (a 1-token batch never crosses it), so the decode number is entirely a
+function of the expert cache.
+
+Measured on the card, all with `-ngl 99 -ncmoe 40 -c 131072 -ctk q4_0 -ctv q4_0
+-fa 1` (peak = max `nvidia-smi` used sampled every 1 s; llama's usable ceiling is
+**5751 MiB**, and the 131K KV self size is 721 MiB):
+
+| cache | extra flags | depth | peak MiB | prefill t/s | sustained decode t/s |
+| --- | --- | --- | --- | --- | --- |
+| 768 (deployed) | — | 11.5K | 4524 | 61.6 | 31.94 |
+| 1024 | — | 11.5K | 4780 | 62.5 | 33.29 |
+| 1280 | — | 11.5K | 5036 | 62.9 | 35.79 |
+| 1536 | — | 11.5K | 5292 | 62.8 | 37.40 |
+| 1792 | — | 11.5K | 5596 | 60.7 | 38.60 |
+| 2048 / 2304 | — | — | — | **does not load** (`cudaMalloc` 493 MiB → OOM) | — |
+| 1536 | `-cuda offload-batch-size=16` | 122K | 5516 | 449.3 | 30.96 |
+| 1536 | same + `--moe-cache-policy classlru` | 122K | 5516 | 451.3 | **33.26** |
+| 1664 | same + classlru | 122K | 5644 | 453.4 | 32.90 |
+| 1792 | same + classlru | 122K | **5750** | — | OOM on the first ubatch |
+| 1280 | same + `-b 2048 -ub 1024` | 122K | **5750** | — | OOM |
+| 1280 | same + `-b 2048 -ub 1024` | 30K | 5646 | 596.7 | 34.52 |
+
+Readings:
+
+- **Cache size never moved prefill** (61.6 → 62.9 t/s across 768–1280) because
+  the experts were on the CPU either way. It moves decode: the cache is what
+  decode rides. 1792 MiB is the largest that *loads*, and 2048 MiB is the load
+  cliff.
+- **Depth is the VRAM wall, not load.** 1792 MiB cache loads fine and dies on the
+  first ubatch at 5750 MiB; 1536 MiB peaks at 5516 MiB at 122K and leaves the
+  ~250 MiB the sparse-FA scratch needs. Same for `-ub 1024`: at 30K tokens it is
+  30 % faster prefill, at 122K it OOMs, because the attention compute buffers
+  double. So the deployed line keeps `-ub 512` and takes the 450 t/s that the
+  threshold alone gives.
+- **`classlru` (ik PR 2861) is free decode**: identical VRAM, +7 % sustained
+  decode at 122K depth (33.26 vs 30.96). It is the deployed policy.
+- RSS peaks at 24.4 GiB (unit `MemoryMax = "30G"`), so the pinned host experts are
+  the RAM limit, not the card.
+- `llama-bench` with the deployed flags and a 768 MiB cache reproduces the doc's
+  "94 t/s" only as a burst: pp512 68.1, pp4096 74.4, pp16384 70.0 — the earlier
+  94.3 was pp512 with `q8_0` KV, and sustained prefill was never that high.
+
+Harness: `scripts/qwen4-cache-sweep.sh <cache...>` stops the lane, runs each
+candidate as an ad-hoc `llama-server` with the deployed flags plus `EXTRA_FLAGS`,
+samples VRAM every second, and reports prefill/decode from llama's own per-request
+`prompt eval time` / `eval time` lines. Big prompts are posted from a file — a
+122K-token payload is ~400 KB of JSON and curl rejects it as argv.

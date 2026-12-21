@@ -51,32 +51,61 @@ let
         llamaVersion = "0.0.0";
       };
 
-  # The validated benchmark run line (RESULTS.md, 768 MiB cache: 5493/5751
-  # MiB measured). 2026-12-17 OOM pass back to the validated numbers:
-  # `-ctk q8_0` + `--moe-cache-mib 896` died with `CUDA error: out of
-  # memory` in ggml_cuda_flash_attn_ext_mma_new_sparse (cuMemCreate,
-  # ggml-cuda.cu:529) mid-prefill at n_past=39462 of the 65K — the K cache
-  # at depth plus the near-razor-edge expert cache left the FA path no
-  # reserve. So `-ctk q4_0` (halves the K-cache bytes, like the live
-  # `-ctv q4_0`) and `--moe-cache-mib 768` (the measured-safe 5493/5751;
-  # 896 sat ~5621/5751 and 1024 would sit at 5749/5751 — do not). A
-  # larger cache raises the hot-expert hit rate, and the sustained-decode
-  # number rides that rate (at 512 MiB the measured unique_key_hit_rate
-  # was 3.21 % — nearly every token's experts streamed over PCIe 3.0), so
-  # 768 is the floor that still beats 512. nvidia-smi's 6144-5533=611
-  # 'free' is optimistic — llama reports 5751 usable.
+  # The measured envelope on this card, 2026-12-21 (scripts/qwen4-cache-sweep.sh;
+  # full table in docs/ik-llama-cuda-build.md). llama reports 5751 MiB usable of
+  # the nominal 6144, and at 131K context the KV self size is 721 MiB (K q4_0 361
+  # + V q4_0 360) on top of the 1894 MiB model.
+  #
+  # --moe-cache-mib 1536 + --moe-cache-policy classlru
+  #   Of the 9712 MiB host-resident expert set (-ncmoe 40), 1536 MiB is kept hot on
+  #   the card and sustained decode rides that hit rate. Measured at 122K-token
+  #   depth: 1536 MiB peaks at 5516 MiB and survives; 1664 MiB also fits (5644 MiB,
+  #   decode identical) but has nothing to spare; 1792 MiB peaks at 5750 MiB and
+  #   dies on the FIRST ubatch with `CUDA error: out of memory` — the sparse-FA
+  #   compute buffers need the remaining ~250 MiB; 2048 MiB does not even load.
+  #   classlru (ik PR 2861) tracks expert-class usage instead of plain LRU: same
+  #   VRAM, 33.26 t/s vs 30.96 t/s sustained decode at 122K depth.
+  #
+  # -cuda offload-batch-size=16
+  #   ik_llama.cpp (PR 520, discussion #1812) computes a CPU-resident expert matmul
+  #   on the GPU when `ubatch * active_experts >= N * total_experts`. The default
+  #   N=32 is a 1024-token threshold for Qwen4 (256 experts, 8 active) and this line
+  #   runs the default `-ub 512`, so every prefill batch computed the routed experts
+  #   on the i7-7700 (capped at 2.4 GHz) — that is why prefill sat at ~62 t/s and
+  #   did not care about cache size. N=16 puts the threshold at exactly 512 and
+  #   prefill becomes ~450 t/s at 122K depth (6-7x). ikawrakow's own optimum is
+  #   q * F_cpu / S_pcie ≈ 0.29 * 0.3 TFLOPS / 15.75 GB/s ≈ 6-16, i.e. 32 is simply
+  #   wrong for this box. Decode is untouched by the threshold (a 1-token batch
+  #   never crosses it) and peak VRAM moves by ~4 MiB, because the expert upload
+  #   goes through the compute buffers rather than a new allocation.
+  #
+  # Do NOT add `-ub 1024`: at 30K tokens it is 30 % faster prefill (597 t/s) and
+  # peak VRAM only rises because the attention buffers grow, but at real depth
+  # cache 1280 + `-ub 1024` hits 5750 MiB and OOMs the same way 1792 MiB does.
+  #
+  # History of the cache number, so the old cliff numbers are not reused by
+  # mistake: 768 MiB was the validated floor on the *vision + q8_0 K* line
+  # (5493/5751 MiB, 29.9 t/s sustained); the line has been text-only with q4_0 K
+  # since 2026-12-20, which is what freed the headroom measured above.
   # Headless since 2026-12-16 (no SDDM/Plasma in default.nix), so no display
-  # server is competing for the card.
+  # server is competing for the card. Verified 2026-12-21: the only compositor
+  # still on the card was a 5-day-old zombie Plasma session (kwin_wayland +
+  # Xwayland + xdg-desktop-portal-kde, 11 MiB) left running from the pre-
+  # headless system because the box has not rebooted since 2026-12-15. Its
+  # user units are gone from /etc/systemd/user and home-manager's Plasma
+  # config is switched off by users/cjdell/default.nix (plasma6.enable is
+  # false here), so no login or boot can bring it back.
   # -ctx-ckpt-i 2048 (default 512): ik_llama.cpp stamps context checkpoints
   # from llama_kv_cache_seq_pos_max, which lags on this recurrent-hybrid
   # (Gated DeltaNet) path, so at interval 512 the entries come out
   # zero-width (pos_min == pos_max) and the validity rule
   # (pos_min < pos_next - n_swa) drops every one near the prompt end —
   # measured 28 'forcing full prompt re-processing' resets in 20 min of
-  # live play, each re-prefilling the whole prompt at ~100 t/s (an 11.7K
-  # turn cost ~2 min). With interval 2048 the surviving older checkpoint
-  # clears the threshold and restores in ~1 ms. Do NOT set <=0 to
-  # 'disable' it: apply_checkpoint is called unconditionally at
+  # live play, each re-prefilling the whole prompt (an 11.7K turn cost ~2
+  # min at the old 62 t/s; the offload threshold below makes the same reset
+  # ~26 s, so checkpoints still matter, just less). With interval 2048 the
+  # surviving older checkpoint clears the threshold and restores in ~1 ms.
+  # Do NOT set <=0 to 'disable' it: apply_checkpoint is called unconditionally at
   # server-context.cpp:4475, an empty checkpoint list hits the same
   # do_reset branch, and EVERY partial-cache reuse would re-prefill —
   # strictly worse.
@@ -85,7 +114,8 @@ let
       -m /home/cjdell/models/qwen4/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf \
       -ngl 99 -ncmoe 40 -c 131072 \
       -ctk q4_0 -ctv q4_0 -fa 1 \
-      --moe-cache-mib 768 \
+      --moe-cache-mib 1536 --moe-cache-policy classlru \
+      -cuda offload-batch-size=16 \
       --jinja --alias qwen4-35b-a3b --host 0.0.0.0 --port 8181 \
       --temp 0.6 --presence-penalty 1.0 \
       --metrics \

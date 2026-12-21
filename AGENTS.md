@@ -544,6 +544,14 @@ Full write-up + the working recipe: **`docs/ik-llama-cuda-build.md`**.
 - The lane is lease-managed like zen3's engines: `llama-qwen4.service` has no
   `wantedBy`, `gpu-mode llm` claims the 6 GiB card (stopping `fah-client`) and
   `gpu-mode fah` hands it back. Neither loads at boot.
+- **The run line has two load-bearing knobs** (measured 2026-12-21,
+  `docs/ik-llama-cuda-build.md`): `-cuda offload-batch-size=16` — ik_llama only
+  computes CPU-resident experts on the GPU when `ubatch * 8 >= N * 256`, and the
+  default N=32 (1024 tokens) is never reached by our `-ub 512`, so prefill ran on
+  the CPU at ~62 t/s; N=16 makes it ~450 t/s. And `--moe-cache-mib 1536
+  --moe-cache-policy classlru` — the cache is what decode rides; 1792 MiB loads
+  but OOMs at 5750 MiB on the first ubatch at 131K depth, and `-ub 1024` does not
+  fit at depth either. Verify with `scripts/qwen4-cache-sweep.sh`.
 - opencode offers it **even while the card is idle**: `users/cjdell/opencode/plugins/auto-context.ts`
   declares the model in the `SERVERS` entry's `staticModels` (a dead probe
   otherwise registers no provider at all), and the same entry's `wake` command

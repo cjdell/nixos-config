@@ -94,8 +94,8 @@ run_case() {
   # command-line argument ("Argument list too long"), so put the payloads in
   # files and post them with -d @file.
   json_string "$PREFILL_FILE" >"$OUT/prompt.json"
-  { printf '{"prompt":'; cat "$OUT/prompt.json"; printf ',"max_tokens":1,"temperature":0}'; } >"$OUT/pre.json"
-  { printf '{"prompt":'; cat "$OUT/prompt.json"; printf ',"max_tokens":%d,"temperature":0.6}' "$DECODE_TOKENS"; } >"$OUT/dec.json"
+  { printf '{"prompt":"'; cat "$OUT/prompt.json"; printf '","max_tokens":1,"temperature":0}'; } >"$OUT/pre.json"
+  { printf '{"prompt":"'; cat "$OUT/prompt.json"; printf '","max_tokens":%d,"temperature":0.6}' "$DECODE_TOKENS"; } >"$OUT/dec.json"
 
   # deep prefill: the step that springs the sparse-FA OOM
   curl -s -m 2400 "http://127.0.0.1:$PORT/completion" \
