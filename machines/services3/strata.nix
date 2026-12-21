@@ -115,8 +115,39 @@
 # capture one the RAM will not take, and a restore from it is 5.4 GiB at this drive's
 # measured 2.50 GB/s, ~2.2 s. So the window is bought and full-window parking is not:
 # the `175,090 ms → 3,275 ms` reuse win is bounded by RAM, not by `--max-context`. Do not
-# lower `--conversation-cache-min-free-mib` to answer that — on a swapless box that flag
-# is the OOM guard, and the honest next step is the two 16 GiB DIMMs `./README.md` names.
+# lower `--conversation-cache-min-free-mib` to answer that **on a box with no swap**: on a
+# swapless box that flag is the OOM guard, and the honest next step is the two 16 GiB DIMMs
+# `./README.md` names.
+#
+# ## 2026-12-21: the park refusals, and the swap file that answered them
+#
+# Multi-conversation traffic was re-prefilling whole prompts. Read off the live log of the
+# 2026-12-19 21:14 start (4,799 lines): **152 park attempts, 94 refused by physical-RAM
+# admission** (`skip parking … need 2239 MiB plus 2560 MiB floor, 4371 MiB available … short
+# by 428 MiB`), **23 prompts read from token 0**, each one a ~120K-token turn at ~250 s.
+# `MemAvailable` held 3.6–4.4 GiB, `Shmem` (the expert complement) 30.2 GiB, `Mlocked` **0 kB**:
+# the arena is not page-locked, so it is the elastic part of this box and the parks were
+# competing with it for the same last 4 GiB.
+#
+# The fix is the 8 GiB swap file `./hardware-configuration.nix` now declares, plus the floor
+# dropping to services2's 1024 (`parkFloorMib`, derived from `swapDevices`, so removing the
+# swap cannot leave a low floor behind). The mechanism is not "park in swap": the admission
+# gate (`available_host_bytes()`) reads `MemAvailable`, the cgroup limits and
+# `--memory-limit-mib` and **nothing swap-related**. Swap works one step earlier — it gives the
+# kernel somewhere to put arena overflow, which is what keeps `MemAvailable` above the gate.
+# services2 is the precedent, read the same day: 30.7 GiB of RAM, 6.1 GiB of its 16 GiB swap
+# file in use, `MemAvailable` 2.78 GiB, strata RSS 27–30 GiB, and four conversations parked at
+# once with `evictions=0`.
+#
+# Re-verify after the switch (the switch itself restarts the engine, so every parked
+# conversation pays one cold re-read on the first turn after it):
+#   swapon --show
+#   free -b | awk '/Mem:/{print "MemAvailable", $7/2**30, "GiB"}'
+#   sudo grep -aE 'skip parking \(physical RAM' /var/lib/strata/strata.log | tail -3   # should be empty
+#   sudo grep -aE 'conversation cache: (parked|restored)' /var/lib/strata/strata.log | tail -6
+#   sudo grep -acE 'prompt [0-9]+ tokens = 0 reused' /var/lib/strata/strata.log
+# A `short by` line is the walk-back: the next lever is `STRATA_RESIDENT_HEADROOM_GIB` above
+# 8, and the one after that is the DIMMs.
 #
 # **Re-verify with** (all four, after any start of this unit):
 #   sudo grep -aE 'engine started|expert cache auto:|prompt chunk auto|resident RAM:' /var/lib/strata/strata.log | tail -4
@@ -267,6 +298,19 @@
   # line to walk back (`196608`, or `k8v4`).
   context = 262144;
 
+  # **The park floor is a swap question, not a preference.** `--conversation-cache-min-free-mib`
+  # is the engine's only OOM guard on a box with nowhere to put overflow: it refuses a park (and
+  # a restore) unless `MemAvailable` — RAM only, swap is not in it — is at least the snapshot
+  # plus the floor. With swap present the overflow has somewhere to go, so the guard can be the
+  # one services2 runs (1024) and parks actually admit. Without swap it must stay at upstream's
+  # 2560, because the next thing after a refused park on a swapless box is the OOM killing a
+  # mid-request engine. The value therefore follows `swapDevices` rather than an opinion, so
+  # deleting the swap file cannot leave a low floor behind.
+  parkFloorMib =
+    if config.swapDevices != []
+    then 1024
+    else 2560;
+
   engineArgs =
     [
       "--pack"
@@ -373,23 +417,25 @@
       # **The floor gates `restored` too, and that is what makes the headroom line mandatory.**
       # `--help`: `--conversation-cache-min-free-mib N … RAM floor … when parking, saving **or
       # restoring** a session`. So a full-window (131072-token) snapshot costs ~2.6 GiB to write
-      # *and* ~2.6 + 2.5 GiB available to read back. This box had 2.3, so the repair is real RAM
-      # (`STRATA_RESIDENT_HEADROOM_GIB` below), never a lower floor: with **no swap** on this box
-      # that floor is the only guard between a park and the OOM killer stopping a mid-request
-      # engine, so it stays at upstream's 2560, spelled rather than inherited. Re-verify with
+      # *and* ~2.6 + 2.5 GiB available to read back. This box had 2.3, so the repair was real RAM
+      # (`STRATA_RESIDENT_HEADROOM_GIB` below): while there was no swap, that floor was the only
+      # guard between a park and the OOM killer stopping a mid-request engine. Since 2026-12-21 the
+      # overflow has somewhere to go (./hardware-configuration.nix), which is why the floor is 1024
+      # now and still derives from `swapDevices`. Re-verify with
       # `sudo grep -aE 'conversation cache: (parked|restored|skip parking|evicted)' /var/lib/strata/strata.log | tail`.
       "--conversation-cache-mib"
       "8192"
-      # 2560 is upstream's default, spelled so that a refusal line's `plus 2560 MiB floor` reads
-      # as the config it names. It is deliberately **not** lowered to services2's 1024: that line
-      # exists because services2's slack (1 894–2 436 MiB) is *smaller than the default floor*, so
-      # nothing parks at any size. Here the headroom purchase puts available above floor + the
-      # biggest snapshot this window can produce, which buys the park without selling the guard.
-      # If `short by` survives at ~6 GiB available, the sessions are bigger than the arithmetic and
-      # `1024` is the last flag before the DIMMs (`./README.md`) — say so in the commit, because it
-      # spends the OOM margin on a swapless box.
+      # Upstream's default is 2560. On the swapless box this file described until 2026-12-21 that
+      # was the right number, and the log proved it: 94 of 152 park attempts were refused with
+      # `skip parking (physical RAM admission; need 2239 MiB plus 2560 MiB floor, 4371 MiB
+      # available … short by 428 MiB)`, i.e. the floor was eating the whole slack. With the swap
+      # file in ./hardware-configuration.nix the same floor is no longer the last line of defence,
+      # so this takes services2's 1024 (`parkFloorMib` above) and the ceiling it buys is
+      # `MemAvailable − 1024` instead of `MemAvailable − 2560`.
+      # Re-verify: `sudo grep -aE 'skip parking \(physical RAM' /var/lib/strata/strata.log | tail -3`
+      # must be empty or rare, and `sudo grep -aE 'conversation cache: (parked|restored)' /var/lib/strata/strata.log | tail -4` must show both.
       "--conversation-cache-min-free-mib"
-      "2560"
+      (toString parkFloorMib)
       # Park only conversations worth a slot (upstream 0 = park everything): today's log had
       # `parked 119 tokens` and `parked 85 tokens` beside `parked 110861 tokens`, and with 4 slots
       # an 85-token side request competes with a 110K agent history. Costs no RAM, cannot slow a
@@ -504,9 +550,9 @@
       #   sudo grep -aE 'conversation cache: (parked|restored|skip parking|evicted)' /var/lib/strata/strata.log | tail
       # A `restored N tokens` line with no `short by` = the trade is being paid for. `165 of 2513`
       # is the receipt for the RAM, not a fault. `skip parking … short by` again at ~3.7 GiB
-      # available means the conversations outgrew the arithmetic; the answers are the two 16 GiB
-      # DIMMs `./README.md` names, or the floor line above going to 1024 — in that order, because
-      # the floor spends the OOM guard on a swapless box.
+      # available means the conversations outgrew the arithmetic; the answers are this headroom
+      # going above 8, then the two 16 GiB DIMMs `./README.md` names. The floor is already at 1024,
+      # and it is only safe there because swap exists.
       env.STRATA_RESIDENT_HEADROOM_GIB = "8";
     }
   );
@@ -517,9 +563,11 @@ in {
 
   config = lib.mkIf cfg.enable {
     # The engine's arena is shared memory by `--resident-experts`, and shmem is
-    # swappable; with no swap on this box the setting only decides what the
-    # kernel reaches for under page-cache pressure. It is services2's dial for
-    # the same reason (that file measured it) and it costs nothing to agree.
+    # swappable — since 2026-12-21 it has somewhere to be swapped to, so this dial now
+    # decides what the kernel gives up first. 10 (not the kernel's 60) keeps it taking
+    # reclaimable file pages before it pages the expert arena onto the NVMe the PLE table
+    # is being read from. It is services2's value for the same reason (that file measured
+    # it: 10 is not swap-free, it is swap-chosen).
     boot.kernel.sysctl."vm.swappiness" = 10;
 
     # A driver bump + a `switch` leaves the old NVIDIA module under new

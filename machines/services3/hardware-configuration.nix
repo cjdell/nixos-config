@@ -97,24 +97,43 @@
   # Nothing else changed: the unit's `ConditionPathExists` and every path under
   # `/srv/strata/` are identical.
 
-  # No swap, and that is an observation rather than a plan: 16 GiB of RAM with nothing
-  # behind it.  It is fine for what this box does today (it runs the three Prometheus
-  # exporters and nothing else) and it is the first thing to revisit before it is given
-  # anything that holds a model or a build in RAM — services2's
-  # hardware-configuration.nix is the file to copy, and its comment about a box
-  # running out of room while evaluating *this* flake is not theoretical.
+  # **Swap: 8 GiB, added 2026-12-21, and it is bought for the conversation cache.**
+  # The earlier argument for none ("the arena is RAM-resident, and a swap file on the
+  # same NVMe that serves the PLE table would compete with the one tier this box is
+  # short of") is still true as a cost. What it never weighed is what the swap file
+  # *is* for on this box: the park gate reads `MemAvailable`, and `MemAvailable` is RAM
+  # only — swap is not in it — so the only way swap opens that gate is by giving the
+  # kernel somewhere to put the arena's overflow, which is the thing that raises the
+  # number the gate reads.
   #
-  # **Re-read 2026-11-21, when Strata landed: the premise was wrong, not the advice.**
-  # The box has 40 GB of RAM (`MemTotal: 41999736 kB`; the "16 GiB" in this file and in
-  # ./README.md was how it arrived and was never re-measured), and the Coder pack's
-  # ~23.4 GiB arena fits beside the OS with room to spare. So no swap was added: the
-  # engine's own low-RAM mode (`--resident-experts`) is what holds the arena, and a swap
-  # file on the **same NVMe that serves the PLE table** would compete with the one tier
-  # this box is short of — and since 2026-12-19 that disk is also the OS root, which
-  # makes the argument stronger, not weaker. `vm.swappiness` is still set to 10
-  # (./strata.nix) because the arena is shared memory, and so it is swappable in
-  # principle.
-  swapDevices = [];
+  # Measured on the boot this replaces (2026-12-19 21:14 start, 4,799 log lines):
+  # 152 park attempts, **94 refused by physical-RAM admission** (`skip parking … short
+  # by 428–1912 MiB`), 23 prompts read from token 0, each of those a 120K-token turn at
+  # ~250 s. `MemAvailable` held 3.6–4.4 GiB against a 2560 MiB floor, so a ~2 GiB park
+  # — the size every agent conversation here actually is — was refused more often than
+  # admitted.
+  #
+  # **The arena is pageable, and that is what makes swap usable here rather than a
+  # placebo.** `grep Mlocked /proc/meminfo` on this box answers **0 kB**: nothing is
+  # page-locked, `Shmem: 30241964 kB` is the expert complement and shmem is swappable.
+  # `LimitMEMLOCK = infinity` in ./strata.nix permits locking; it does not lock.
+  #
+  # **The precedent, read on the sibling box the same day.** services2: 30.7 GiB of RAM,
+  # a 16 GiB swap file with 6.1 GiB of it in use, `MemAvailable` 2.78 GiB, strata RSS
+  # 27–30 GiB — and its log parks four conversations at once with `evictions=0`. A box
+  # whose engine RSS exceeds its RAM parks reliably only because the overflow has
+  # somewhere to go.
+  #
+  # 8 GiB, not services2's 16: this box's parks are ~2 GiB each and its ceiling flag is
+  # `--conversation-cache-mib 8192`; 8 GiB covers the park budget plus the arena
+  # overflow without letting the kernel quietly move the expert tier onto the NVMe.
+  # Re-verify after any start: `swapon --show` (the file, in use), `sudo grep -aE 'skip parking \(physical RAM' /var/lib/strata/strata.log | tail -3` (the `short by` lines should stop), and the decode rate in `prompt … generated in …` against ./README.md's 24 tok/s.
+  swapDevices = [
+    {
+      device = "/var/swap/services3";
+      size = 8192; # MiB; see the block above
+    }
+  ];
 
   # **The GTX 1080 Ti is driven by ./nvidia.nix**, not here, and the reason it is a
   # separate file is the same one services2 has an nvidia.nix for: the driver branch is
