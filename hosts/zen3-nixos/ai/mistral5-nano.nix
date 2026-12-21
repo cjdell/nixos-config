@@ -113,17 +113,28 @@ let
     model
     "--alias"
     alias
-    # 262144, not the native 1048576: the single 256-dim KV head makes even
-    # 256K cost ~3 GB, which spills to system RAM past the ~1.3 GB of free
-    # VRAM. Upstream only verified retrieval to 128K (#35208); deeper is
-    # empirically fine here. 512K/1M are one-line raises if ever needed.
+    # Pool 524288 = two parked conversations of 262144 tokens each. KV is
+    # ~11.4 KiB/token (single 256-dim head), so the whole pool is ~6 GB:
+    # ~1.3 GB rides on free VRAM, the rest spills to system RAM inside the
+    # default 8 GiB cache-ram allowance. Upstream verified retrieval to 128K
+    # (#35208); deeper is empirically fine here.
     "--ctx-size"
-    "262144"
+    "524288"
     # fit default (NO --n-gpu-layers — see the header).
     "--ubatch-size"
     "2048"
+    # CONVERSATION PARKING: --parallel 2 keeps two agent conversations
+    # resident, each capped at 262144 by --kv-unified-per-slot over the
+    # shared unified KV pool. llama.cpp assigns a slot per conversation
+    # hash, so a returning turn prefills only its new tokens instead of
+    # re-reading the whole context; idle slots stay parked (the shim's
+    # drain only counts slots with state "processing", so parking never
+    # blocks a swap). Raise to 3 (KV ~9 GB) if three lanes are wanted.
     "--parallel"
-    "1"
+    "2"
+    "--kv-unified"
+    "--kv-unified-per-slot"
+    "262144"
     "--slots"
     "--jinja"
     # Model-card sampling, identical for every reasoning effort.
