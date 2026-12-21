@@ -53,6 +53,8 @@ Recording volume, one hour, from `index.sqlite`, against Frigate's own directori
 
 `cam8` joined the shadow mid-hour, so it has no comparable row yet. On the wired Hikvision feeds corvette records the same hour with the same coverage and within a few percent of Frigate's byte count. The two WiFi feeds, `cnc` and `pi_room`, are the ones that fall short — and Frigate's watchdog logged 2612 `pi_room` and 110 `cnc` ffmpeg crashes in the same six hours, so the shortfall is the radio, not the recorder.
 
+Two later full hours, eight cameras, same method: 21:00 corvette 4994 MB against Frigate 5327 MB; 22:00 corvette 5123 MB against Frigate 5377 MB. Coverage on the five wired cameras was 99.1-100.3 % in both hours. `cnc` recorded 66-73 % and `pi_room` 82-85 % in the shadow, and Frigate lost those same feeds to its own watchdog. Recording parity holds on every feed that stays up.
+
 ### The decode and inference numbers, read from corvette itself
 
 `serve` binds a loopback HTTPS API only when the config has an `https` section. Put a self-signed chain and key under the config directory, run `init-admin`, log in and read `/api/stats`. One 240 s run on aibox, 2026-12-20 19:10 UTC:
@@ -69,7 +71,7 @@ pi_room                   49                0                2            0
 
 Totals: 94 inference runs in 240 s, 66 detections. `decode_dropped` was 0 or 1 on every camera, so **decode keeps up**. Inference does not: `main_space` produced 1158 motion samples in 240 s and only 61 of them reached the model, with 277 counted as `inference_busy`.
 
-`inference_us` is the duration of the last successful run, not a sum, so read it directly: main_space's last MobileNet run took 2,236,666 µs. A separate offline probe of the pinned model on aibox, 10 runs of `MobileNet::detect` on a 1920x1080 I420 frame, gave **2.19 s per inference**. So one inference occupies the shared model for about two seconds.
+`inference_us` is the duration of the last successful run, not a sum, so read it directly: main_space's last MobileNet run took 2,236,666 µs. An offline probe of the pinned model on aibox (`/home/leigh-admin/Projects/corvette-work/inference-latency.txt`) measures load 0.209 s, first call 2.210 s, and five warm calls at 2.192-2.200 s. A 100x100 crop and a full 1280x720 crop cost the same: the graph always runs at 300x300. So one inference occupies the shared model for about two seconds.
 
 That is the design, not a bug. `pipeline.rs` loads **one** MobileNet for the whole box, and `Worker::submit` in `bins/corvette-nvr/src/analysis/live.rs` takes it with `try_lock_owned()`: if the model is already running, the crop is dropped and `inference_busy` is incremented. One model, one inference at a time, for every camera. Across the 240 s window, 755 crops were dropped this way and 94 ran.
 
@@ -80,6 +82,14 @@ The ceiling scales with model instances, not cameras. An offline probe that load
 Segment integrity: every segment probed with `ffprobe` is a valid H264 file at the camera's native resolution (main_space: 3840x2160, 12.08 s). Segments overlap by 1 s at the boundary, which is why the coverage sums above come out just under 100 % rather than over it. The first 72 minutes were broken by the two activation failures above: the recorder was not running, so nothing was recorded.
 
 Eight cameras write about 4.2 GB per hour, so about 100 GB per day against a 389 GB free disk with 1-day retention. A retention pass runs every 60 s in `pipeline.rs`; a segment's tier is decided by `motion_count`, `has_detection` and `has_alert`, and all three are 0 in the live path, so every segment is treated as plain continuous. That is the retention engine working correctly on data nobody writes.
+
+## The throughput wall, in one line
+
+Corvetty's live detector sustains **0.4 detections per second for the whole box**. Frigate's Coral does 5 fps on nine cameras. Decode is not the problem: with inference off, the seven wired feeds cost 19 % of a core and 480 MB. Detection is the problem.
+
+The ceiling scales with model instances, not cameras, because `pipeline.rs` loads a single MobileNet and `Worker::submit` serialises it with `try_lock_owned()`. An offline probe that loads N copies of the pinned model and runs them in parallel on aibox measured 0.45 inferences/s (1 instance), 0.89 (2), 1.73 (4), 3.04 (8), 3.90 (12) on a 12-core Ryzen 5 6600H. Twelve cores buy about 4 detections per second for the box. Nine cameras at 5 fps need 45.
+
+So the replacement decision is not "does corvette run on this box" — it does, cheaply. It is "can corvette detect fast enough", and with the shipped CPU MobileNet it cannot. Closing that gap needs a detector backend upstream already lists as requirements: ONNX Runtime with a GPU/NPU path (#52), vendor NPU plugins (#56), or the adaptive crop/micro-batch cropper (#51). A pool of CPU model instances is the cheapest first step and is worth a PR.
 
 ## What the shadow cannot yet do
 
