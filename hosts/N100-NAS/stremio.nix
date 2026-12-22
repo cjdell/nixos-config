@@ -1,4 +1,4 @@
-{ pkgs, ... }:
+{ config, pkgs, ... }:
 
 # Stremio-in-a-box — browser-only streaming stack (no client app installs).
 #
@@ -24,10 +24,12 @@
 # reach jackett deterministically; every service is also published on a host
 # port for direct browser access (jackett config UI, comet config UI).
 #
-# Manual steps after first deploy:
-#   1. Open http://<host>:9117 and set a Jackett API key.
-#   2. Open http://<host>:8000/configure, paste the key + JACKETT_URL.
-#   3. In stremio-web (http://<host>:8095) Addons → install
+# comet's Jackett credentials (JACKETT_API_KEY + SCRAPE_JACKETT=true — the
+# key alone is not enough, jackett scraping defaults off) are a sops dotenv
+# file consumed as an env file; comet reads them from the environment at
+# startup (AppSettings() has no UI for them — /configure is a per-user addon
+# settings form). Manual steps after first deploy:
+#   1. In stremio-web (http://<host>:8095) Addons → install
 #      http://<host>:8000/manifest.json
 let
   # Prebuilt SPA (build/ at the archive root). stripRoot=false keeps the
@@ -169,6 +171,10 @@ in
         DATABASE_TYPE = "sqlite";
         DATABASE_PATH = "data/comet.db";
       };
+      # JACKETT_API_KEY + SCRAPE_JACKETT=true live in a sops dotenv file
+      # (comet has no UI for them — /configure is a per-user addon settings
+      # form, and AppSettings() reads env vars only at startup).
+      environmentFiles = [ config.sops.secrets.comet_env.path ];
       extraOptions = [
         "--ip=${COMET_IP}"
       ];
@@ -182,4 +188,20 @@ in
   systemd.services."podman-stremio-server".unitConfig.RequiresMountsFor = dataRoot;
   systemd.services."podman-jackett".unitConfig.RequiresMountsFor = dataRoot;
   systemd.services."podman-comet".unitConfig.RequiresMountsFor = dataRoot;
+
+  # comet's Jackett credentials, decrypted at activation into a dotenv env
+  # file the container consumes (same pattern as silo_env).
+  sops.secrets.comet_env = {
+    sopsFile = ../../secrets/comet.env;
+    format = "dotenv";
+    key = ""; # whole file
+  };
+
+  # oci-containers units start at multi-user.target, so the ordering is right
+  # in practice; stated anyway so a container can never start without its env
+  # file (same reasoning as silo.nix).
+  systemd.services.podman-comet = {
+    wants = [ "sops-install-secrets.service" ];
+    after = [ "sops-install-secrets.service" ];
+  };
 }
