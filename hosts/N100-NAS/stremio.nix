@@ -1,4 +1,9 @@
-{ config, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 
 # Stremio-in-a-box — browser-only streaming stack (no client app installs).
 #
@@ -28,17 +33,24 @@
 # key alone is not enough, jackett scraping defaults off) are a sops dotenv
 # file consumed as an env file; comet reads them from the environment at
 # startup (AppSettings() has no UI for them — /configure is a per-user addon
-# settings form). Manual steps after first deploy:
-#   1. Open http://<host>:9117 and add at least one indexer (Jackett ships
-#      with none).
-#   2. In stremio-web (http://<host>:8095) Addons → install
-#      http://<host>:8000/manifest.json
+# settings form).
 #
-# Gotcha: comet caches the Jackett indexer list at startup and refreshes it
-# only every INDEXER_MANAGER_UPDATE_INTERVAL (900 s). After adding/removing
-# indexers in Jackett, `sudo systemctl restart podman-comet` to pick them up
-# now — NOT `podman restart comet`, which removes the container and leaves
-# the oci-containers unit inactive.
+# Jackett indexers are declarative too (jackettIndexers below — plain JSON
+# files in the config dir, which Jackett reads at startup). The one step that
+# stays manual: in stremio-web (http://<host>:8095) Addons → install
+# http://<host>:8000/manifest.json — addon installs are client-side state
+# (browser localStorage + Stremio account sync); stremio-server stores no
+# addons of its own, so there is nothing server-side to declare. Log into the
+# same account on every device and the install syncs.
+#
+# Gotchas:
+#   - comet caches the Jackett indexer list at startup and refreshes it only
+#     every INDEXER_MANAGER_UPDATE_INTERVAL (900 s). After adding/removing
+#     indexers, `sudo systemctl restart podman-comet` to pick them up now —
+#     NOT `podman restart comet`, which removes the container and leaves the
+#     oci-containers unit inactive.
+#   - Jackett only reads the Indexers/ dir at startup: after declaring a new
+#     indexer in jackettIndexers, `sudo systemctl restart podman-jackett`.
 let
   # Prebuilt SPA (build/ at the archive root). stripRoot=false keeps the
   # build/ prefix so the nginx root points at it explicitly.
@@ -60,6 +72,85 @@ let
   COMET_IP = "10.88.0.61";
 
   dataRoot = "/samsung-4tb/ds-stremio";
+
+  # Declarative Jackett indexers: each entry becomes
+  # ${dataRoot}/jackett-config/Jackett/Indexers/<name>.json — the exact
+  # format the Jackett UI writes (captured from a working config), which
+  # Jackett reads at startup.
+  #
+  # Semantics: declared indexers are (re)written on every switch, so edits
+  # made in the Jackett UI to a declared indexer are reverted by the next
+  # rebuild — the repo is the source of truth. Indexers added via the UI that
+  # aren't declared here are left alone; that's also where indexers whose
+  # config carries credentials (cookies, private tracker logins) belong,
+  # since a declared one would put them in git.
+  #
+  # To add one: click Add indexer in the Jackett UI, copy the generated
+  # Indexers/<id>.json into this attrset under its id, and restart the unit.
+  jackettIndexers = {
+    thepiratebay = ''
+      [
+        {
+          "id": "sitelink",
+          "type": "inputstring",
+          "name": "Site Link",
+          "value": "https://thepiratebay.org/"
+        },
+        {
+          "id": "cookieheader",
+          "type": "hiddendata",
+          "name": "CookieHeader",
+          "value": ""
+        },
+        {
+          "id": "lasterror",
+          "type": "hiddendata",
+          "name": "LastError",
+          "value": null
+        },
+        {
+          "id": "apiurl",
+          "type": "inputstring",
+          "name": "API URL",
+          "value": "apibay.org"
+        },
+        {
+          "id": "top100",
+          "type": "inputselect",
+          "name": "Top100",
+          "value": "recent",
+          "options": {
+            "recent": "All",
+            "100": "Audio",
+            "200": "Movies/TV",
+            "300": "Apps",
+            "400": "Games",
+            "500": "XXX",
+            "600": "Books"
+          }
+        },
+        {
+          "id": "filterbyuploader",
+          "type": "inputstring",
+          "name": "Filter by Uploader",
+          "value": null
+        },
+        {
+          "id": "tags",
+          "type": "inputtags",
+          "name": "Tags",
+          "value": ""
+        }
+      ]
+    '';
+  };
+
+  # name → store path with the indexer JSON, installed into the dataset by
+  # the activation script below.
+  jackettIndexerFiles = lib.mapAttrsToList (name: content: {
+    inherit name;
+    path = pkgs.writeText "jackett-indexer-${name}.json" content;
+  }) jackettIndexers;
 in
 {
   # --- ZFS dataset ---------------------------------------------------------
@@ -84,6 +175,21 @@ in
     install -d -m 0755 -o root -g root ${dataRoot}/server-state
     install -d -m 0755 -o ${toString JACKETT_UID} -g 100 ${dataRoot}/jackett-config
     install -d -m 0755 -o root -g root ${dataRoot}/comet-data
+
+    # Declarative Jackett indexers: each declared entry is (re)written into
+    # the config dir on every switch, so the repo stays the source of truth.
+    # Only the declared files are touched — indexers added via the UI that
+    # aren't declared here survive untouched, and a declared entry removed
+    # from this attrset stops being rewritten (delete its stale file in the
+    # Jackett UI if you want it gone).
+    install -d -m 0755 -o ${toString JACKETT_UID} -g 100 \
+      "${dataRoot}/jackett-config/Jackett/Indexers"
+    ${lib.concatStringsSep "\n    " (
+      map (f: ''
+        install -m 0644 -o ${toString JACKETT_UID} -g 100 \
+          "${f.path}" "${dataRoot}/jackett-config/Jackett/Indexers/${f.name}.json"
+      '') jackettIndexerFiles
+    )}
   '';
 
   # --- nginx: stremio-web UI on :8095 --------------------------------------
