@@ -115,7 +115,9 @@ in
       hostname = "stremio-server";
       # `latest` as of 2026-12-17, digest-pinned for reproducibility (the
       # versioned tags lag months behind; this is the current release line).
-      image = "stremio/server@sha256:76853b6c888c44553cebededad93a3c94cae844c61e87eb9d587e3b38fa15d6a";
+      # Fully qualified: this host's registries.conf has no unqualified-search
+      # registries, so short names fail to resolve at pull time.
+      image = "docker.io/stremio/server@sha256:76853b6c888c44553cebededad93a3c94cae844c61e87eb9d587e3b38fa15d6a";
       autoStart = true;
       ports = [ "11470:11470" ];
       volumes = [
@@ -133,7 +135,7 @@ in
     # journalctl -u podman-jackett -f
     jackett = {
       hostname = "jackett";
-      image = "linuxserver/jackett:version-v0.25.242";
+      image = "docker.io/linuxserver/jackett:version-v0.25.242";
       autoStart = true;
       ports = [ "9117:9117" ];
       volumes = [
@@ -154,7 +156,7 @@ in
       hostname = "comet";
       # amd64 digest of `latest` as of 2026-11-18 — comet publishes only
       # mutable tags, so pin by digest.
-      image = "g0ldyy/comet@sha256:5153049445a0b85ea6ef877ff4c0d6b1e3f64c59cd6b493b0e6081caad89a209";
+      image = "docker.io/g0ldyy/comet@sha256:5153049445a0b85ea6ef877ff4c0d6b1e3f64c59cd6b493b0e6081caad89a209";
       autoStart = true;
       ports = [ "8000:8000" ];
       volumes = [
