@@ -124,6 +124,13 @@ in
 
   swapDevices = [
     #    { device = "/dev/disk/by-uuid/6f808fe4-0c13-4cf2-85d1-1d5cec20ca82"; }
+    # The old swap partition's UUID died with the single-partition layout; the
+    # box booted with zero swap. 2026-12-22: a 20 GiB Qwen4-35B-A3B mmap/lazy
+    # experiment on the shared iGPU (UMA = system RAM) is exactly the kind of
+    # load that OOM-kills NAS services without a safety net. Runtime `/swapfile`
+    # created with fallocate/mkswap/chmod 600; swapon at boot (same pattern as
+    # kabylakeitx-nixos, e0ccee6).
+    { device = "/swapfile"; }
   ];
 
   nixpkgs.hostPlatform = lib.mkDefault "x86_64-linux";
