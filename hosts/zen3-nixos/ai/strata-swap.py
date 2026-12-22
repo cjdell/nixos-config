@@ -744,7 +744,9 @@ class Handler(BaseHTTPRequestHandler):
                     "output_modalities": ["text"],
                 },
             }
-            if ctx_src.get("max_ctx"):
+            if (arch_src or {}).get("meta", {}).get("n_ctx"):
+                entry["meta"] = {"n_ctx": int(arch_src["meta"]["n_ctx"])}
+            elif ctx_src.get("max_ctx"):
                 entry["meta"] = {"n_ctx": int(ctx_src["max_ctx"])}
             if a.get("description"):
                 entry["description"] = a["description"]
