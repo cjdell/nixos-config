@@ -109,7 +109,13 @@ Env: SWAP_CONFIG = the JSON table (written by ./strata.nix):
              subprocess, one lock, one request at a time), so the drain rule
              uses the shim's own per-port proxy count (INFLIGHT), and /v1/status
              is synthesized for it exactly as for llama.
-  max_ctx is the window the shim puts in meta.n_ctx for an engine whose
+     radiance — Radiance (codeberg.org/StillDeadcode/radiance, ./radiance-nano.nix),
+              the AMD-native engine serving Mistral 5 Nano: it logs
+              "model ...: ready" before it opens its HTTP side, so an answering
+              /health IS loaded:true (no middle state, like vk), and GET /stats
+              reports the live in_flight/running/waiting counts the drain rule
+              uses directly.
+   max_ctx is the window the shim puts in meta.n_ctx for an engine whose
   /v1/models reports only an id. opencode's auto-context plugin reads exactly
   that to size a model, so a lane that self-reports nothing would otherwise
   inherit whatever the client guesses.
@@ -251,6 +257,20 @@ def vk_health(model, timeout=3.0):
         return None
 
 
+def radiance_stats(model, timeout=3.0):
+    """Radiance's /stats JSON, or None if its server is not up.
+
+    Radiance (./radiance-nano.nix) logs "model <name>: ready" before it logs
+    "server: listening", so there is no serve-up-but-loading window to
+    distinguish: an answer means the weights are resident. /stats also carries
+    in_flight, which is the drain signal this engine actually reports."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{model['port']}/stats", timeout=timeout) as r:
+            return json.loads(r.read().decode())
+    except Exception:
+        return None
+
+
 # Requests this shim is currently streaming to each engine port. The vk engine
 # has no endpoint that could answer "how many requests are in flight" (single
 # subprocess, single lock), so this is the only drain signal it has — and it is
@@ -370,6 +390,8 @@ def loaded_of(model):
         return bool(loaded)
     if kind == "vk":
         return vk_health(model) is not None
+    if kind == "radiance":
+        return radiance_stats(model) is not None
     st = status_of(model["port"])
     return bool(st and st.get("loaded"))
 
@@ -383,6 +405,9 @@ def inflight_of(model):
         return busy or 0
     if kind == "vk":
         return INFLIGHT.get(model["port"], 0)
+    if kind == "radiance":
+        st = radiance_stats(model)
+        return int((st or {}).get("in_flight", 0) or 0)
     st = status_of(model["port"])
     return int(((st or {}).get("activity") or {}).get("in_flight", 0) or 0)
 
@@ -393,7 +418,7 @@ def live_model():
     for m in MODELS:
         if loaded_of(m):
             return m["id"]
-        if m.get("kind") in ("llama", "vk"):
+        if m.get("kind") in ("llama", "vk", "radiance"):
             continue  # both serve exactly when loaded; there is no middle state
         if status_of(m["port"]) is not None:
             best = best or m["id"]  # serve is up but the engine is loading/unloaded
@@ -1087,14 +1112,16 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/v1/status":
                 return self._status_stub()
             return self._json(503, {"error": {"type": "unavailable", "message": "the LLM lease is off: gpu-mode llm"}})
-        if path == "/v1/status" and BY_ID[live].get("kind") in ("llama", "vk"):
+        if path == "/v1/status" and BY_ID[live].get("kind") in ("llama", "vk", "radiance"):
             # Synthesize the strata-dialect /v1/status: neither engine has one
             # (a proxy pass would 404), and gpu-mode.sh's
             # json_field(loaded/in_flight/model) on :8080 must keep reading
             # the truth for whichever engine is live.
             return self._json(200, {
                 "service": "strata-swap",
-                "engine": "llama.cpp" if BY_ID[live].get("kind") == "llama" else "qwen4-vk",
+                "engine": {"llama": "llama.cpp", "vk": "qwen4-vk", "radiance": "radiance"}.get(
+                    BY_ID[live].get("kind"), "strata"
+                ),
                 "model": live,
                 "loaded": True,
                 "in_flight": inflight_of(BY_ID[live]),

@@ -30,6 +30,9 @@
 #                         llama.cpp HIP — a :8080 swap lane (:8103) until Strata
 #                         grows the arch; see the module header for the flake-pin
 #                         gate before its first start
+#   radiance-nano.nix   - the same model on Radiance (StillDeadcode's AMD-native
+#                         engine), the fast Nano lane: :8104 swap entry + the
+#                         radiance. subdomain dashboard
 #   sd-server.nix       - Flux-schnell stable-diffusion.cpp server + sd. subdomain
 #                         (started by gpu-mode, NOT at boot)
 #   gpu-mode.nix        - the `gpu-mode` command: lease the R9700 to llm / sd /
@@ -100,6 +103,14 @@
     # the locked llama-cpp pin predates the arch, so a flake update is
     # the gate on first start (see the module header).
     ./mistral5-nano.nix
+    # The Radiance Nano lane: StillDeadcode's AMD-native engine (AQL kernel
+    # dispatch, IQ*R trellis quant, native FP8 KV, DFlash2 drafting) on the
+    # maintainer's single-card TP1 pack — 141 tok/s decode / 7,088 tok/s
+    # prefill measured here against the llama.cpp lane's 17.6 / 1,050 on the
+    # same prompts. :8080 swap entry on :8104, dashboard on radiance.
+    # subdomain. ConditionPathExists keeps it inert until
+    # scripts/fetch-radiance-nano.sh has run.
+    ./radiance-nano.nix
     # ./ollama-bridge.nix
     ./recallium.nix
     # SD shares the card with Strata via the gpu-mode lease (./gpu-mode.nix):
@@ -242,9 +253,10 @@
                   "strata"
                   "llama"
                   "vk"
+                  "radiance"
                 ];
                 default = "strata";
-                description = "readiness/drain dialect: strata = /v1/status loaded+activity.in_flight; llama = llama-server /slots (served only once the model is loaded; --slots); vk = qwen4-vk's server.py, whose /health answers only after the engine subprocess printed READY and which reports no in-flight count at all (the shim then counts its own proxied streams)";
+                description = "readiness/drain dialect: strata = /v1/status loaded+activity.in_flight; llama = llama-server /slots (served only once the model is loaded; --slots); vk = qwen4-vk's server.py, whose /health answers only after the engine subprocess printed READY and which reports no in-flight count at all (the shim then counts its own proxied streams); radiance = Radiance's /stats, which only opens after the model is resident and reports in_flight directly";
               };
               # Some engines advertise nothing but an id on /v1/models (qwen4-vk's
               # server.py: {"id": model_name, "object": "model"}). The shim then

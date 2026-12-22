@@ -439,6 +439,36 @@ our measurements: **`docs/qwen4-35b.md`**.
   the shim and scraped by Grafana. Full story: **`docs/qwen4-35b.md`**
   ("Thinking loops: the two caps").
 
+## Mistral 5 Nano / NemoChonk-Nano-95B-A7B (`radiance-nano.service` — the Radiance lane, :8104)
+
+Mistral 5 Nano (2026-12-17, 95B total / 6.7B active, 512 MXFP4 routed experts top-10, GDP
+linear + DSA sparse attention with ONE 256-dim KV head, 1M context, Pixtral vision) runs on
+zen3-nixos as a `kind = "radiance"` strata-swap lane. **Radiance**
+(codeberg.org/StillDeadcode/radiance, `docker.io/stilldeadcode/radiance:2.12.0`) is an
+AMD-native engine — AQL kernel dispatch, IQ*R trellis quant, native FP8 KV, DFlash2 drafting.
+Measured here 2026-12-22 (`scripts/bench-radiance.sh` vs `scripts/bench-llama-lane.sh`, same
+prompts): **141.4 tok/s decode / 7,088 tok/s prefill** vs the llama.cpp HIP lane's 17.6 /
+1,050 — 8x. At 200K depth: 97.0 vs 16.0 tok/s.
+
+- **Pack:** `nemochonk-nano-iq2r-xl-df2.rad` (34.34 GiB, the maintainer's TP1 build, KLD 0.0494
+  / PPL +3.8 % vs native) — `scripts/fetch-radiance-nano.sh` pins repo rev + size + LFS sha256
+  into `/models-nvme/Mistral-5-Nano-Radiance`. The better-quality packs are TP2 builds and do
+  not fit one card.
+- **Load-bearing config:** `placement: expert_tiered` + `host-pool-mib: 8192` (all_vram cannot
+  give the KV its 1.88 GiB for a 262144 window — it OOMs by 708 MiB; tiering costs zero
+  measured speed), `num-speculative-tokens: 3` (3 → 141.4, 7 → 129.5, 0 → 90.0 tok/s: DFlash2
+  is +57 %), `LimitMEMLOCK=infinity` (rootless podman's 8 MiB hard limit leaves the expert pool
+  swappable), `reasoning-effort-map` (the v15 template only knows low/high/max; `medium` is a
+  400 without it).
+- **Not power-bound:** raising the card cap 240 W → 300 W changed decode by 0.2 %.
+- **Dashboard plumbed in:** `https://radiance.ai.chrisdell.info/` (the engine's own SPA: live
+  VRAM, throughput, draft acceptance, queue depth; allow-listed, `deny all`) and the API prefix
+  `http://192.168.49.50/radiance-nano/`. `/metrics` is Prometheus-shaped (vLLM names) for
+  Grafana. The UI is down whenever `gpu-mode` moves the lease — the unit is stopped by design.
+- **Swap by name** on `:8080`: `mistral-5-nano` (Radiance) ↔ `mistral-5-nano-ud-q4_k_xl`
+  (llama.cpp fallback, still live in the table). Full runbook + measurement table:
+  **`docs/mistral5-nano-radiance.md`**.
+
 ## DeepSeek-V4.1-Flash-1017 lane (`deepseek.service` — LIVE 2026-12-02)
 
 `hosts/zen3-nixos/ai/deepseek.nix` + `./strata-dsv41-package.nix`: id
