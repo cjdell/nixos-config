@@ -29,8 +29,16 @@
 # file consumed as an env file; comet reads them from the environment at
 # startup (AppSettings() has no UI for them — /configure is a per-user addon
 # settings form). Manual steps after first deploy:
-#   1. In stremio-web (http://<host>:8095) Addons → install
+#   1. Open http://<host>:9117 and add at least one indexer (Jackett ships
+#      with none).
+#   2. In stremio-web (http://<host>:8095) Addons → install
 #      http://<host>:8000/manifest.json
+#
+# Gotcha: comet caches the Jackett indexer list at startup and refreshes it
+# only every INDEXER_MANAGER_UPDATE_INTERVAL (900 s). After adding/removing
+# indexers in Jackett, `sudo systemctl restart podman-comet` to pick them up
+# now — NOT `podman restart comet`, which removes the container and leaves
+# the oci-containers unit inactive.
 let
   # Prebuilt SPA (build/ at the archive root). stripRoot=false keeps the
   # build/ prefix so the nginx root points at it explicitly.
