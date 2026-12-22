@@ -28,6 +28,7 @@
   ./samba.nix
   ./scrutiny.nix
   ./silo.nix
+  ./stremio.nix
   ./tailscale.nix
 
   ({ config, ... }: {
