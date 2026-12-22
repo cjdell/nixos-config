@@ -1672,7 +1672,10 @@ almost entirely fixed cost.
   `/var/lib/gpu-mode/lease` (`llm|sd|game`, written before the units move; the
   directory is a tmpfiles rule in `gpu-mode.nix`): under `sd` or `game` the
   alias 503s like any other request, so a stray background call cannot take
-  VRAM away from Flux or a game. Wakes are logged as `WAKE` and counted apart
+  VRAM away from Flux or a game. Worth stating plainly: that guard covers the
+  **alias** only. A request naming an explicit model still wakes its unit
+  whatever the lease says — gpu-mode's lease is a claim about which units
+  *should* be running, and the shim has always honoured a name.
   from swaps (`wakes` in `/swap/metrics`, `strata_swap_wakes_total` in
   Prometheus); alias requests get their own row (`aliases`,
   `strata_swap_alias_*`) *in addition to* the lane that did the work.
