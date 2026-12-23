@@ -149,6 +149,28 @@ const SERVERS: ServerConfig[] = [
       timeoutSeconds: 1500,
     },
   },
+  {
+    // The same RTX 2060's alternate Dory2 lane (patched llama.cpp, DMix
+    // Q4_K_M, :8080). It shares the card lease with rtx2060: waking either
+    // provider stops the other model. The launcher advertises --alias dory-q4
+    // and -c 131072. No bearer key.
+    providerID: "rtx2060-dory",
+    endpoint: "http://192.168.49.55:8080/v1",
+    endpointEnv: "RTX2060_DORY_ENDPOINT",
+    input: ["text"],
+    output: ["text"],
+    staticModels: [
+      {
+        id: "dory-q4",
+        context: 131072,
+        description: "RTX 2060 Dory2 lane (kabylakeitx-nixos) — first request wakes it; 131K text",
+      },
+    ],
+    wake: {
+      command: "ssh -o BatchMode=yes -o ConnectTimeout=8 cjdell@192.168.49.55 'sudo gpu-mode dory'",
+      timeoutSeconds: 900,
+    },
+  },
 ]
 
 const resolveEndpoint = (s: ServerConfig): string =>
