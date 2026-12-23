@@ -11,8 +11,9 @@
 # expert-cache hit rate and 22.9 t/s sustained, vs 29.9 t/s at 768).
 # 30 t/s sustained decode, needle recall correct. The GPU is a LEASE, zen3
 # style, but with the fleet's other tenant: `gpu-mode llm` takes the card
-# for llama-server (./gpu-mode.nix + ./gpu-mode.sh), `gpu-mode fah` gives
-# it back to folding@home. Neither unit has wantedBy — the box boots idle
+# for llama-server (./gpu-mode.nix + ./gpu-mode.sh), `gpu-mode dory` selects
+# the alternate Dory2 lane, and `gpu-mode fah` gives the card back to folding@home.
+# Neither model unit has wantedBy — the box boots idle
 # and folding resumes on demand, so a reboot never double-books the VRAM.
 #
 # The package: upstream rev pinned, plus ./sm75-arch.patch hardcoding

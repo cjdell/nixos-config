@@ -4,7 +4,7 @@
 # 2026-12-16 to HEADLESS: common/desktop.nix (SDDM + Plasma 6 + PipeWire +
 # Bluetooth + NetworkManager) and the two Sunshine modules are dropped, so
 # the box boots to multi-user.target and the whole 6 GiB card belongs to the
-# ./llm.nix lease (gpu-mode llm|fah, ./gpu-mode.nix). Sunshine went with it:
+# ./llm.nix lease (gpu-mode llm|dory|fah, ./gpu-mode.nix). Sunshine went with it:
 # its unit is a *user session* service that captures a logged-in graphical
 # display — with no display manager there is nothing to stream.
 # Networking was already systemd-networkd (./networking.nix builds the br0
@@ -30,6 +30,7 @@
 
 [
   ./cpu-cap.nix
+  ./dory2.nix
   ./folding.nix
   ./hardware-configuration.nix
   ./llm.nix
