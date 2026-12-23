@@ -116,5 +116,5 @@
   # The one service this box runs. Nothing else competes for the card or the RAM:
   # the three Prometheus exporters are text-collectors on :9100/:9558/:9633, and
   # `programs.pi-agent` is config plus a timer.
-  services.strata3.enable = true;
+  services.strata3.enable = false; # Temporary: free RAM and CPU for Corvette shadow builds.
 }
