@@ -14,7 +14,7 @@ The rendered unit starts `corvette-nvr serve /var/lib/corvette-shadow/corvette-s
 
 ## Measured preview
 
-The 120-second cgroup sample at 00:50:30 UTC measured 3.828 CPU cores. RSS rose from 1.034 GB to 1.217 GB. At 00:53:23 UTC, RSS was 1.352 GB. The service remained active. The index held 274 segments and 795,790,319 bytes.
+The 120-second cgroup sample at 00:50:30 UTC measured 3.828 CPU cores. The cgroup memory counter rose from 1.034 GB to 1.217 GB. At 00:53:23 UTC, that counter was 1.352 GB. At 01:18 UTC, `ps` reported 0.58 GB process RSS while the cgroup counter was 4.34 GB. The counter is not a process-RSS measurement. The service remained active. The index held 274 segments and 795,790,319 bytes at 00:53:23 UTC.
 
 | camera | segments in the sample |
 | --- | ---: |
