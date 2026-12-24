@@ -44,7 +44,7 @@ in
       User = "cjdell";
       Group = "users";
       WorkingDirectory = "/home/cjdell/Models";
-      ExecStart = "${ocak}/bin/ocakd --host 127.0.0.1 --port 8090 --gpu Iris --models-dir /home/cjdell/Models --presets ${ocakPresets} --sleep-idle-seconds 0 --max-ctx 32768";
+      ExecStart = "${ocak}/bin/ocakd --host 127.0.0.1 --port 8090 --gpu Iris --models-dir /home/cjdell/Models --presets ${ocakPresets} --sleep-idle-seconds 0 --max-ctx 131072";
       Restart = "always";
       RestartSec = 3;
     };
