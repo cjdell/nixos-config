@@ -36,6 +36,11 @@
       aws_access_key_secret = { };
       pppoe_password = { };
       wireguard_key = { };
+      # Proton VPN tunnel key, read by systemd-networkd for proton0.
+      proton_wireguard_key = {
+        group = "systemd-network";
+        mode = "0440";
+      };
       home_assistant_header = { };
       home_assistant_token = { };
       nginx_sso_client_secret = { };

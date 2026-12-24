@@ -26,6 +26,7 @@
     ./mosquitto.nix
     ./otbr.nix
     ./postgres.nix
+    ./proton-wireguard.nix
     ./qbittorrent.nix
     ./qwencraft.nix
     ./rustagon.nix
