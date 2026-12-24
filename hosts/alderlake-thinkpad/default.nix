@@ -15,6 +15,7 @@
     imports = [
       ./ai.nix
       ./hardware-configuration.nix
+      ./ocak.nix
     ];
 
     # Remote Nix builds: zen3-nixos via common/build-client.nix (imported
