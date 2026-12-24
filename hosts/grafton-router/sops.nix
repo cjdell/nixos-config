@@ -50,6 +50,11 @@
         owner = "headscale";
       };
       tailscale_pre_auth_key = { };
+      yggdrasil_private_key = {
+        sopsFile = ./secrets/yggdrasil.yaml;
+        owner = "root";
+        mode = "0600";
+      };
       leigh_hackspace_tailscale_pre_auth_key = { };
       # Router -> grafton-hackspace-client key used by hackspace-tunnel-check to
       # ask the VM which layer is down (root in there is password-only, and

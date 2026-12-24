@@ -1,4 +1,5 @@
 {
+  config,
   ...
 }:
 
@@ -12,7 +13,7 @@ in
   services.yggdrasil = {
     enable = true;
     settings = {
-      PrivateKeyPath = "/var/lib/yggdrasil/private.pem";
+      PrivateKeyPath = config.sops.secrets.yggdrasil_private_key.path;
       IfName = c.YGGDRASIL_INTERFACE;
       Listen = [ "tcp://${c.ROUTER_PUBLIC_IPV4}:${toString c.YGGDRASIL_PORT}" ];
       AllowedPublicKeys = [
