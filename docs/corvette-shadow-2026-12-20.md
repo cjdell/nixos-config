@@ -1,5 +1,7 @@
 # The corvette shadow on aibox (2026-12-20)
 
+The services3 preview and its 2026-12-24 measurements are in `docs/corvette-shadow-services3-2026-12-24.md`.
+
 `machines/aibox/corvette-shadow.nix` runs upstream `corvette-nvr` beside Frigate. The point is not to replace Frigate; it is to measure, on the same cameras, what a second recorder costs and what it can see. This doc holds the numbers. The module header holds the contract.
 
 ## What is running
