@@ -23,7 +23,7 @@ rec {
   # ---------------------------------------------------------------------------
   LAN_IPV4 = "192.168.49.1"; # router on lan (192.168.49.1/24)
   VLAN10_IPV4 = "192.168.10.1"; # router on vlan10 (192.168.10.1/24)
-  ROUTER_PUBLIC_IPV4 = "51.148.168.145"; # PPPoE WAN address used by dbthr33 peering
+  ROUTER_PUBLIC_IPV4 = "51.148.168.145"; # Paid static PPPoE WAN address used by dbthr33/colin peering
 
   # LAN's /64 slice of the delegated prefix (subnet-id 0x49).
   # ⚠️ Self-expiring credential — the ISP owns this prefix. Before ever
@@ -76,8 +76,6 @@ rec {
   HACKSPACE_GATEWAY_V6 = "2001:8b0:1d14:225::1";
   DELEGATED_PREFIX = "2a02:8010:6680::/48"; # IPv6 delegated by Zen (PPPoE); see LAN_IPV6_PREFIX
   DBTHR33_SUBNET = "2a0a:ef40:277d::/48";
-  DBTHR33_PUBLIC_IPV4 = "90.241.159.30"; # dbthr33's outbound peering source
-  COLIN_PUBLIC_IPV4 = "217.155.170.54"; # colin's current outbound peering source
   # dbthr33-server's network — trusted
   # so its direct WireGuard/NAS traffic
   # is accepted (see tailscale-slow.md)
@@ -90,7 +88,7 @@ rec {
   HTTPS_PORT = 443;
   STUN_PORT = 3479; # headscale DERP STUN
   TAILSCALE_PORT = 41641; # tailscale wireguard (all nodes)
-  YGGDRASIL_PORT = 12345; # private dbthr33 peering listener
+  YGGDRASIL_PORT = 12345; # private dbthr33/colin peering listener
   MDNS_PORT = 5353;
   HOME_ASSISTANT_PORT = 8123; # Home Assistant (host-network container)
   # meter-relay's web UI + /api. Single source of truth for the reverse-proxy

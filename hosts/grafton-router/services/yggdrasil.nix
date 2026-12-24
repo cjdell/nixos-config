@@ -8,8 +8,9 @@ let
 in
 {
   # Private overlay with dbthr33-server and colin. Both initiate the peering
-  # connection to this router's public WAN address; this node accepts them.
-  # Keys are root-owned files outside the Nix store.
+  # connection to this router's paid static public WAN address; this node accepts
+  # them. Their ISP source addresses may change dynamically. Keys are root-owned
+  # files outside the Nix store.
   services.yggdrasil = {
     enable = true;
     settings = {
