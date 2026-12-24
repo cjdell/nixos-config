@@ -91,6 +91,9 @@
     # (a `*.int` name is a pair of door rows, AGENTS.md rule 14 / rule 24, and that pair is a
     # door decision rather than a box one), and why the NAS card lists this box's storage root
     # instead of the fallback list.
+    # Temporary Corvette preview while aibox is unavailable. Its header owns
+    # the pin, CPU decode and the separate event stream.
+    ./corvette-shadow.nix
     ./status.nix
 
     # pi's endpoint list (docs/pi-agent-models.md) and, through it, web search
@@ -117,4 +120,5 @@
   # the three Prometheus exporters are text-collectors on :9100/:9558/:9633, and
   # `programs.pi-agent` is config plus a timer.
   services.strata3.enable = false; # Temporary: free RAM and CPU for Corvette shadow builds.
+  services.corvette-shadow.enable = true;
 }
