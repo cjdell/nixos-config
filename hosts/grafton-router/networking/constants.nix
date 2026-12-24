@@ -16,6 +16,7 @@ rec {
   YGGDRASIL_SUBNET = "200::/7";
   ROUTER_YGG_IPV6 = "200:94ff:505f:2ba4:b103:1bf2:f567:63c2";
   DBTHR33_YGG_IPV6 = "200:d77e:1967:853d:5e7e:d947:7369:b225";
+  COLIN_YGG_IPV6 = "201:60ed:cc2b:8117:1ad2:bb19:695e:43d";
 
   # ---------------------------------------------------------------------------
   # Router addresses
@@ -76,6 +77,7 @@ rec {
   DELEGATED_PREFIX = "2a02:8010:6680::/48"; # IPv6 delegated by Zen (PPPoE); see LAN_IPV6_PREFIX
   DBTHR33_SUBNET = "2a0a:ef40:277d::/48";
   DBTHR33_PUBLIC_IPV4 = "90.241.159.30"; # dbthr33's outbound peering source
+  COLIN_PUBLIC_IPV4 = "217.155.170.54"; # colin's current outbound peering source
   # dbthr33-server's network — trusted
   # so its direct WireGuard/NAS traffic
   # is accepted (see tailscale-slow.md)

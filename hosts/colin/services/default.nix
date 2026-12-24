@@ -21,5 +21,6 @@
     ./samba.nix
     ./unifi.nix
     ./whoogle.nix
+    ./yggdrasil.nix
   ];
 }

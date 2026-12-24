@@ -118,6 +118,7 @@ in
           udp dport ${toString c.STUN_PORT}       accept comment "STUN (headscale DERP)"
           udp dport ${toString c.TAILSCALE_PORT}  accept comment "Tailscale from anywhere"
           ip saddr ${c.DBTHR33_PUBLIC_IPV4} tcp dport ${toString c.YGGDRASIL_PORT} accept comment "Yggdrasil peering from dbthr33"
+          ip saddr ${c.COLIN_PUBLIC_IPV4} tcp dport ${toString c.YGGDRASIL_PORT} accept comment "Yggdrasil peering from colin"
 
           # --- ICMP -------------------------------------------------------------------
           icmp type echo-request limit rate 10/second accept comment "allow ping (rate limited)"
