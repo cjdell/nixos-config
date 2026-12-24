@@ -32,5 +32,6 @@
     ./tailscale.nix
     ./web-blocks.nix
     ./zigbee2mqtt.nix
+    ./yggdrasil.nix
   ];
 }
