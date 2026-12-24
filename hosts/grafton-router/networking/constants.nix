@@ -13,6 +13,8 @@ rec {
   PODMAN_INTERFACE = "podman0"; # podman default-network bridge
   TAILSCALE_INTERFACE = "tailscale0";
   YGGDRASIL_INTERFACE = "ygg0";
+  ROUTER_YGG_IPV6 = "200:94ff:505f:2ba4:b103:1bf2:f567:63c2";
+  DBTHR33_YGG_IPV6 = "200:d77e:1967:853d:5e7e:d947:7369:b225";
 
   # ---------------------------------------------------------------------------
   # Router addresses

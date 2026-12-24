@@ -31,6 +31,8 @@ in
 
       addn-hosts = "${pkgs.writeText "service-hosts" ''
         ${net.LAN_IPV4}    router.grafton.lan
+        ${net.ROUTER_YGG_IPV6}    grafton-router-ygg.grafton.lan
+        ${net.DBTHR33_YGG_IPV6}    dbthr33-ygg.grafton.lan
         ${net.LAN_IPV4}    ${constants.HOME_ASSISTANT_HOSTNAME}
         ${net.LAN_IPV4}    mqtt.grafton.lan
       ''}";
