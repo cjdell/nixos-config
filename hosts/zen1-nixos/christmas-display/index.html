@@ -1,0 +1,700 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Merry Christmas — zen1</title>
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #020611; }
+  body { font-family: Georgia, "Times New Roman", serif; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  .caption {
+    position: fixed; left: 0; right: 0; bottom: 4.2vh; text-align: center;
+    color: #fff2c9; pointer-events: none; user-select: none;
+    text-shadow: 0 0 18px rgba(255, 184, 70, .35), 0 2px 12px rgba(0,0,0,.8);
+  }
+  .caption h1 {
+    margin: 0; font-size: clamp(26px, 4.2vw, 68px); font-weight: 400;
+    letter-spacing: .14em; line-height: 1.1;
+  }
+  .caption p {
+    margin: .8em 0 0; font-size: clamp(11px, 1.15vw, 18px);
+    letter-spacing: .28em; text-transform: uppercase; color: #b9d7e8;
+    text-shadow: 0 2px 10px rgba(0,0,0,.8);
+  }
+  .hint {
+    position: fixed; right: 18px; bottom: 14px; color: rgba(210,230,255,.45);
+    font: 11px/1.4 monospace; letter-spacing: .08em; pointer-events: none;
+    opacity: 0; animation: hint 8s forwards;
+  }
+  @keyframes hint { 0%, 65% { opacity: 0; } 75%, 90% { opacity: 1; } 100% { opacity: 0; } }
+</style>
+</head>
+<body>
+<canvas id="scene" aria-label="A rotating three dimensional Christmas tree with falling snow"></canvas>
+<div class="caption">
+  <h1>Merry Christmas</h1>
+  <p>Wishing you a magical season</p>
+</div>
+<div class="hint">F fullscreen &nbsp;·&nbsp; P pause</div>
+<script>
+"use strict";
+
+// A small, dependency-free WebGL2 scene. Everything is generated locally so
+// the TV display also works without a network connection.
+const canvas = document.getElementById("scene");
+const gl = canvas.getContext("webgl2", {
+  alpha: false,
+  antialias: true,
+  depth: true,
+  powerPreference: "high-performance"
+});
+if (!gl) {
+  document.body.innerHTML = "<p style='color:white;padding:2em'>WebGL2 is required for this display.</p>";
+  throw new Error("WebGL2 unavailable");
+}
+
+const TAU = Math.PI * 2;
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const mix = (a, b, t) => a + (b - a) * t;
+
+// Column-major matrix helpers, matching WebGL's convention.
+function perspective(fov, aspect, near, far) {
+  const f = 1 / Math.tan(fov / 2);
+  const out = new Float32Array(16);
+  out[0] = f / aspect;
+  out[5] = f;
+  out[10] = (far + near) / (near - far);
+  out[11] = -1;
+  out[14] = (2 * far * near) / (near - far);
+  return out;
+}
+function lookAt(eye, target, up) {
+  let zx = eye[0] - target[0], zy = eye[1] - target[1], zz = eye[2] - target[2];
+  let len = Math.hypot(zx, zy, zz); zx /= len; zy /= len; zz /= len;
+  let xx = up[1] * zz - up[2] * zy, xy = up[2] * zx - up[0] * zz, xz = up[0] * zy - up[1] * zx;
+  len = Math.hypot(xx, xy, xz); xx /= len; xy /= len; xz /= len;
+  const yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+  const out = new Float32Array(16);
+  out[0] = xx; out[1] = yx; out[2] = zx;
+  out[4] = xy; out[5] = yy; out[6] = zy;
+  out[8] = xz; out[9] = yz; out[10] = zz;
+  out[12] = -(xx * eye[0] + xy * eye[1] + xz * eye[2]);
+  out[13] = -(yx * eye[0] + yy * eye[1] + yz * eye[2]);
+  out[14] = -(zx * eye[0] + zy * eye[1] + zz * eye[2]);
+  out[15] = 1;
+  return out;
+}
+function multiply(a, b) {
+  const out = new Float32Array(16);
+  for (let c = 0; c < 4; c++) {
+    for (let r = 0; r < 4; r++) {
+      out[c * 4 + r] =
+        a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] +
+        a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+    }
+  }
+  return out;
+}
+function translation(x, y, z) {
+  const out = new Float32Array(16);
+  out[0] = out[5] = out[10] = out[15] = 1;
+  out[12] = x; out[13] = y; out[14] = z;
+  return out;
+}
+function rotationY(angle) {
+  const c = Math.cos(angle), s = Math.sin(angle);
+  const out = new Float32Array(16);
+  out[0] = c; out[2] = -s; out[8] = s; out[10] = c;
+  out[5] = out[15] = 1;
+  return out;
+}
+function scaling(s) {
+  const out = new Float32Array(16);
+  out[0] = out[5] = out[10] = s; out[15] = 1;
+  return out;
+}
+function normalize3(v) {
+  const l = Math.hypot(v[0], v[1], v[2]) || 1;
+  return [v[0] / l, v[1] / l, v[2] / l];
+}
+
+function compile(type, source) {
+  const shader = gl.createShader(type);
+  gl.shaderSource(shader, source);
+  gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    throw new Error(gl.getShaderInfoLog(shader) + "\n" + source);
+  }
+  return shader;
+}
+function program(vertexSource, fragmentSource) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl.VERTEX_SHADER, vertexSource));
+  gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fragmentSource));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+    throw new Error(gl.getProgramInfoLog(p));
+  }
+  return p;
+}
+function uniforms(p, names) {
+  const result = {};
+  for (const name of names) result[name] = gl.getUniformLocation(p, name);
+  return result;
+}
+
+const meshVertex = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPosition;
+layout(location=1) in vec3 aNormal;
+uniform mat4 uModel;
+uniform mat4 uViewProj;
+out vec3 vNormal;
+out vec3 vWorld;
+void main() {
+  vec4 world = uModel * vec4(aPosition, 1.0);
+  vWorld = world.xyz;
+  vNormal = normalize(mat3(uModel) * aNormal);
+  gl_Position = uViewProj * world;
+}`;
+const meshFragment = `#version 300 es
+precision highp float;
+in vec3 vNormal;
+in vec3 vWorld;
+uniform vec3 uColor;
+uniform vec3 uEmissive;
+uniform vec3 uCamera;
+uniform float uShine;
+out vec4 outColor;
+void main() {
+  vec3 N = normalize(vNormal);
+  vec3 V = normalize(uCamera - vWorld);
+  vec3 L = normalize(vec3(-3.5, 7.0, 5.0));
+  vec3 H = normalize(L + V);
+  float diffuse = max(dot(N, L), 0.0);
+  float specular = pow(max(dot(N, H), 0.0), uShine);
+  float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0);
+  vec3 color = uColor * (0.36 + 0.64 * diffuse);
+  color += vec3(1.0, 0.82, 0.58) * specular * 0.32;
+  color += vec3(0.12, 0.20, 0.38) * rim * 0.32;
+  color += uEmissive;
+  outColor = vec4(color, 1.0);
+}`;
+const meshProgram = program(meshVertex, meshFragment);
+const meshU = uniforms(meshProgram, ["uModel", "uViewProj", "uColor", "uEmissive", "uCamera", "uShine"]);
+
+const backgroundProgram = program(`#version 300 es
+precision highp float;
+layout(location=0) in vec2 aPosition;
+out vec2 vUV;
+void main() {
+  vUV = aPosition * 0.5 + 0.5;
+  gl_Position = vec4(aPosition, 0.0, 1.0);
+}`, `#version 300 es
+precision highp float;
+in vec2 vUV;
+uniform float uTime;
+out vec4 outColor;
+float hash(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+void main() {
+  vec2 uv = vUV;
+  vec3 color = mix(vec3(0.012, 0.025, 0.070), vec3(0.003, 0.007, 0.025), uv.y);
+  vec2 centered = (uv - vec2(0.5, 0.43)) * vec2(1.15, 1.0);
+  float glow = exp(-dot(centered, centered) * 7.0);
+  color += vec3(0.025, 0.040, 0.075) * glow;
+  float aurora = sin(uv.x * 9.0 + uTime * 0.035 + sin(uv.y * 5.0) * 1.4);
+  color += vec3(0.0, 0.012, 0.018) * (0.5 + 0.5 * aurora) * smoothstep(0.25, 0.9, uv.y);
+  vec2 cell = floor(uv * vec2(170.0, 95.0));
+  float star = hash(cell);
+  float twinkle = 0.5 + 0.5 * sin(uTime * 0.7 + star * 30.0);
+  if (star > 0.988) color += vec3(0.20, 0.28, 0.42) * twinkle;
+  float vignette = smoothstep(0.85, 0.18, length((uv - 0.5) * vec2(1.0, 1.25)));
+  color *= 0.72 + 0.28 * vignette;
+  outColor = vec4(color, 1.0);
+}`);
+const backgroundU = uniforms(backgroundProgram, ["uTime"]);
+
+const floorProgram = program(`#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPosition;
+layout(location=1) in vec2 aUV;
+uniform mat4 uViewProj;
+out vec2 vUV;
+void main() {
+  vUV = aUV;
+  gl_Position = uViewProj * vec4(aPosition, 1.0);
+}`, `#version 300 es
+precision highp float;
+in vec2 vUV;
+out vec4 outColor;
+void main() {
+  float d = length(vUV);
+  float disk = 1.0 - smoothstep(0.08, 0.5, d);
+  float rings = 0.5 + 0.5 * sin(d * 95.0);
+  vec3 color = mix(vec3(0.025, 0.10, 0.14), vec3(0.16, 0.10, 0.035), disk);
+  color += vec3(0.025, 0.035, 0.05) * rings * disk;
+  float alpha = disk * 0.42;
+  outColor = vec4(color, alpha);
+}`);
+const floorU = uniforms(floorProgram, ["uViewProj"]);
+
+const lightProgram = program(`#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPosition;
+layout(location=1) in vec3 aColor;
+layout(location=2) in float aPhase;
+layout(location=3) in float aSize;
+uniform mat4 uTree;
+uniform mat4 uViewProj;
+uniform float uTime;
+uniform float uPixelRatio;
+out vec3 vColor;
+out float vAlpha;
+void main() {
+  vec4 world = uTree * vec4(aPosition, 1.0);
+  vec4 clip = uViewProj * world;
+  gl_Position = clip;
+  float pulse = 0.68 + 0.32 * sin(uTime * 2.1 + aPhase);
+  vColor = aColor * pulse;
+  vAlpha = pulse;
+  gl_PointSize = clamp(aSize * uPixelRatio * (8.0 / max(clip.w, 0.1)), 3.0, 28.0 * uPixelRatio);
+}`, `#version 300 es
+precision highp float;
+in vec3 vColor;
+in float vAlpha;
+out vec4 outColor;
+void main() {
+  vec2 p = gl_PointCoord * 2.0 - 1.0;
+  float d2 = dot(p, p);
+  float core = exp(-d2 * 10.0);
+  float halo = exp(-d2 * 2.5) * 0.32;
+  float alpha = (core + halo) * (1.0 - smoothstep(0.72, 1.0, length(p))) * vAlpha;
+  outColor = vec4(vColor * alpha, alpha);
+}`);
+const lightU = uniforms(lightProgram, ["uTree", "uViewProj", "uTime", "uPixelRatio"]);
+
+const starProgram = program(`#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPosition;
+uniform mat4 uTree;
+uniform mat4 uViewProj;
+uniform float uPixelRatio;
+void main() {
+  vec4 clip = uViewProj * (uTree * vec4(aPosition, 1.0));
+  gl_Position = clip;
+  gl_PointSize = 132.0 * uPixelRatio * (8.0 / max(clip.w, 0.1));
+}`, `#version 300 es
+precision highp float;
+out vec4 outColor;
+void main() {
+  vec2 p = gl_PointCoord * 2.0 - 1.0;
+  float r = length(p);
+  float a = atan(p.y, p.x);
+  // Intersect the ray with the straight edges of a five-point star. This
+  // gives crisp points rather than a rounded flower shape.
+  float relativeAngle = a - 1.5707963;
+  float sector = mod(relativeAngle + 0.6283185, 1.2566370) - 0.6283185;
+  float edgeAngle = abs(sector);
+  vec2 direction = vec2(cos(edgeAngle), sin(edgeAngle));
+  vec2 outer = vec2(0.92, 0.0);
+  vec2 inner = vec2(0.38 * cos(0.6283185), 0.38 * sin(0.6283185));
+  vec2 edge = inner - outer;
+  float denominator = direction.x * edge.y - direction.y * edge.x;
+  float starRadius = (outer.x * edge.y - outer.y * edge.x) / max(denominator, 0.0001);
+  float shape = 1.0 - smoothstep(starRadius - 0.025, starRadius + 0.025, r);
+  float glow = exp(-r * r * 3.5) * 0.42;
+  vec3 color = mix(vec3(1.0, 0.32, 0.035), vec3(1.0, 0.94, 0.48), shape);
+  float alpha = shape + glow;
+  outColor = vec4(color * alpha, alpha);
+}`);
+const starU = uniforms(starProgram, ["uTree", "uViewProj", "uPixelRatio"]);
+
+const snowProgram = program(`#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPosition;
+layout(location=1) in float aSeed;
+layout(location=2) in float aSize;
+layout(location=3) in float aSpeed;
+uniform mat4 uView;
+uniform mat4 uProj;
+uniform float uTime;
+uniform float uPixelRatio;
+out float vAlpha;
+void main() {
+  vec3 p = aPosition;
+  p.y = mod(p.y - uTime * aSpeed + 12.0, 12.0) - 1.0;
+  p.x += sin(uTime * (0.25 + aSeed) + aSeed * 6.2831) * 0.28;
+  p.z += cos(uTime * (0.20 + aSeed) + aSeed * 6.2831) * 0.18;
+  vec4 viewPosition = uView * vec4(p, 1.0);
+  gl_Position = uProj * viewPosition;
+  gl_PointSize = clamp(aSize * uPixelRatio * (10.0 / max(-viewPosition.z, 0.1)), 1.0, 18.0 * uPixelRatio);
+  vAlpha = 0.35 + 0.45 * aSeed;
+}`, `#version 300 es
+precision highp float;
+in float vAlpha;
+out vec4 outColor;
+void main() {
+  vec2 p = gl_PointCoord * 2.0 - 1.0;
+  float d = length(p);
+  float alpha = (1.0 - smoothstep(0.08, 1.0, d)) * vAlpha;
+  outColor = vec4(vec3(0.82, 0.91, 1.0) * alpha, alpha);
+}`);
+const snowU = uniforms(snowProgram, ["uView", "uProj", "uTime", "uPixelRatio"]);
+
+function makeMesh(positions, normals) {
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  const positionBuffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, positionBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(positions), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+  const normalBuffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, normalBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(normals), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+  gl.bindVertexArray(null);
+  return { vao, count: positions.length / 3 };
+}
+function coneGeometry(radius, height, segments = 48) {
+  const positions = [], normals = [];
+  const apex = [0, height / 2, 0];
+  const add = (p, n) => { positions.push(...p); normals.push(...n); };
+  for (let i = 0; i < segments; i++) {
+    const a0 = TAU * i / segments, a1 = TAU * (i + 1) / segments;
+    const p0 = [radius * Math.cos(a0), -height / 2, radius * Math.sin(a0)];
+    const p1 = [radius * Math.cos(a1), -height / 2, radius * Math.sin(a1)];
+    const n0 = normalize3([Math.cos(a0) * height, radius, Math.sin(a0) * height]);
+    const n1 = normalize3([Math.cos(a1) * height, radius, Math.sin(a1) * height]);
+    const na = normalize3([(n0[0] + n1[0]) * 0.5, radius * 0.5, (n0[2] + n1[2]) * 0.5]);
+    add(apex, na); add(p0, n0); add(p1, n1);
+    // A dark underside closes the cone when the camera looks up at a layer.
+    add([0, -height / 2, 0], [0, -1, 0]); add(p1, [0, -1, 0]); add(p0, [0, -1, 0]);
+  }
+  return makeMesh(positions, normals);
+}
+function sphereGeometry(segments = 24, rings = 12) {
+  const positions = [], normals = [];
+  const point = (phi, theta) => {
+    const s = Math.sin(phi);
+    return [s * Math.cos(theta), Math.cos(phi), s * Math.sin(theta)];
+  };
+  const add = (p) => { positions.push(...p); normals.push(...normalize3(p)); };
+  for (let y = 0; y < rings; y++) {
+    const phi0 = Math.PI * y / rings, phi1 = Math.PI * (y + 1) / rings;
+    for (let x = 0; x < segments; x++) {
+      const t0 = TAU * x / segments, t1 = TAU * (x + 1) / segments;
+      const p00 = point(phi0, t0), p01 = point(phi0, t1);
+      const p10 = point(phi1, t0), p11 = point(phi1, t1);
+      add(p00); add(p10); add(p11);
+      add(p00); add(p11); add(p01);
+    }
+  }
+  return makeMesh(positions, normals);
+}
+function cylinderGeometry(radius, height, segments = 24) {
+  const positions = [], normals = [];
+  const add = (p, n) => { positions.push(...p); normals.push(...n); };
+  for (let i = 0; i < segments; i++) {
+    const a0 = TAU * i / segments, a1 = TAU * (i + 1) / segments;
+    const n0 = [Math.cos(a0), 0, Math.sin(a0)], n1 = [Math.cos(a1), 0, Math.sin(a1)];
+    const p00 = [radius * n0[0], -height / 2, radius * n0[2]];
+    const p01 = [radius * n1[0], -height / 2, radius * n1[2]];
+    const p10 = [radius * n0[0], height / 2, radius * n0[2]];
+    const p11 = [radius * n1[0], height / 2, radius * n1[2]];
+    add(p00, n0); add(p10, n0); add(p11, n1);
+    add(p00, n0); add(p11, n1); add(p01, n1);
+  }
+  return makeMesh(positions, normals);
+}
+function torusGeometry(major, minor, segments = 64, tubeSegments = 8) {
+  const positions = [], normals = [];
+  const point = (u, v) => {
+    const cv = Math.cos(v), sv = Math.sin(v), cu = Math.cos(u), su = Math.sin(u);
+    return {
+      p: [(major + minor * cv) * cu, minor * sv, (major + minor * cv) * su],
+      n: [cv * cu, sv, cv * su]
+    };
+  };
+  const add = (q) => { positions.push(...q.p); normals.push(...q.n); };
+  for (let i = 0; i < segments; i++) {
+    const u0 = TAU * i / segments, u1 = TAU * (i + 1) / segments;
+    for (let j = 0; j < tubeSegments; j++) {
+      const v0 = TAU * j / tubeSegments, v1 = TAU * (j + 1) / tubeSegments;
+      const a = point(u0, v0), b = point(u1, v0), c = point(u1, v1), d = point(u0, v1);
+      add(a); add(b); add(c); add(a); add(c); add(d);
+    }
+  }
+  return makeMesh(positions, normals);
+}
+
+const trunk = cylinderGeometry(0.24, 0.72);
+const layers = [
+  { radius: 2.00, height: 2.00, y: 1.25, color: [0.025, 0.20, 0.105] },
+  { radius: 1.65, height: 1.80, y: 2.25, color: [0.030, 0.24, 0.125] },
+  { radius: 1.30, height: 1.60, y: 3.10, color: [0.035, 0.27, 0.14] },
+  { radius: 0.95, height: 1.40, y: 3.85, color: [0.040, 0.30, 0.15] },
+  { radius: 0.60, height: 1.20, y: 4.50, color: [0.045, 0.32, 0.16] }
+];
+const coneMeshes = layers.map(layer => coneGeometry(layer.radius, layer.height));
+const ball = sphereGeometry();
+const garlands = [
+  { radius: 1.58, y: 1.05 },
+  { radius: 1.25, y: 2.02 },
+  { radius: 0.91, y: 2.98 },
+  { radius: 0.53, y: 3.88 }
+].map(g => torusGeometry(g.radius, 0.035));
+
+// Deterministic decoration placement keeps the scene identical on every launch.
+let seed = 0x51f15e;
+function random() {
+  seed = (seed * 1664525 + 1013904223) >>> 0;
+  return seed / 4294967296;
+}
+const ornamentColors = [
+  [0.75, 0.035, 0.055], [0.95, 0.48, 0.055], [0.08, 0.35, 0.65],
+  [0.48, 0.12, 0.65], [0.85, 0.12, 0.25]
+];
+const ornaments = [];
+for (let i = 0; i < 30; i++) {
+  const layer = layers[Math.floor(random() * layers.length)];
+  const t = 0.12 + random() * 0.72;
+  const y = layer.y - layer.height / 2 + t * layer.height;
+  const radius = layer.radius * (1 - t) + 0.07;
+  const angle = random() * TAU;
+  ornaments.push({
+    x: radius * Math.cos(angle), y, z: radius * Math.sin(angle),
+    size: 0.105 + random() * 0.065,
+    color: ornamentColors[Math.floor(random() * ornamentColors.length)]
+  });
+}
+const lightPositions = [], lightColors = [], lightPhases = [], lightSizes = [];
+const lightPalette = [
+  [1.0, 0.18, 0.08], [1.0, 0.72, 0.16], [0.20, 0.65, 1.0],
+  [0.65, 0.25, 1.0], [0.25, 1.0, 0.55]
+];
+for (let i = 0; i < 52; i++) {
+  const layer = layers[Math.floor(random() * layers.length)];
+  const t = 0.08 + random() * 0.82;
+  const y = layer.y - layer.height / 2 + t * layer.height;
+  const radius = layer.radius * (1 - t) + 0.09;
+  const angle = random() * TAU;
+  lightPositions.push(radius * Math.cos(angle), y, radius * Math.sin(angle));
+  const color = lightPalette[Math.floor(random() * lightPalette.length)];
+  lightColors.push(...color);
+  lightPhases.push(random() * TAU);
+  lightSizes.push(9 + random() * 8);
+}
+function makePoints(positions, colors, phases, sizes) {
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  const attrs = [
+    [0, 3, new Float32Array(positions)],
+    [1, 3, new Float32Array(colors)],
+    [2, 1, new Float32Array(phases)],
+    [3, 1, new Float32Array(sizes)]
+  ];
+  for (const [location, size, data] of attrs) {
+    const buffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(location);
+    gl.vertexAttribPointer(location, size, gl.FLOAT, false, 0, 0);
+  }
+  gl.bindVertexArray(null);
+  return { vao, count: positions.length / 3 };
+}
+const lights = makePoints(lightPositions, lightColors, lightPhases, lightSizes);
+
+const snowPositions = [], snowSeeds = [], snowSizes = [], snowSpeeds = [];
+for (let i = 0; i < 600; i++) {
+  snowPositions.push(-6 + random() * 12, random() * 12, -4 + random() * 8);
+  snowSeeds.push(random());
+  snowSizes.push(2.5 + random() * 5.5);
+  snowSpeeds.push(0.22 + random() * 0.65);
+}
+const snowVAO = gl.createVertexArray();
+gl.bindVertexArray(snowVAO);
+for (const [location, size, data] of [
+  [0, 3, new Float32Array(snowPositions)],
+  [1, 1, new Float32Array(snowSeeds)],
+  [2, 1, new Float32Array(snowSizes)],
+  [3, 1, new Float32Array(snowSpeeds)]
+]) {
+  const buffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(location);
+  gl.vertexAttribPointer(location, size, gl.FLOAT, false, 0, 0);
+}
+gl.bindVertexArray(null);
+const snow = { vao: snowVAO, count: snowPositions.length / 3 };
+
+const starVAO = gl.createVertexArray();
+gl.bindVertexArray(starVAO);
+const starBuffer = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, starBuffer);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 5.42, 0]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);
+gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+gl.bindVertexArray(null);
+const star = { vao: starVAO, count: 1 };
+
+const fullscreenVAO = gl.createVertexArray();
+gl.bindVertexArray(fullscreenVAO);
+const fullscreenBuffer = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, fullscreenBuffer);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);
+gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+gl.bindVertexArray(null);
+
+const floorVAO = gl.createVertexArray();
+gl.bindVertexArray(floorVAO);
+const floorBuffer = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, floorBuffer);
+const floorVertices = [];
+const floorSegments = 64;
+for (let i = 0; i < floorSegments; i++) {
+  const a0 = TAU * i / floorSegments, a1 = TAU * (i + 1) / floorSegments;
+  const p0 = [5.5 * Math.cos(a0), 0, 5.5 * Math.sin(a0)];
+  const p1 = [5.5 * Math.cos(a1), 0, 5.5 * Math.sin(a1)];
+  const uv0 = [0.5 + 0.5 * Math.cos(a0), 0.5 + 0.5 * Math.sin(a0)];
+  const uv1 = [0.5 + 0.5 * Math.cos(a1), 0.5 + 0.5 * Math.sin(a1)];
+  floorVertices.push(0, 0, 0, 0.5, 0.5, ...p0, ...uv0, ...p1, ...uv1);
+}
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(floorVertices), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);
+gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 20, 0);
+gl.enableVertexAttribArray(1);
+gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 20, 12);
+gl.bindVertexArray(null);
+
+let paused = false;
+let lastTime = performance.now();
+let elapsed = 0;
+let pixelRatio = 1;
+function resize() {
+  pixelRatio = Math.min(window.devicePixelRatio || 1, 1.25);
+  const width = Math.max(1, Math.floor(window.innerWidth * pixelRatio));
+  const height = Math.max(1, Math.floor(window.innerHeight * pixelRatio));
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+  gl.viewport(0, 0, canvas.width, canvas.height);
+}
+window.addEventListener("resize", resize);
+resize();
+
+function drawMesh(mesh, model, viewProj, color, emissive = [0, 0, 0], shine = 32, camera = [0, 3.4, 10.5]) {
+  gl.uniformMatrix4fv(meshU.uModel, false, model);
+  gl.uniformMatrix4fv(meshU.uViewProj, false, viewProj);
+  gl.uniform3fv(meshU.uColor, color);
+  gl.uniform3fv(meshU.uEmissive, emissive);
+  gl.uniform3fv(meshU.uCamera, camera);
+  gl.uniform1f(meshU.uShine, shine);
+  gl.bindVertexArray(mesh.vao);
+  gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+}
+
+function frame(now) {
+  const dt = Math.min((now - lastTime) / 1000, 0.05);
+  lastTime = now;
+  if (!paused) elapsed += dt;
+  const t = elapsed;
+  resize();
+  const aspect = canvas.width / canvas.height;
+  const eye = [Math.sin(t * 0.055) * 0.45, 3.35, 10.5];
+  const target = [0, 2.65, 0];
+  const view = lookAt(eye, target, [0, 1, 0]);
+  const proj = perspective(42 * Math.PI / 180, aspect, 0.1, 100);
+  const viewProj = multiply(proj, view);
+  const tree = rotationY(t * 0.16);
+
+  gl.clearColor(0, 0, 0, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+  // Background and floor do not write depth; the tree then establishes the
+  // depth buffer so snow behind it is correctly hidden.
+  gl.disable(gl.DEPTH_TEST);
+  gl.depthMask(false);
+  gl.disable(gl.BLEND);
+  gl.useProgram(backgroundProgram);
+  gl.uniform1f(backgroundU.uTime, t);
+  gl.bindVertexArray(fullscreenVAO);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.useProgram(floorProgram);
+  gl.uniformMatrix4fv(floorU.uViewProj, false, viewProj);
+  gl.bindVertexArray(floorVAO);
+  gl.drawArrays(gl.TRIANGLES, 0, floorVertices.length / 5);
+
+  gl.enable(gl.DEPTH_TEST);
+  gl.depthFunc(gl.LEQUAL);
+  gl.depthMask(true);
+  gl.disable(gl.BLEND);
+  gl.useProgram(meshProgram);
+  drawMesh(trunk, multiply(tree, translation(0, 0.36, 0)), viewProj, [0.20, 0.075, 0.025], [0.025, 0.008, 0.002], 24, eye);
+  for (let i = 0; i < layers.length; i++) {
+    drawMesh(coneMeshes[i], multiply(tree, translation(0, layers[i].y, 0)), viewProj, layers[i].color, [0.0, 0.012, 0.004], 28, eye);
+  }
+  for (let i = 0; i < garlands.length; i++) {
+    const g = garlands[i];
+    drawMesh(g, multiply(tree, translation(0, [1.05, 2.02, 2.98, 3.88][i], 0)), viewProj, [0.72, 0.38, 0.055], [0.10, 0.045, 0.005], 96, eye);
+  }
+  for (const ornament of ornaments) {
+    const model = multiply(tree, multiply(translation(ornament.x, ornament.y, ornament.z), scaling(ornament.size)));
+    drawMesh(ball, model, viewProj, ornament.color, [0.025, 0.008, 0.008], 128, eye);
+  }
+
+  // Additive light points and the star are rendered after the opaque tree.
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+  gl.depthMask(false);
+  gl.useProgram(lightProgram);
+  gl.uniformMatrix4fv(lightU.uTree, false, tree);
+  gl.uniformMatrix4fv(lightU.uViewProj, false, viewProj);
+  gl.uniform1f(lightU.uTime, t);
+  gl.uniform1f(lightU.uPixelRatio, pixelRatio);
+  gl.bindVertexArray(lights.vao);
+  gl.drawArrays(gl.POINTS, 0, lights.count);
+
+  gl.useProgram(starProgram);
+  gl.uniformMatrix4fv(starU.uTree, false, tree);
+  gl.uniformMatrix4fv(starU.uViewProj, false, viewProj);
+  gl.uniform1f(starU.uPixelRatio, pixelRatio);
+  gl.bindVertexArray(star.vao);
+  gl.drawArrays(gl.POINTS, 0, star.count);
+
+  // Snow uses normal alpha blending and remains depth-tested against the tree.
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.useProgram(snowProgram);
+  gl.uniformMatrix4fv(snowU.uView, false, view);
+  gl.uniformMatrix4fv(snowU.uProj, false, proj);
+  gl.uniform1f(snowU.uTime, t);
+  gl.uniform1f(snowU.uPixelRatio, pixelRatio);
+  gl.bindVertexArray(snow.vao);
+  gl.drawArrays(gl.POINTS, 0, snow.count);
+
+  gl.bindVertexArray(null);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+window.addEventListener("keydown", event => {
+  if (event.key === "f" || event.key === "F") {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen().catch(() => {});
+  }
+  if (event.key === "p" || event.key === "P") paused = !paused;
+});
+</script>
+</body>
+</html>
