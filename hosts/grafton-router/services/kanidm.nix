@@ -26,6 +26,13 @@ in
     owner = "kanidm";
   };
 
+  # Shared with GEN8-NAS's Forgejo service. The same encrypted file is read by
+  # kanidm-provision here and by Forgejo there; no plaintext enters the flake.
+  sops.secrets.forgejo_oidc_client_secret = {
+    sopsFile = ../../../secrets/forgejo_oidc_client_secret.yaml;
+    owner = "kanidm";
+  };
+
   # sudo kanidmd recover-account idm_admin
   # kanidm login
   services.kanidm = {
@@ -246,6 +253,33 @@ in
                 "profile"
                 "groups"
               ];
+            };
+          };
+          # Forgejo's callback name must match the --name used by
+          # hosts/GEN8-NAS/forgejo.nix. Kanidm admins become Forgejo admins.
+          "forgejo" = {
+            present = true;
+            public = false;
+            displayName = "Forgejo";
+            originUrl = "https://git.home.chrisdell.info/user/oauth2/kanidm/callback";
+            originLanding = "https://git.home.chrisdell.info";
+            basicSecretFile = config.sops.secrets.forgejo_oidc_client_secret.path;
+            preferShortUsername = true;
+            # Let every Kanidm person create a Forgejo account. The separate
+            # claim map below grants only the admins group Forgejo admin rights.
+            scopeMaps.idm_all_persons = [
+              "email"
+              "openid"
+              "profile"
+              "groups"
+            ];
+            claimMaps = {
+              forgejo_role = {
+                joinType = "array";
+                valuesByGroup = {
+                  admins = [ "admin" ];
+                };
+              };
             };
           };
         };

@@ -10,6 +10,7 @@
   ./backup-host.nix
   ./backup.nix
   ./containers.nix
+  ./forgejo.nix
   ./hardware-configuration.nix
   ./monitoring.nix
   ./networking.nix

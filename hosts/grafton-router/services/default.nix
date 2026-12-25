@@ -8,6 +8,7 @@
     ./frigate-monitor.nix
     ./frigate.nix
     ./frigate-whisper.nix
+    ./forgejo.nix
     ./friend-tunnel.nix
     ./friend-tunnel-log.nix
     ./ghost.nix
