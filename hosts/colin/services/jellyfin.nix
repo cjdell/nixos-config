@@ -129,10 +129,6 @@ in
       hostname = "jellyfin";
       image = "linuxserver/jellyfin";
       autoStart = true;
-      ports = [
-        "127.0.0.1:${toString constants.JELLYFIN}:8096"
-        "7359:7359/udp"
-      ];
       volumes = [
         "/srv/jellyfin/config:/config"
         "/electronerds/ds-private/Videos:/videos"
@@ -144,8 +140,16 @@ in
         TZ = "Europe/London";
         PUID = "${toString JELLYFIN_UID}";
         PGID = "${toString JELLYFIN_GID}";
+        # UDP discovery otherwise advertises the Podman bridge address
+        # (10.88.0.3:8096), which native TV clients cannot reach. Publish the
+        # existing public nginx endpoint instead; HTTP remains loopback-only.
+        JELLYFIN_PublishedServerUrl = "https://${JELLYFIN_DOMAIN}";
       };
       extraOptions = [
+        # Host networking lets the TV's UDP broadcast reach Jellyfin directly;
+        # Podman's bridge port forwarding only handles unicast discovery.
+        # networking.nix drops non-loopback HTTP/HTTPS access to these ports.
+        "--network=host"
         "--device=/dev/dri/renderD128"
         "--group-add=${toString RENDER_GID}"
       ];

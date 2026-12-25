@@ -24,9 +24,9 @@ in
   # Or disable the firewall altogether.
   networking.firewall.enable = false;
 
-  # Home Assistant and UniFi intentionally retain --network=host for their
-  # integrations/discovery. Their browser listeners must nevertheless not be
-  # reachable directly: nginx-sso/native OIDC is the only external web entry.
+  # Home Assistant, UniFi and Jellyfin intentionally retain --network=host for
+  # their integrations/discovery. Their browser listeners must nevertheless not
+  # be reachable directly: nginx-sso/native OIDC is the only external web entry.
   # Loopback remains available to nginx and local administration. Keep DNS,
   # discovery, camera/RTSP, MQTT, SMB and Postgres protocol listeners unchanged.
   networking.nftables.enable = true;
@@ -35,7 +35,7 @@ in
     content = ''
       chain input {
         type filter hook input priority filter; policy accept;
-        iifname != "lo" tcp dport { 8123, 8080, 8081, 8443, 8843, 8880 } drop
+        iifname != "lo" tcp dport { 8123, 8080, 8081, 8443, 8843, 8880, 8096, 8920 } drop
       }
     '';
   };
