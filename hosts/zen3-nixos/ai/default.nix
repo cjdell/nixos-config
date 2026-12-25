@@ -16,8 +16,8 @@
 #                         Strata partners: no subdomain of its own, it joins
 #                         strata-swap on :8080 via ai.swapEngines
 #   qwen27b.nix         - Qwen3.8-27B dense on llama.cpp HIP (256K ctx, UD-Q5_K_XL,
-#                         --kv-offload for parking ctx in system RAM) — a swap-table
-#                         engine like the Strata partners: no subdomain of its own
+#                         --kv-offload for parking ctx in system RAM) — DISABLED
+#                         2026-12-25, GGUFs deleted (see the import list)
 #   deepseek.nix        - DeepSeek-V4.1-Flash-1017 on Strata's retired strata-dsv41
 #                         engine (248.5 GiB on /models-nvme, which it mounts) — the
 #                         same kind of swap lane; engine + serve from the v0.2.13
@@ -33,6 +33,8 @@
 #   radiance-nano.nix   - the same model on Radiance (StillDeadcode's AMD-native
 #                         engine), the fast Nano lane: :8104 swap entry + the
 #                         radiance. subdomain dashboard
+#   breadchonk-nano.nix - the same base post-trained (Breadchonk v3.0) on a
+#                         down-boosted Radiance pack — trial swap lane on :8105
 #   sd-server.nix       - Flux-schnell stable-diffusion.cpp server + sd. subdomain
 #                         (started by gpu-mode, NOT at boot)
 #   gpu-mode.nix        - the `gpu-mode` command: lease the R9700 to llm / sd /
@@ -81,10 +83,13 @@
     # The Inkling-2-Mini llama.cpp lane: joins the strata-swap table and the
     # gpu-mode lease list via ai.swapEngines / ai.strataEngineUnits below.
     ./inkling.nix
-    # The Qwen3.8-27B dense lane: 256K ctx, UD-Q5_K_XL, --kv-offload for
-    # parking ctx in system RAM when switching conversations. Also joins the
-    # swap table + gpu-mode lease list.
-    ./qwen27b.nix
+    # The Qwen3.8-27B dense lane: DISABLED 2026-12-25 — zero starts in 90 days
+    # of journal, the oldest model on the box (Aug 2026), superseded by every
+    # newer lane, and its 20.3 GiB of GGUFs were deleted to free disk for the
+    # breadchonk-nano trial pack. Re-enabling means re-fetching
+    # unsloth/Qwen3.8-27B-GGUF (UD-Q5_K_XL) + the MTP sidecar by hand first;
+    # the module file stays in the tree.
+    # ./qwen27b.nix
     # The DeepSeek-V4.1-Flash-1017 lane: Strata's RETIRED strata-dsv41 engine
     # (prebuilt 0.2.13 feed assets, ./strata-dsv41-package.nix) reading a
     # Project Maya-format pack of 248.5 GiB on /models-nvme, which this module
@@ -111,6 +116,11 @@
     # subdomain. ConditionPathExists keeps it inert until
     # scripts/fetch-radiance-nano.sh has run.
     ./radiance-nano.nix
+    # The Breadchonk-Nano trial lane: the same NemoChonk base post-trained
+    # (JEPA step-PRM + derailment DPO), on a third-party down-boosted Radiance
+    # pack. :8105 swap entry; ConditionPathExists keeps it inert until
+    # scripts/fetch-breadchonk-nano.sh has run. Trial only — not the default.
+    ./breadchonk-nano.nix
     # ./ollama-bridge.nix
     ./recallium.nix
     # SD shares the card with Strata via the gpu-mode lease (./gpu-mode.nix):
