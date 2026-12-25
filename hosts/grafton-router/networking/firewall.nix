@@ -392,6 +392,12 @@ in
           iifname ${c.TAILSCALE_INTERFACE} oifname ${c.WAN_INTERFACE} masquerade comment "Tailscale to FTTP"
           iifname ${c.TAILSCALE_INTERFACE} oifname ${c.LAN_INTERFACE} masquerade comment "Tailscale to LAN"
 
+          # Hairpin Forgejo SSH back to GEN8. Without SNAT the LAN client and
+          # GEN8 have the same source/destination address and the return flow
+          # never completes; WAN-forwarded SSH deliberately preserves source.
+          iifname ${homeIfaces} oifname ${c.LAN_INTERFACE} ip daddr ${c.GEN8_LAN_IPV4} tcp dport ${toString c.FORGEJO_SSH_PORT} masquerade comment "Forgejo SSH hairpin SNAT (IPv4)"
+          iifname ${homeIfaces} oifname ${c.LAN_INTERFACE} ip6 daddr ${c.GEN8_LAN_IPV6} tcp dport ${toString c.FORGEJO_SSH_PORT} masquerade comment "Forgejo SSH hairpin SNAT (IPv6)"
+
           # Strict-ISP simulation: the friend VM is behind double NAT, v4 only
           # (and the one allowed transit is TCP/443 in forward-allow).
           iifname ${c.STRICT_INTERFACE} oifname ${c.WAN_INTERFACE} masquerade comment "strict sim: CGNAT the friend VM"
