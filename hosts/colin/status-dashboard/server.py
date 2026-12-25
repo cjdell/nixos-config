@@ -22,7 +22,9 @@ POLL_SECONDS = 5
 INTERFACE_SPECS = (
     {"id": "lan", "label": "LAN", "interface": "eno1"},
     {"id": "tailscale", "label": "Tailscale", "interface": "tailscale0"},
-    {"id": "host-vpn", "label": "Host VPN", "interface": "wg0"},
+    # Show only the tunnel that actually routes media traffic. Host wg0 remains
+    # configured, but is not displayed: it shares the Proton profile with wg1
+    # and has host routing/DNS suppressed.
     {
         "id": "media-vpn",
         "label": "Media VPN",

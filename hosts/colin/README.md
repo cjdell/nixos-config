@@ -263,6 +263,10 @@ pulls it from the flake inputs), and the settings are in `./sops.nix`.
   The supplied profile has an IPv4 address; IPv4/IPv6 tunnel routes and
   blackhole fallbacks prevent a lost tunnel from using the direct Podman/WAN
   path.
+- The status dashboard intentionally shows only the media `wg1` tunnel. Host
+  `wg0` remains configured for now, but is not displayed: it uses the same
+  Proton profile with host routing/DNS suppressed and would otherwise duplicate
+  the media VPN's address.
 - Stremio is the headless streaming/Torrentio backend; there is no public
   Stremio Web UI. Polyfin is published on loopback `18088`, the Torrentio
   proxy on `18087`, the Stremio API on `11470`, and qBittorrent on `8005` with
