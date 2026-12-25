@@ -76,6 +76,8 @@ in
         SSH_PORT = 2222;
         SSH_LISTEN_PORT = 2222;
         SSH_SERVER_HOST_KEYS = "ssh/forgejo.rsa";
+        # Show the SSH clone control on public repository pages too.
+        SSH_EXPOSE_ANONYMOUS = true;
       };
       session.COOKIE_SECURE = true;
       service = {
