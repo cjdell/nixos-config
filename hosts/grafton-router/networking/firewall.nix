@@ -191,6 +191,14 @@ in
         chain forward-allow {
           # Only NEW connections reach here — define initiation rules only.
 
+          # Forgejo Git-only SSH: public TCP/2222 is DNATed to GEN8-NAS.
+          # The destination matches after NAT; LAN hairpin is allowed too so
+          # the advertised public clone URL works from inside the house.
+          iifname ${c.WAN_INTERFACE} ip daddr ${c.GEN8_LAN_IPV4} tcp dport ${toString c.FORGEJO_SSH_PORT} accept comment "Forgejo SSH from internet (IPv4)"
+          iifname ${c.WAN_INTERFACE} ip6 daddr ${c.GEN8_LAN_IPV6} tcp dport ${toString c.FORGEJO_SSH_PORT} accept comment "Forgejo SSH from internet (IPv6)"
+          iifname ${homeIfaces} ip daddr ${c.GEN8_LAN_IPV4} tcp dport ${toString c.FORGEJO_SSH_PORT} accept comment "Forgejo SSH hairpin (IPv4)"
+          iifname ${homeIfaces} ip6 daddr ${c.GEN8_LAN_IPV6} tcp dport ${toString c.FORGEJO_SSH_PORT} accept comment "Forgejo SSH hairpin (IPv6)"
+
           # Tailscale exit node — tailnet clients route to the internet via us.
           # Deliberately narrow: does NOT give tailnet access to podman containers.
           iifname ${c.TAILSCALE_INTERFACE} oifname ${c.WAN_INTERFACE} accept comment "Tailscale exit node (internet)"
@@ -367,8 +375,9 @@ in
       content = ''
         chain pre {
           type nat hook prerouting priority dstnat; policy accept;
+          # Forgejo Git-only SSH: public TCP/2222 -> GEN8-NAS:2222.
+          tcp dport ${toString c.FORGEJO_SSH_PORT} dnat to ${c.GEN8_LAN_IPV4}:${toString c.FORGEJO_SSH_PORT} comment "Forward Forgejo SSH from public port 2222 to GEN8-NAS"
           # we'll add rules for our 1:1 NAT here later
-          # tcp dport 65022 dnat to 192.168.49.1:22 comment "Forward SSH from ext port 65022 to 192.168.49.1:22"
         }
 
         chain post {
@@ -398,6 +407,20 @@ in
         chain out {
           type nat hook output priority mangle; policy accept;
           # we'll add v6 rules for our 1:1 NAT here later
+        }
+      '';
+    };
+
+    # Forgejo's public hostname also has an AAAA record. Use a separately
+    # named table rather than ip6 nat, which Tailscale owns through
+    # iptables-nft. The destination is GEN8's verified SLAAC address; see
+    # constants.nix before changing its prefix or MAC.
+    "forgejo-ssh-nat6" = {
+      family = "ip6";
+      content = ''
+        chain pre {
+          type nat hook prerouting priority dstnat; policy accept;
+          tcp dport ${toString c.FORGEJO_SSH_PORT} dnat to [${c.GEN8_LAN_IPV6}]:${toString c.FORGEJO_SSH_PORT} comment "Forward Forgejo SSH from public IPv6 port 2222 to GEN8-NAS"
         }
       '';
     };

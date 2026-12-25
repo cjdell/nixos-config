@@ -25,6 +25,12 @@ rec {
   VLAN10_IPV4 = "192.168.10.1"; # router on vlan10 (192.168.10.1/24)
   ROUTER_PUBLIC_IPV4 = "51.148.168.145"; # Paid static PPPoE WAN address used by dbthr33/colin peering
 
+  # Forgejo's LAN endpoints. The IPv6 address is GEN8's SLAAC address from its
+  # bridge MAC, verified live on 2026-12-25; update it if that prefix or MAC
+  # changes. Keep the router's DNAT rules and these values in sync.
+  GEN8_LAN_IPV4 = "192.168.49.23";
+  GEN8_LAN_IPV6 = "2a02:8010:6680:49:3ea8:2aff:fea0:1e4c";
+
   # LAN's /64 slice of the delegated prefix (subnet-id 0x49).
   # ⚠️ Self-expiring credential — the ISP owns this prefix. Before ever
   # re-pinning it, verify the LIVE delegation from THREE sources, because a
@@ -84,6 +90,7 @@ rec {
   # Service ports
   # ---------------------------------------------------------------------------
   SSH_PORT = 22;
+  FORGEJO_SSH_PORT = 2222; # public Git-only SSH, forwarded to GEN8-NAS
   HTTP_PORT = 80;
   HTTPS_PORT = 443;
   STUN_PORT = 3479; # headscale DERP STUN

@@ -67,9 +67,14 @@ in
         ROOT_URL = FORGEJO_ROOT_URL;
         HTTP_ADDR = "0.0.0.0";
         HTTP_PORT = 3000;
-        # SSH is provided by the host's openssh service, not the router proxy.
-        SSH_DOMAIN = "GEN8-NAS.grafton.lan";
-        SSH_PORT = 22;
+        # Forgejo's built-in server provides Git-only SSH (no login shell).
+        # The router forwards public TCP/2222 to this listener; SSH_PORT is the
+        # port advertised in clone URLs, while SSH_LISTEN_PORT is local.
+        START_SSH_SERVER = true;
+        SSH_DOMAIN = FORGEJO_DOMAIN;
+        SSH_PORT = 2222;
+        SSH_LISTEN_PORT = 2222;
+        SSH_SERVER_HOST_KEYS = "ssh/forgejo.rsa";
       };
       session.COOKIE_SECURE = true;
       service = {
