@@ -1,0 +1,542 @@
+// The streaming reverse proxy — strata-swap.py's `_proxy()`.
+//
+// The upstream leg runs in a worker thread; the CONNECTION thread watches the
+// client socket (Python's `while t.is_alive(): ... t.join(CLIENT_POLL)`), and
+// on downstream EOF it shutdown()s the upstream socket so the engine sees the
+// disconnect and stops the request. The worker owns a try_clone() of the
+// client stream for writing; the connection thread keeps the original for
+// polling and subsequent keep-alive reads.
+use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::os::unix::io::AsRawFd;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::Duration;
+
+use crate::absorb::absorb;
+use crate::body::BodyStream;
+use crate::engine::log;
+use crate::httputil::{py_io_error, read_headers, HeaderError};
+use crate::pyjson::{dumps, Json};
+use crate::resp::Resp;
+use crate::state::{accumulate, count_proxy, ProxyAccumulator, STATE};
+
+pub const CLIENT_POLL: f64 = 0.5; // seconds between downstream EOF checks
+pub const PROXY_TIMEOUT: u64 = 3700; // http.client timeout=3700
+
+/// Never forwarded: connection framing is ours, not the client's
+/// (strata-swap.py's HOP_BY_HOP set).
+const HOP_BY_HOP: [&str; 10] = [
+    "connection",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "te",
+    "trailers",
+    "transfer-encoding",
+    "upgrade",
+    "host",
+    "content-length",
+];
+
+/// A request to stream through to an engine (the _proxy() arguments).
+pub struct Outgoing {
+    pub method: String,
+    /// self.path — the raw request target, query string included.
+    pub path: String,
+    /// None for GET (http.client sends no Content-Length); Some for POST,
+    /// even when empty (Content-Length: 0).
+    pub body: Option<Vec<u8>>,
+    /// Client headers with verbatim names and values, in arrival order.
+    pub headers: Vec<(Vec<u8>, Vec<u8>)>,
+    pub upstream_port: u16,
+    /// Table lane id (stats) and virtual alias id (alias stats), if any.
+    pub model_id: Option<String>,
+    pub alias_id: Option<String>,
+}
+
+/// HOP_BY_HOP membership on the lowercased header name (bytes — header names
+/// on the wire are verbatim, Python compares k.lower()).
+fn is_hop_by_hop(name: &[u8]) -> bool {
+    HOP_BY_HOP
+        .iter()
+        .any(|h| name.eq_ignore_ascii_case(h.as_bytes()))
+}
+
+/// True when the downstream peer has closed its end: poll() readable + a
+/// MSG_PEEK recv of 0 bytes. Early pipelined data is NOT "gone" (Python
+/// ignores it); any error is treated as gone.
+fn client_gone(stream: &TcpStream) -> bool {
+    let fd = stream.as_raw_fd();
+    let mut pfd = libc::pollfd {
+        fd,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // select.select(..., 0): not readable -> False; error -> True.
+    let r = unsafe { libc::poll(&mut pfd, 1, 0) };
+    if r < 0 {
+        return true;
+    }
+    if r == 0 {
+        return false;
+    }
+    let mut b = [0u8; 1];
+    let n = unsafe { libc::recv(fd, b.as_mut_ptr() as *mut libc::c_void, 1, libc::MSG_PEEK) };
+    // n == 0 is EOF and n < 0 is an OSError: both mean "gone" (Python's
+    // `recv(...) == b""` plus the except -> True branch). Data waiting is
+    // a pipelining client, which is NOT gone.
+    n <= 0
+}
+
+/// Is this an error Python's `except (BrokenPipeError, ConnectionResetError)`
+/// would swallow silently?
+fn is_client_gone_error(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind;
+    matches!(e.kind(), ErrorKind::BrokenPipe | ErrorKind::ConnectionReset)
+}
+
+/// CPython http.client `_read_status()` + HTTPResponse.begin()'s
+/// `self.reason = reason.strip()`. `line` is the raw status line as read
+/// (trailing CRLF included). Err = Python's str(exception).
+fn parse_status_line(line: &[u8]) -> Result<(u16, String), String> {
+    if line.is_empty() {
+        return Err("Remote end closed connection without response".to_string());
+    }
+    let bad = || String::from_utf8_lossy(line).into_owned(); // BadStatusLine(line)
+    let text = String::from_utf8_lossy(line);
+    let is_ws = |c: char| matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c');
+    // str.split(None, 2): two whitespace-delimited tokens, then the rest.
+    let mut chars = text.char_indices().peekable();
+    let next_token = |chars: &mut std::iter::Peekable<std::str::CharIndices>| -> String {
+        while chars.peek().is_some_and(|(_, c)| is_ws(*c)) {
+            chars.next();
+        }
+        let start = chars.peek().map(|(i, _)| *i).unwrap_or(text.len());
+        let mut end = text.len();
+        for (i, c) in chars.by_ref() {
+            if is_ws(c) {
+                end = i;
+                break;
+            }
+        }
+        text[start..end].to_string()
+    };
+    let version = next_token(&mut chars);
+    let status_s = next_token(&mut chars);
+    // The remainder after the second token (Python's third split part).
+    while chars.peek().is_some_and(|(_, c)| is_ws(*c)) {
+        chars.next();
+    }
+    let rest_start = chars.peek().map(|(i, _)| *i).unwrap_or(text.len());
+    let rest = &text[rest_start..];
+    // Two-part line ("HTTP/1.1 200\r\n") -> the ValueError fallback sets
+    // reason = ""; a third part is reason.strip().
+    let reason = if rest.trim().is_empty() {
+        String::new()
+    } else {
+        rest.trim().to_string()
+    };
+    if !version.starts_with("HTTP/") {
+        return Err(bad());
+    }
+    if version != "HTTP/1.0" && version != "HTTP/0.9" && !version.starts_with("HTTP/1.") {
+        return Err(version); // UnknownProtocol(version)
+    }
+    let status: i64 = match status_s.parse() {
+        Ok(s) if (100..=999).contains(&s) => s,
+        _ => return Err(bad()),
+    };
+    Ok((status as u16, reason))
+}
+
+struct WorkerArgs {
+    port: u16,
+    method: String,
+    path: String,
+    body: Option<Vec<u8>>,
+    /// _headers(): HOP_BY_HOP-filtered, dict-deduped, verbatim names/values.
+    headers: Vec<(Vec<u8>, Vec<u8>)>,
+    cancelled: Arc<AtomicBool>,
+    /// The worker's upstream socket clone, for the watcher's shutdown().
+    upstream_slot: Arc<Mutex<Option<Arc<TcpStream>>>>,
+}
+
+/// Build http.client's upstream request head and body. Host and Content-Length
+/// are filtered from the client headers, so they are generated here; an
+/// explicit Accept-Encoding suppresses the automatic `identity` value.
+fn upstream_request(
+    method: &str,
+    path: &str,
+    port: u16,
+    body: Option<&[u8]>,
+    headers: &[(Vec<u8>, Vec<u8>)],
+) -> Vec<u8> {
+    let has_accept_encoding = headers
+        .iter()
+        .any(|(k, _)| k.eq_ignore_ascii_case(b"accept-encoding"));
+    let mut req = Vec::new();
+    req.extend_from_slice(format!("{method} {path} HTTP/1.1\r\n").as_bytes());
+    if port == 80 {
+        req.extend_from_slice(b"Host: 127.0.0.1\r\n");
+    } else {
+        req.extend_from_slice(format!("Host: 127.0.0.1:{port}\r\n").as_bytes());
+    }
+    if !has_accept_encoding {
+        req.extend_from_slice(b"Accept-Encoding: identity\r\n");
+    }
+    if let Some(b) = body {
+        req.extend_from_slice(format!("Content-Length: {}\r\n", b.len()).as_bytes());
+    }
+    for (k, v) in headers {
+        req.extend_from_slice(k);
+        req.extend_from_slice(b": ");
+        req.extend_from_slice(v);
+        req.extend_from_slice(b"\r\n");
+    }
+    req.extend_from_slice(b"\r\n");
+    if let Some(b) = body {
+        req.extend_from_slice(b);
+    }
+    req
+}
+
+/// The upstream leg (Python's `upstream()` closure). Err = Python's str(e);
+/// BrokenPipe/ConnectionReset anywhere is swallowed as Ok(()) like the
+/// `except (BrokenPipeError, ConnectionResetError): pass` clause.
+fn run_upstream(
+    args: &WorkerArgs,
+    wresp: &mut Resp,
+    acc: &mut ProxyAccumulator,
+    status: &mut Option<i64>,
+    t0: f64,
+) -> Result<(), String> {
+    let port = args.port;
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let mut stream = match TcpStream::connect_timeout(&addr, Duration::from_secs(PROXY_TIMEOUT)) {
+        Ok(s) => s,
+        Err(e) => {
+            if is_client_gone_error(&e) {
+                return Ok(());
+            }
+            return Err(py_io_error(&e));
+        }
+    };
+    let timeout = Some(Duration::from_secs(PROXY_TIMEOUT));
+    let _ = stream.set_read_timeout(timeout);
+    let _ = stream.set_write_timeout(timeout);
+
+    // state["conn"] = conn — publish the socket so the watcher can shutdown()
+    // it the moment the downstream client disappears.
+    let clone = match stream.try_clone() {
+        Ok(c) => c,
+        Err(e) => return Err(py_io_error(&e)),
+    };
+    {
+        let mut slot = args.upstream_slot.lock().unwrap_or_else(|e| e.into_inner());
+        *slot = Some(Arc::new(clone));
+    }
+    if args.cancelled.load(Ordering::SeqCst) {
+        return Ok(()); // Python: if cancelled.is_set(): return
+    }
+
+    // conn.request(method, self.path, body=body, headers=self._headers()).
+    let req = upstream_request(
+        &args.method,
+        &args.path,
+        port,
+        args.body.as_deref(),
+        &args.headers,
+    );
+    if let Err(e) = stream.write_all(&req) {
+        return if is_client_gone_error(&e) {
+            Ok(())
+        } else {
+            Err(py_io_error(&e))
+        };
+    }
+
+    // resp = conn.getresponse(): read the status line (skipping interim 100
+    // responses like HTTPResponse.begin()) and the header block.
+    let mut reader = BufReader::with_capacity(64 * 1024, stream);
+    let (code, reason, headers) = loop {
+        let mut line = Vec::new();
+        let n = reader
+            .read_until(b'\n', &mut line)
+            .map_err(|e| py_io_error(&e))?;
+        if n == 0 || line.is_empty() {
+            return Err("Remote end closed connection without response".to_string());
+        }
+        if line.len() > 65_536 {
+            return Err("status line".to_string()); // LineTooLong("status line")
+        }
+        let (code, reason) = parse_status_line(&line)?;
+        let headers = read_headers(&mut reader).map_err(|e: HeaderError| e.py_str())?;
+        if code == 100 {
+            continue; // interim response: skip its headers, read the next one
+        }
+        break (code, reason, headers);
+    };
+    *status = Some(code as i64); // acc["status"] = resp.status
+    if args.cancelled.load(Ordering::SeqCst) {
+        return Ok(());
+    }
+
+    // self.send_response(resp.status, resp.reason) + the engine's headers
+    // minus HOP_BY_HOP, names and values verbatim (duplicates included).
+    wresp.send_response_msg(code, &reason);
+    for (k, v) in &headers {
+        if is_hop_by_hop(k) {
+            continue;
+        }
+        wresp.header_bytes(k, v);
+    }
+    wresp.end_headers();
+
+    // while not cancelled.is_set(): chunk = resp.read1(64 * 1024) ...
+    let mut body = {
+        let mut hh: Vec<httparse::Header> = Vec::new();
+        for (k, v) in &headers {
+            if let Ok(name) = std::str::from_utf8(k) {
+                hh.push(httparse::Header { name, value: v });
+            }
+        }
+        BodyStream::from_headers(&hh, code, &args.method)
+    };
+    loop {
+        if args.cancelled.load(Ordering::SeqCst) {
+            break;
+        }
+        let chunk = match body.next(&mut reader) {
+            Ok(Some(c)) => c,
+            Ok(None) => break,
+            Err(e) => {
+                return if is_client_gone_error(&e) {
+                    Ok(())
+                } else {
+                    Err(py_io_error(&e))
+                };
+            }
+        };
+        absorb(acc, &chunk, t0);
+        if let Err(e) = wresp.w.write_all(&chunk) {
+            return if is_client_gone_error(&e) {
+                Ok(())
+            } else {
+                Err(py_io_error(&e))
+            };
+        }
+        let _ = wresp.w.flush();
+    }
+    Ok(())
+}
+
+/// The worker thread body: run the upstream leg, then Python's except/finally
+/// semantics — log + try the 502 (no headers_sent suppression: a second
+/// status line IS written if headers went out already), then count_proxy(-1),
+/// accumulate the lane/alias stats, signal the watcher.
+fn upstream_worker(
+    args: WorkerArgs,
+    client_w: TcpStream,
+    model_id: Option<String>,
+    alias_id: Option<String>,
+    done: mpsc::Sender<()>,
+) {
+    let t0 = crate::httputil::mono();
+    let mut acc = ProxyAccumulator {
+        tools_declared: args
+            .body
+            .as_ref()
+            .is_some_and(|b| b.windows(7).any(|w| w == b"\"tools\"")),
+        ..Default::default()
+    };
+    let mut status: Option<i64> = None;
+    let mut wresp = Resp::new(BufWriter::new(client_w));
+    let result = run_upstream(&args, &mut wresp, &mut acc, &mut status, t0);
+    if let Err(msg) = result {
+        if !args.cancelled.load(Ordering::SeqCst) {
+            log(&format!(
+                "proxy {} {} -> :{} failed: {}",
+                args.method, args.path, args.port, msg
+            ));
+            // self._json(502, {...}) inside try/except: write errors ignored.
+            let obj = Json::Obj(vec![(
+                "error".to_string(),
+                Json::Obj(vec![
+                    ("type".to_string(), Json::from("bad_gateway")),
+                    (
+                        "message".to_string(),
+                        Json::from(format!("strata-swap: {}", msg)),
+                    ),
+                ]),
+            )]);
+            let body = dumps(&obj);
+            wresp.send_response(502);
+            wresp.send_body("application/json", body.as_bytes());
+        }
+    }
+    // finally:
+    count_proxy(args.port, -1);
+    let secs = crate::httputil::mono() - t0;
+    {
+        let mut g = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(mid) = &model_id {
+            accumulate(&mut g.stats, mid, &acc, status, secs);
+        }
+        if let Some(aid) = &alias_id {
+            accumulate(&mut g.alias_stats, aid, &acc, status, secs);
+        }
+    }
+    let _ = done.send(());
+}
+
+/// _proxy(): stream `out` through to the engine, watching for downstream
+/// EOF on this (the connection) thread.
+pub fn proxy(client: &TcpStream, resp: &mut Resp, out: Outgoing) {
+    resp.close_connection = true; // the proxied response is not keep-alive
+    let port = out.upstream_port;
+    count_proxy(port, 1); // the only in-flight signal a `vk` engine has
+
+    // _headers(): the dict comprehension over self.headers.items() —
+    // HOP_BY_HOP filter on the lowercased name; exact-name duplicates collapse
+    // to the last value at the first position (Python dict semantics).
+    let mut headers: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    for (k, v) in out.headers {
+        if is_hop_by_hop(&k) {
+            continue;
+        }
+        if let Some(slot) = headers.iter_mut().find(|(ek, _)| ek == &k) {
+            slot.1 = v;
+        } else {
+            headers.push((k, v));
+        }
+    }
+
+    let client_w = match client.try_clone() {
+        Ok(s) => s,
+        Err(_) => {
+            count_proxy(port, -1);
+            return;
+        }
+    };
+    let (done_tx, done_rx) = mpsc::channel::<()>();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let upstream_slot: Arc<Mutex<Option<Arc<TcpStream>>>> = Arc::new(Mutex::new(None));
+    let args = WorkerArgs {
+        port,
+        method: out.method.clone(),
+        path: out.path.clone(),
+        body: out.body.clone(),
+        headers,
+        cancelled: cancelled.clone(),
+        upstream_slot: upstream_slot.clone(),
+    };
+    let model_id = out.model_id.clone();
+    let alias_id = out.alias_id.clone();
+    std::thread::spawn(move || upstream_worker(args, client_w, model_id, alias_id, done_tx));
+
+    // while t.is_alive(): if self._client_gone(): cancel + return;
+    // t.join(CLIENT_POLL)
+    loop {
+        match done_rx.try_recv() {
+            Ok(()) | Err(mpsc::TryRecvError::Disconnected) => return, // thread dead
+            Err(mpsc::TryRecvError::Empty) => {}
+        }
+        if client_gone(client) {
+            cancelled.store(true, Ordering::SeqCst);
+            let usock = {
+                let mut slot = upstream_slot.lock().unwrap_or_else(|e| e.into_inner());
+                slot.take()
+            };
+            if let Some(s) = usock {
+                // shutdown(), not close(): the worker's blocked read must be
+                // unblocked and the engine must see the FIN immediately.
+                unsafe {
+                    libc::shutdown(s.as_raw_fd(), libc::SHUT_RDWR);
+                }
+            }
+            log(&format!(
+                "CANCEL {} {} -> :{} (client gone)",
+                out.method, out.path, port
+            ));
+            return;
+        }
+        match done_rx.recv_timeout(Duration::from_secs_f64(CLIENT_POLL)) {
+            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_line_parsing() {
+        assert_eq!(
+            parse_status_line(b"HTTP/1.1 200 OK\r\n").unwrap(),
+            (200, "OK".to_string())
+        );
+        // Two-part line: the ValueError fallback gives reason = "".
+        assert_eq!(
+            parse_status_line(b"HTTP/1.1 204\r\n").unwrap(),
+            (204, String::new())
+        );
+        // Reason may contain spaces; strip() trims the CRLF.
+        assert_eq!(
+            parse_status_line(b"HTTP/1.1 502 Bad Gateway\r\n").unwrap(),
+            (502, "Bad Gateway".to_string())
+        );
+        assert!(parse_status_line(b"garbage\r\n").is_err());
+        assert!(parse_status_line(b"HTTP/1.1 abc OK\r\n").is_err());
+        assert!(parse_status_line(b"HTTP/1.1 99 OK\r\n").is_err());
+        assert!(parse_status_line(b"HTTP/2.0 200 OK\r\n").is_err()); // UnknownProtocol
+        assert_eq!(
+            parse_status_line(b"").unwrap_err(),
+            "Remote end closed connection without response"
+        );
+    }
+
+    #[test]
+    fn hop_by_hop_filter() {
+        // dict semantics: exact-name duplicates collapse, case variants stay.
+        let input = vec![
+            (b"X-A".to_vec(), b"1".to_vec()),
+            (b"Host".to_vec(), b"x".to_vec()),
+            (b"X-B".to_vec(), b"2".to_vec()),
+            (b"X-A".to_vec(), b"3".to_vec()),
+            (b"x-a".to_vec(), b"4".to_vec()),
+        ];
+        let mut headers: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+        for (k, v) in input {
+            if is_hop_by_hop(&k) {
+                continue;
+            }
+            if let Some(slot) = headers.iter_mut().find(|(ek, _)| ek == &k) {
+                slot.1 = v;
+            } else {
+                headers.push((k, v));
+            }
+        }
+        assert_eq!(headers.len(), 3);
+        assert_eq!(headers[0], (b"X-A".to_vec(), b"3".to_vec()));
+        assert_eq!(headers[1], (b"X-B".to_vec(), b"2".to_vec()));
+        assert_eq!(headers[2], (b"x-a".to_vec(), b"4".to_vec()));
+    }
+
+    #[test]
+    fn explicit_accept_encoding_suppresses_identity() {
+        let headers = vec![(b"Accept-Encoding".to_vec(), b"gzip".to_vec())];
+        let req = upstream_request("POST", "/v1/chat/completions", 8091, Some(b"{}"), &headers);
+        let text = String::from_utf8(req).unwrap();
+        assert!(!text.contains("Accept-Encoding: identity"));
+        assert_eq!(text.matches("Accept-Encoding:").count(), 1);
+        assert!(text.contains("Accept-Encoding: gzip\r\n"));
+
+        let get = upstream_request("GET", "/v1/status", 8091, None, &[]);
+        let get = String::from_utf8(get).unwrap();
+        assert!(get.contains("Accept-Encoding: identity\r\n"));
+        assert!(!get.contains("Content-Length:"));
+    }
+}

@@ -102,6 +102,10 @@ let
   # The ROCm 10.0.0 runtime the engine loads instead of nixpkgs' 7.2.3; see
   # ./rocm10-runtime.nix for why it is not nixpkgs and how it is fetched.
   rocm10 = pkgs.callPackage ./rocm10-runtime.nix { };
+  # The model-selecting shim on :8080, ported from ./strata-swap.py to Rust
+  # (crates/strata-swap/; the Python file stays in the repo as the legacy
+  # reference). Same unit contract, env vars, swap logic and metric names.
+  strataSwap = pkgs.callPackage ../../../crates/strata-swap/nix/package.nix { };
 
   # Model layout. The GGUFs stay where they were downloaded (~/Models); only
   # the hand-prepared pack and MTP runtime live under modelDir.
@@ -1657,12 +1661,13 @@ in
     };
   };
 
-  # strata-swap — the model-selecting front (see ./strata-swap.py's header for
-  # the whole contract: advertise all, exact-match routing, swap-with-
-  # rollback, never start onto an off-lease card). Runs as ROOT, unlike the
-  # DynamicUser shims: its job is systemctl stop/start of the engine units,
-  # which needs PID-1 privileges; it is loopback-only, and the engines
-  # behind it keep their own user + Host allow-list.
+  # strata-swap — the model-selecting front (Rust port in crates/strata-swap/,
+  # ported line-for-line from ./strata-swap.py, which stays as the legacy
+  # reference: advertise all, exact-match routing, swap-with-rollback, never
+  # start onto an off-lease card). Runs as ROOT, unlike the DynamicUser
+  # shims: its job is systemctl stop/start of the engine units, which needs
+  # PID-1 privileges; it is loopback-only, and the engines behind it keep
+  # their own user + Host allow-list.
   systemd.services."strata-swap" = {
     description = "Strata model-selection shim (every selectable model on :8080, swap on mismatch)";
     wantedBy = [ "multi-user.target" ];
@@ -1674,8 +1679,8 @@ in
     # message text) are answered by the LIVE engine instead of reloading a
     # model for one token; a swap waits up to 180 s for an in-flight request to
     # finish, then answers a 409 "busy" without stopping anything. Both are
-    # defaults in ./strata-swap.py — kept here so the behaviour is visible
-    # where the unit is declared.
+    # defaults in crates/strata-swap/src/params.rs (née ./strata-swap.py) —
+    # kept here so the behaviour is visible where the unit is declared.
     environment.SWAP_PROBE_MAX_TOKENS = "4";
     environment.SWAP_PROBE_MAX_CHARS = "1024";
     environment.SWAP_DRAIN_SECS = "180";
@@ -1689,7 +1694,7 @@ in
       pkgs.systemd
     ];
     serviceConfig = {
-      ExecStart = "${pkgs.python3}/bin/python3 ${./strata-swap.py}";
+      ExecStart = "${strataSwap}/bin/strata-swap";
       Restart = "always";
       RestartSec = 2;
     };

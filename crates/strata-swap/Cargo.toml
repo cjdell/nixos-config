@@ -1,0 +1,17 @@
+[package]
+name = "strata-swap"
+version = "0.1.0"
+edition = "2021"
+description = "Strata model-selection shim: advertise all engines, exact-match routing, swap-with-rollback on :8080"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+# preserve_order keeps Map key order identical to Python's dict insertion
+# order — /v1/models entry parity and the alias body rewrite depend on it.
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
+httparse = "1"
+libc = "0.2"
+
+[profile.release]
+lto = true
+strip = true
