@@ -396,7 +396,6 @@ in
           # GEN8 have the same source/destination address and the return flow
           # never completes; WAN-forwarded SSH deliberately preserves source.
           iifname ${homeIfaces} oifname ${c.LAN_INTERFACE} ip daddr ${c.GEN8_LAN_IPV4} tcp dport ${toString c.FORGEJO_SSH_PORT} masquerade comment "Forgejo SSH hairpin SNAT (IPv4)"
-          iifname ${homeIfaces} oifname ${c.LAN_INTERFACE} ip6 daddr ${c.GEN8_LAN_IPV6} tcp dport ${toString c.FORGEJO_SSH_PORT} masquerade comment "Forgejo SSH hairpin SNAT (IPv6)"
 
           # Strict-ISP simulation: the friend VM is behind double NAT, v4 only
           # (and the one allowed transit is TCP/443 in forward-allow).
@@ -427,6 +426,10 @@ in
         chain pre {
           type nat hook prerouting priority dstnat; policy accept;
           tcp dport ${toString c.FORGEJO_SSH_PORT} dnat to [${c.GEN8_LAN_IPV6}]:${toString c.FORGEJO_SSH_PORT} comment "Forward Forgejo SSH from public IPv6 port 2222 to GEN8-NAS"
+        }
+        chain post {
+          type nat hook postrouting priority srcnat; policy accept;
+          iifname ${homeIfaces} oifname ${c.LAN_INTERFACE} ip6 daddr ${c.GEN8_LAN_IPV6} tcp dport ${toString c.FORGEJO_SSH_PORT} masquerade comment "Forgejo SSH hairpin SNAT (IPv6)"
         }
       '';
     };
