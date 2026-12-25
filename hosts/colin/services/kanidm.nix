@@ -129,7 +129,7 @@ in
       systems.oauth2."nginx-sso" = {
         present = true;
         public = false;
-        displayName = "NGINX SSO";
+        displayName = "ElectroNerds";
         originUrl = "https://nginx-sso.${constants.BASE_DOMAIN}/login";
         originLanding = "https://nginx-sso.${constants.BASE_DOMAIN}";
         basicSecretFile = config.sops.secrets.nginx_sso_client_secret.path;
