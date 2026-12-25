@@ -71,6 +71,7 @@ in
         # The router forwards public TCP/2222 to this listener; SSH_PORT is the
         # port advertised in clone URLs, while SSH_LISTEN_PORT is local.
         START_SSH_SERVER = true;
+        BUILTIN_SSH_SERVER_USER = "git";
         SSH_DOMAIN = FORGEJO_DOMAIN;
         SSH_PORT = 2222;
         SSH_LISTEN_PORT = 2222;
