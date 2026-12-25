@@ -14,9 +14,20 @@ rec {
   TAILSCALE_INTERFACE = "tailscale0";
   YGGDRASIL_INTERFACE = "ygg0";
   YGGDRASIL_SUBNET = "200::/7";
+  # Yggdrasil 0.5.14 removed crypto-key routing. Carry public IPv6 in an
+  # ip6gre tunnel whose outer endpoints are ordinary Ygg addresses instead.
+  YGG_PROTON_INTERFACE = "ygg-proton";
+  YGG_GLOBAL_UNICAST = "2000::/3";
+  PROTON_INTERFACE = "proton0";
+  PROTON_ROUTE_TABLE = 101;
+  # Distinct from the hackspace reply mark (0x202a).
+  YGG_PROTON_MARK = 8343; # 0x2097
   ROUTER_YGG_IPV6 = "200:94ff:505f:2ba4:b103:1bf2:f567:63c2";
   DBTHR33_YGG_IPV6 = "200:d77e:1967:853d:5e7e:d947:7369:b225";
   COLIN_YGG_IPV6 = "201:60ed:cc2b:8117:1ad2:bb19:695e:43d";
+  ROUTER_YGG_TUNNEL_IPV6 = "300:94ff:505f:2ba4::1";
+  COLIN_YGG_TUNNEL_IPV6 = "301:60ed:cc2b:8117::1";
+  COLIN_YGG_ROUTED_SUBNET = "301:60ed:cc2b:8117::/64";
 
   # ---------------------------------------------------------------------------
   # Router addresses

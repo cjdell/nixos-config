@@ -7,6 +7,7 @@ in
     ./firewall.nix
     ./interface.nix
     ./pppoe.nix
+    ./ygg-proton.nix
   ];
 
   boot.kernel.sysctl = {

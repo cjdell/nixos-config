@@ -39,6 +39,7 @@
   ./hardware-configuration.nix
   ./http.nix
   ./networking.nix
+  ./ygg-proton.nix
   ./wireguard.nix
 
   ./sops.nix

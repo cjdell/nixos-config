@@ -52,6 +52,11 @@ let
     c.LAN_INTERFACE
     c.VLAN10_INTERFACE
   ];
+
+  yggInternetIfaces = ifaceSet [
+    c.YGGDRASIL_INTERFACE
+    c.YGG_PROTON_INTERFACE
+  ];
 in
 {
   networking.nftables.tables = {
@@ -86,6 +91,13 @@ in
 
           # Trust our own networks / interfaces entirely
           iifname ${trustedIfaces} accept comment "trusted interfaces"
+          # The outer GRE packet is delivered to the router's own Ygg address;
+          # admit it only from the authenticated Ygg peers, before conntrack's
+          # new-connection dispatch would otherwise drop it.
+          iifname ${c.YGGDRASIL_INTERFACE} ip6 saddr {
+            ${c.DBTHR33_YGG_IPV6},
+            ${c.COLIN_YGG_IPV6}
+          } ip6 nexthdr gre accept comment "Yggdrasil GRE tunnel peer"
           ip6 saddr ${c.DBTHR33_SUBNET} accept comment "DBTHR33 trusted network"
           ip6 saddr ${c.HACKSPACE_IPV6_SUBNET} accept comment "Hackspace IPv6 trusted network"
           ip saddr ${c.PODMAN_SUBNET} accept comment "NixOS containers"
@@ -147,6 +159,11 @@ in
           tcp flags & (fin|syn|rst|psh|ack|urg) == 0 drop comment "drop null packets"
           tcp flags & (fin|syn) == fin|syn drop comment "drop fin+syn"
           tcp flags & (syn|rst) == syn|rst drop comment "drop syn+rst"
+
+          # Yggdrasil internet egress is Proton-only. These early drops also
+          # catch already-established flows if the policy route is lost.
+          iifname ${c.YGGDRASIL_INTERFACE} oifname ${c.WAN_INTERFACE} drop comment "Yggdrasil must not use the ordinary WAN"
+          iifname ${c.YGG_PROTON_INTERFACE} oifname ${c.WAN_INTERFACE} drop comment "Ygg tunnel must not use the ordinary WAN"
 
           # mDNS between internal networks
           iifname ${internalIfaces} udp dport ${toString c.MDNS_PORT} accept comment "mdns from trusted networks"
@@ -226,6 +243,9 @@ in
           # directions while the border router looks perfectly healthy.
           iifname ${c.LAN_INTERFACE} oifname wpan0 accept comment "LAN to Thread mesh"
           iifname wpan0 oifname ${c.LAN_INTERFACE} accept comment "Thread mesh to LAN"
+
+          # Yggdrasil public internet egress uses Proton, never the WAN.
+          iifname ${yggInternetIfaces} oifname ${c.PROTON_INTERFACE} accept comment "Yggdrasil out via Proton"
 
           # Internal networks outbound to internet
           iifname ${c.LAN_INTERFACE}    oifname ${c.WAN_INTERFACE} accept comment "LAN out via ISP"
@@ -367,6 +387,26 @@ in
           type filter hook output priority mangle; policy accept;
           ct mark 0x202a ct direction reply meta mark set 0x202a comment "same, for sessions terminating on the router (OUTPUT skips prerouting)"
         }
+
+        # Only public global-unicast IPv6 destinations arriving from Yggdrasil
+        # (or its GRE tunnel) are sent to Proton. The positive 2000::/3 match
+        # excludes link-local and multicast; the explicit exclusions keep the
+        # 200::/7 overlay and our internal prefixes on their existing routes.
+        # Reply-direction packets are deliberately unmarked: after conntrack
+        # de-NAT they follow the tunnel route back to the originating node.
+        chain mark-ygg-proton {
+          type filter hook prerouting priority mangle; policy accept;
+          iifname ${yggInternetIfaces} ct direction original ip6 daddr ${c.YGG_GLOBAL_UNICAST} ip6 daddr != {
+            ${c.YGGDRASIL_SUBNET},
+            ${c.DELEGATED_PREFIX},
+            ${c.DBTHR33_SUBNET},
+            ${c.HACKSPACE_IPV6_SUBNET},
+            ${c.HACKSPACE_ULA_SUBNET},
+            ${c.TAILNET_V6_SUBNET},
+            fe80::/10,
+            ff00::/8
+          } meta mark set ${toString c.YGG_PROTON_MARK} comment "Yggdrasil public IPv6 -> Proton"
+        }
       '';
     };
 
@@ -478,6 +518,7 @@ in
         chain postrouting {
           type nat hook postrouting priority srcnat; policy accept;
           iifname ${c.LAN_INTERFACE} oifname ${c.YGGDRASIL_INTERFACE} ip6 daddr ${c.YGGDRASIL_SUBNET} masquerade comment "LAN to Yggdrasil: return replies via ygg0"
+          iifname ${yggInternetIfaces} oifname ${c.PROTON_INTERFACE} masquerade comment "Yggdrasil to Proton: return replies via the tunnel"
         }
       '';
     };
