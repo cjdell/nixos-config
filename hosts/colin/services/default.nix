@@ -10,7 +10,7 @@
   imports = [
     ./adguard.nix
     ./bittorrent.nix
-    ./filebrowser.nix
+    ./thirtyfile.nix
     ./frigate.nix
     ./homeassistant.nix
     ./immich.nix
@@ -20,6 +20,8 @@
     ./mosquitto.nix
     ./postgres.nix
     ./samba.nix
+    ./stremio.nix
+    ./polyfin.nix
     ./unifi.nix
     ./whoogle.nix
     ./yggdrasil.nix

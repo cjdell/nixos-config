@@ -36,6 +36,82 @@ in
       };
       extraJsonFile = pkgs.writeText "kanidm-extra.json" "{}";
 
+      # Native application clients. Colin intentionally has one Kanidm
+      # identity: the immutable built-in admin. Keep every client scoped to
+      # the existing admins group; do not create provision.persons.admin.
+      # Kanidm 1.11 does not support the reference's custom claimMaps, so
+      # applications use the standard groups claim instead.
+      systems.oauth2.immich = {
+        present = true;
+        public = false;
+        displayName = "Immich";
+        originUrl = [
+          "https://photos.${constants.BASE_DOMAIN}/auth/login"
+          "https://photos.${constants.BASE_DOMAIN}/user-settings"
+          "app.immich:///oauth-callback"
+        ];
+        originLanding = "https://photos.${constants.BASE_DOMAIN}/auth/login?autoLaunch=1";
+        basicSecretFile = config.sops.secrets.immich_oidc_client_secret.path;
+        preferShortUsername = true;
+        scopeMaps.admins = [
+          "email"
+          "openid"
+          "profile"
+          "groups"
+        ];
+      };
+
+      systems.oauth2."home-assistant" = {
+        present = true;
+        public = false;
+        displayName = "Home Assistant";
+        originUrl = "https://homeassistant.${constants.BASE_DOMAIN}/auth/oidc/callback";
+        originLanding = "https://homeassistant.${constants.BASE_DOMAIN}";
+        basicSecretFile = config.sops.secrets.home_assistant_oidc_client_secret.path;
+        preferShortUsername = true;
+        scopeMaps.admins = [
+          "email"
+          "openid"
+          "profile"
+          "groups"
+        ];
+      };
+
+      systems.oauth2.polyfin = {
+        present = true;
+        public = false;
+        displayName = "Polyfin";
+        originUrl = "https://polyfin.${constants.BASE_DOMAIN}/admin/api/provider/callback";
+        originLanding = "https://polyfin.${constants.BASE_DOMAIN}/";
+        basicSecretFile = config.sops.secrets.polyfin_oidc_client_secret.path;
+        preferShortUsername = true;
+        scopeMaps.admins = [
+          "email"
+          "openid"
+          "profile"
+          "groups"
+        ];
+      };
+
+      systems.oauth2.jellyfin = {
+        present = true;
+        public = false;
+        displayName = "Jellyfin";
+        originUrl = [
+          "https://tv.${constants.BASE_DOMAIN}/sso/OID/redirect/jellyfin"
+          "https://tv.${constants.BASE_DOMAIN}/sso/OID/r/jellyfin"
+        ];
+        originLanding = "https://tv.${constants.BASE_DOMAIN}/web/index.html#/login";
+        basicSecretFile = config.sops.secrets.jellyfin_oidc_client_secret.path;
+        preferShortUsername = true;
+        scopeMaps.admins = [
+          "email"
+          "openid"
+          "profile"
+          "groups"
+        ];
+      };
+
       systems.oauth2."nginx-sso" = {
         present = true;
         public = false;

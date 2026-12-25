@@ -8,6 +8,7 @@ let
       extraLocationConfig ? "",
       extraAuthLocationConfig ? "",
       catch403 ? true,
+      recommendedProxySettings ? true,
     }:
     {
       useACMEHost = constants.BASE_DOMAIN;
@@ -25,8 +26,7 @@ let
       + extraServerConfig;
 
       locations."/" = {
-        inherit proxyPass;
-        recommendedProxySettings = true;
+        inherit proxyPass recommendedProxySettings;
         proxyWebsockets = true;
 
         extraConfig = ''

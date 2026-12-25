@@ -38,6 +38,18 @@ in
       zone = "Z09459613U5DJIXXHIEVL";
       serviceName = "r53-ddns-nginx-sso";
     })
+    (r53DDNS {
+      hostname = "polyfin";
+      domain = "${constants.BASE_DOMAIN}";
+      zone = "Z09459613U5DJIXXHIEVL";
+      serviceName = "r53-ddns-polyfin";
+    })
+    (r53DDNS {
+      hostname = "stremio-api";
+      domain = "${constants.BASE_DOMAIN}";
+      zone = "Z09459613U5DJIXXHIEVL";
+      serviceName = "r53-ddns-stremio-api";
+    })
   ];
 
   sops.templates."nginx-sso-config" = {
@@ -46,6 +58,12 @@ in
     # configuration (including rotated credentials) changes.
     restartUnits = [ "nginx-sso.service" ];
   };
+
+  # nginx-sso fetches its OIDC discovery document from the public Kanidm name
+  # at startup. Resolve that name to loopback on colin itself (nginx terminates
+  # it locally on :443), so discovery cannot depend on public DNS hairpin or
+  # on r53-ddns briefly recording a VPN exit address instead of the WAN IP.
+  networking.hosts."127.0.0.1" = [ "kanidm.${constants.BASE_DOMAIN}" ];
 
   # Front-auth for every Colin web UI. Start only after Kanidm is available:
   # nginx-sso fetches its OIDC discovery document during startup.
@@ -93,6 +111,21 @@ in
   # NGINX is configured to use pre-existing certicates acquired by the ACME client
   services.nginx = {
     enable = true;
+
+    commonHttpConfig = ''
+      # ThirtyFile single-user mode rejects every Sec-Fetch-Site value except
+      # same-origin/none. Opening it from the launcher, or returning from
+      # nginx-sso.electronerds.com, uses a sibling hostname on the same
+      # electronerds.com site: browsers correctly send same-site, which
+      # otherwise produces a false "cross-origin request blocked" 403.
+      # Rewrite only same-site for this loopback-only app; genuine cross-site
+      # requests remain blocked, while nginx-sso and the vhost allow/deny gate
+      # remain the real access boundary.
+      map $http_sec_fetch_site $thirtyfile_sec_fetch_site {
+        same-site same-origin;
+        default   $http_sec_fetch_site;
+      }
+    '';
 
     virtualHosts = {
       # 404

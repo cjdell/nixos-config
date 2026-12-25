@@ -33,6 +33,11 @@ let
     AD_GUARD = 8003;
     LIBRESPEED = 8004;
     BITTORRENT = 8005;
+    BITTORRENT_TORRENT = 6882;
+    # DNS server from the supplied Proton WireGuard profile. It is reached
+    # through wg1; there is deliberately no direct-DNS exception. The profile
+    # has no IPv6 address or IPv6 DNS entry.
+    PROTON_DNS_IPV4 = "10.2.0.1";
     UNIFI = 8007;
     JELLYFIN = 8096;
     HOME_ASSISTANT = 8123;

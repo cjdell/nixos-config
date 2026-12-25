@@ -24,6 +24,22 @@ in
   # Or disable the firewall altogether.
   networking.firewall.enable = false;
 
+  # Home Assistant and UniFi intentionally retain --network=host for their
+  # integrations/discovery. Their browser listeners must nevertheless not be
+  # reachable directly: nginx-sso/native OIDC is the only external web entry.
+  # Loopback remains available to nginx and local administration. Keep DNS,
+  # discovery, camera/RTSP, MQTT, SMB and Postgres protocol listeners unchanged.
+  networking.nftables.enable = true;
+  networking.nftables.tables.colin-app-auth = {
+    family = "inet";
+    content = ''
+      chain input {
+        type filter hook input priority filter; policy accept;
+        iifname != "lo" tcp dport { 8123, 8080, 8081, 8443, 8843, 8880 } drop
+      }
+    '';
+  };
+
   services.create_ap = {
     enable = true;
     settings = {
@@ -47,11 +63,6 @@ in
       config.sops.templates."create_ap.conf".path
     }";
   };
-
-  # Enable NAT
-  networking.nat.enable = true;
-  networking.nat.externalInterface = "eno1";
-  networking.nat.internalInterfaces = [ "wg0" ];
 
   systemd.timers.ping-reboot = {
     description = "Ping Reboot Timer";

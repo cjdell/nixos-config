@@ -1,0 +1,9 @@
+--- a/SSO-Auth/Api/SSOController.cs
++++ b/SSO-Auth/Api/SSOController.cs
+@@ -2013,0 +2014,6 @@
++        // Automatic adoption creates the canonical link before this method runs.
++        // Enforce the account policy here as well as in the explicit linking flow,
++        // otherwise an adopted account keeps its local password provider.
++        await SsoOnlyEnforcer.EnforceAsync(_userManager, _logger, user).ConfigureAwait(false);
++        user = _userManager.GetUserById(userId);
++

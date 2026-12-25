@@ -9,9 +9,21 @@
 
     secrets = {
       aws_access_key_secret = { };
-      wireguard_key = { };
       tailscale_pre_auth_key = { };
       ap_passphrase = { };
+      # The complete Proton wg-quick config is encrypted here. Both the host
+      # wg-quick interface and the media namespace read this runtime file;
+      # ./wireguard.txt is never referenced by Nix and never enters the store.
+      wireguard_config = {
+        sopsFile = ./secrets/wireguard.yaml;
+        owner = "root";
+        mode = "0600";
+      };
+      polyfin_secret_key = {
+        sopsFile = ./secrets/polyfin.yaml;
+        owner = "root";
+        mode = "0600";
+      };
 
       # Kanidm's built-in `admin` service account is the only application
       # identity. The separate idm_admin password keeps the provisioner/CLI
@@ -28,6 +40,46 @@
       nginx_sso_client_secret = {
         sopsFile = ./secrets/kanidm.yaml;
         owner = "kanidm";
+      };
+      immich_oidc_client_secret = {
+        sopsFile = ./secrets/kanidm.yaml;
+        owner = "kanidm";
+      };
+      home_assistant_oidc_client_secret = {
+        sopsFile = ./secrets/kanidm.yaml;
+        owner = "kanidm";
+      };
+      polyfin_oidc_client_secret = {
+        sopsFile = ./secrets/kanidm.yaml;
+        owner = "kanidm";
+      };
+      jellyfin_oidc_client_secret = {
+        sopsFile = ./secrets/kanidm.yaml;
+        owner = "kanidm";
+      };
+
+      # Backend credentials for applications without native OIDC. The plaintext
+      # passwords and Basic values exist only in this encrypted sops file and
+      # its runtime-rendered files; no value is interpolated into the store.
+      qbittorrent_webui_password = {
+        sopsFile = ./secrets/app-auth.yaml;
+        owner = "root";
+        mode = "0600";
+      };
+      qbittorrent_basic_auth = {
+        sopsFile = ./secrets/app-auth.yaml;
+        owner = "root";
+        mode = "0600";
+      };
+      adguard_webui_password = {
+        sopsFile = ./secrets/app-auth.yaml;
+        owner = "root";
+        mode = "0600";
+      };
+      adguard_basic_auth = {
+        sopsFile = ./secrets/app-auth.yaml;
+        owner = "root";
+        mode = "0600";
       };
       nginx_sso_cookie_key = {
         sopsFile = ./secrets/kanidm.yaml;
@@ -63,6 +115,34 @@
     };
 
     templates = {
+      # Polyfin encrypts stored addon/profile tokens with this runtime-only
+      # value. Keep it out of the Nix store and do not add quotes to the env file.
+      "polyfin.env".content = "POLYFIN_SECRET_KEY=${config.sops.placeholder.polyfin_secret_key}";
+
+      # These files are included inside the corresponding nginx location. They
+      # overwrite client-supplied forwarding headers and inject only the
+      # server-controlled backend Basic credential after nginx-sso succeeds.
+      # nginx's worker reads these includes; keep them readable only by the
+      # nginx group, never world-readable.
+      "qbittorrent-nginx.conf" = {
+        mode = "0440";
+        group = "nginx";
+        content = ''
+          proxy_set_header Authorization "Basic ${config.sops.placeholder.qbittorrent_basic_auth}";
+          proxy_set_header X-Forwarded-For $remote_addr;
+          proxy_set_header X-Real-IP $remote_addr;
+        '';
+      };
+      "adguard-nginx.conf" = {
+        mode = "0440";
+        group = "nginx";
+        content = ''
+          proxy_set_header Authorization "Basic ${config.sops.placeholder.adguard_basic_auth}";
+          proxy_set_header X-Forwarded-For $remote_addr;
+          proxy_set_header X-Real-IP $remote_addr;
+        '';
+      };
+
       # Route53 credentials for ACME DNS-01 and r53-ddns. The access key ID is
       # the same IAM user the rest of the fleet uses; the secret comes from
       # sops. AWS_REGION/AWS_ACCESS_KEY_ID are not secrets (the ID is already

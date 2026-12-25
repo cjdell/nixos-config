@@ -2,7 +2,7 @@
 
 ElectroNerds home server at `192.168.178.10` (`electronerds.com`), adopted
 into the fleet on 2026-11-26 from its standalone single-host flake. **Its role
-is unchanged**: AdGuard, Frigate, Home Assistant, Jellyfin, Immich, filebrowser,
+is unchanged**: AdGuard, Frigate, Home Assistant, Jellyfin, Immich, ThirtyFile,
 qBittorrent, UniFi, Whoogle, LibreSpeed, Samba, Mosquitto, Postgres, its own
 nginx/ACME Route53 edge, the WireGuard client, Tailscale/headscale and the
 `create_ap` Wi-Fi AP, all on the `electronerds` ZFS pool.
@@ -207,7 +207,8 @@ fallback.
 
 Secrets live in `hosts/colin/secrets/secrets.yaml` (sops), encrypted to the
 fleet age key; Kanidm/SSO credentials have their own encrypted file at
-`hosts/colin/secrets/kanidm.yaml`. `/var/lib/sops-nix/key.txt` must exist on the
+`hosts/colin/secrets/kanidm.yaml`, and the complete Proton wg-quick profile is
+in `hosts/colin/secrets/wireguard.yaml`. `/var/lib/sops-nix/key.txt` must exist on the
 host; sops renders `/run/secrets/*` and `/run/secrets/rendered/*` (Route53 env,
 `nginx-sso-config`, `create_ap.conf`) at activation, so nothing secret is in
 `/nix/store`. The sops *module* is imported by `./default.nix`
@@ -222,23 +223,59 @@ pulls it from the flake inputs), and the settings are in `./sops.nix`.
   `idm_admin` password are stored only in the encrypted sops file above.
 - Route53 DDNS units for `kanidm` and `nginx-sso` are included alongside the
   existing `server` record.
-- `https://nginx-sso.electronerds.com/` is the single browser login boundary
-  for every Colin application web vhost, including the launcher and apps
-  without native OIDC. Its ACL allows only the built-in admin's fixed OIDC
-  subject, not every authenticated Kanidm account. App-local login forms remain
-  behind that boundary; no app user database is migrated as part of this change.
+- `https://nginx-sso.electronerds.com/` remains the browser login boundary for
+  the launcher and apps without native OIDC (AdGuard, qBittorrent, ThirtyFile
+  and UniFi). Its ACL allows only the built-in admin's fixed OIDC subject, not
+  every authenticated Kanidm account. Immich, Home Assistant, Jellyfin and
+  Polyfin use their own native OIDC flows instead of a second nginx-sso wrapper.
   The deliberate `hello` vhost and the home page's `/ip` diagnostic stay public.
+- For AdGuard and qBittorrent, nginx-sso first authenticates with Kanidm and
+  then injects a server-controlled Basic credential. The plaintext passwords
+  and encoded Basic values are only in encrypted `hosts/colin/secrets/app-auth.yaml`
+  and runtime-rendered files. qBittorrent's subnet and loopback authentication
+  bypasses are disabled; its trusted-proxy list is limited to the exact local
+  proxy addresses. No credential is written into the Nix store.
 - nginx-sso refreshes Kanidm's short-lived access tokens with the refresh token
   issued at login, so its 24-hour cookie does not silently expire after 15
   minutes.
 - Browser-only published ports are bound to loopback. Home Assistant and UniFi
-  deliberately retain `--network=host`; their normal HTTPS vhosts use SSO, but
-  direct host-network ports remain a documented network-isolation exception.
-  DNS, torrent, camera/RTSP, MQTT, SMB and Postgres listeners are intentionally
-  unchanged.
+  deliberately retain `--network=host`, but a dedicated nftables input rule
+  drops non-loopback access to their web ports. DNS, torrent, camera/RTSP,
+  MQTT, SMB and Postgres protocol listeners are intentionally unchanged.
 - This is a configuration and toplevel-build change only; no switch was run.
   After any eventual switch, run `sudo nixos-confirm` within the auto-rollback
-  window.
+  window. Native account linking and fresh OIDC logins still require live
+  verification before claiming the migration complete.
+
+## Media apps + dedicated VPN (2026-12-25)
+
+- The old OVH `wg0` client, its NAT rule and its restart cron are removed.
+  `wireguard.nix` now configures host `wg0` with `networking.wg-quick` using
+  the complete Proton profile from the encrypted `wireguard_config` sops
+  secret. The source `wireguard.txt` is not referenced by Nix: a direct
+  `configFile = ./wireguard.txt` would copy its private key into the store.
+  Tailscale is independent and unchanged. Samba, Mosquitto and Postgres
+  protocol authentication were not changed.
+- `vpn.nix` reconciles the media Proton tunnel as `wg1` **inside Stremio's
+  Podman network namespace**, using the same encrypted `wireguard_config`
+  runtime file and profile. The private key is never written to the Nix store.
+  Polyfin and qBittorrent join Stremio's namespace and share that one tunnel.
+  The supplied profile has an IPv4 address; IPv4/IPv6 tunnel routes and
+  blackhole fallbacks prevent a lost tunnel from using the direct Podman/WAN
+  path.
+- Stremio is the headless streaming/Torrentio backend; there is no public
+  Stremio Web UI. Polyfin is published on loopback `18088`, the Torrentio
+  proxy on `18087`, the Stremio API on `11470`, and qBittorrent on `8005` with
+  its distinct peer port `6882`. Stremio publishes the ports for containers
+  joining its namespace.
+- Application state is kept under `/electronerds/ds-private/stremio` and
+  `/electronerds/ds-private/polyfin`; media remains under the existing
+  `ds-private` directories. Polyfin's first-run administrator setup is manual;
+  no shared bootstrap password is created. Its optional addon/profile encryption
+  key is generated locally and stored only in encrypted `secrets/polyfin.yaml`.
+- This is a build/test-only change at present. After an approved switch, verify
+  the shared network namespace, `wg1` handshake/routes and the public IP from
+  both Stremio and qBittorrent before running `sudo nixos-confirm`.
 
 ## Rebuild
 
@@ -288,7 +325,7 @@ None for the adoption itself. Deliberate differences that will stay:
    brave MCP server just fails to start there, exactly as on the other
    sops-less hosts).
 3. Its own `hardware-configuration.nix`, `http.nix` (nginx/ACME Route53 edge,
-   `electronerds.com`), `wireguard.nix`, `networking.nix` (`create_ap`, NAT,
+   `electronerds.com`), `wireguard.nix`, `networking.nix` (`create_ap` and
    the ping-reboot watchdog) and `services/` — that is the host's role, not
    drift.
 

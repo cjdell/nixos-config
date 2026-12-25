@@ -41,6 +41,7 @@
   ./networking.nix
   ./ygg-proton.nix
   ./wireguard.nix
+  ./vpn.nix
 
   ./sops.nix
 ]

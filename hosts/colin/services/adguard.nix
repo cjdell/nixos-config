@@ -17,6 +17,22 @@ in
     isNormalUser = true;
   };
 
+  systemd.services.podman-adguard = {
+    restartTriggers = [
+      ../utils/backend-auth-reconcile.py
+      config.sops.secrets.adguard_webui_password.path
+      config.sops.templates."adguard-nginx.conf".path
+    ];
+    preStart = ''
+      ${pkgs.python3}/bin/python3 ${../utils/backend-auth-reconcile.py} \
+        adguard \
+        /srv/adguard/conf/AdGuardHome.yaml \
+        ${config.sops.secrets.adguard_webui_password.path} \
+        ${toString constants.AD_GUARD} 100 \
+        ${pkgs.mkpasswd}/bin/mkpasswd
+    '';
+  };
+
   virtualisation.oci-containers.containers = {
     adguard = {
       hostname = "adguard";
@@ -52,6 +68,13 @@ in
   services.nginx.virtualHosts."adguard.${constants.BASE_DOMAIN}" =
     (mkSSOVirtualHost {
       proxyPass = "http://127.0.0.1:${toString constants.AD_GUARD}";
+      recommendedProxySettings = false;
+      extraLocationConfig = ''
+        include ${config.sops.templates."adguard-nginx.conf".path};
+        proxy_set_header Host $proxy_host;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+      '';
     })
     // {
       serverAliases = [ "adguard.www.${constants.BASE_DOMAIN}" ];

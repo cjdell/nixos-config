@@ -8,7 +8,24 @@
 
 let
   constants = import ../constants.nix;
-  mkSSOVirtualHost = import ../utils/nginx-sso-helper.nix;
+
+  # Stage 1 keeps password login as a fallback so the current admin can
+  # link the built-in Kanidm account without being locked out. Stage 2 is only
+  # for use after the link and a fresh OIDC login have been verified (see
+  # ../utils/immich-oidc-runbook.md).
+  oidcStage = "link";
+  oidcCutover = oidcStage == "cutover";
+  photosProxyLocation = {
+    proxyPass = "http://127.0.0.1:2283";
+    recommendedProxySettings = true;
+    proxyWebsockets = true;
+    extraConfig = ''
+      client_max_body_size 50000M;
+      proxy_read_timeout   600s;
+      proxy_send_timeout   600s;
+      send_timeout         600s;
+    '';
+  };
 in
 {
   services.immich = {
@@ -21,6 +38,39 @@ in
     };
     mediaLocation = "/electronerds/ds-photos/immich";
     openFirewall = true;
+
+    # Immich 3.3.3 reads system config from this complete runtime file, rather
+    # than from per-variable OAuth environment overrides. The _secret path is
+    # rendered from the existing sops secret by the NixOS module at service
+    # start; the value is never embedded in this file or the Nix store.
+    # Kanidm 1.11 uses standard claims; do not add custom claimMaps here.
+    settings = {
+      # Preserve the live defaults when moving from database config to a file.
+      # The NixOS submodule's own default for this field is false.
+      newVersionCheck.enabled = true;
+      # The only non-default value in the existing database-backed config. Keep
+      # it explicitly when switching from the database to the config file.
+      server.externalDomain = "https://photos.${constants.BASE_DOMAIN}";
+      oauth = {
+        autoLaunch = oidcCutover;
+        autoRegister = false;
+        buttonText = "Login with Kanidm";
+        clientId = "immich";
+        clientSecret._secret = config.sops.secrets.immich_oidc_client_secret.path;
+        enabled = true;
+        issuerUrl = "https://kanidm.${constants.BASE_DOMAIN}/oauth2/openid/immich";
+        profileSigningAlgorithm = "none";
+        roleClaim = "groups";
+        scope = "openid email profile groups";
+        signingAlgorithm = "ES256";
+        storageLabelClaim = "preferred_username";
+        timeout = 30000;
+        tokenEndpointAuthMethod = "client_secret_post";
+      };
+      # This remains true in the link stage. The runbook requires a linked
+      # admin and a fresh OIDC login before oidcStage can become "cutover".
+      passwordLogin.enabled = !oidcCutover;
+    };
   };
 
   # The `immich` role owns the database but is not a superuser, and
@@ -61,13 +111,12 @@ in
     "render"
   ];
 
-  services.nginx.virtualHosts."photos.${constants.BASE_DOMAIN}" = mkSSOVirtualHost {
-    proxyPass = "http://127.0.0.1:2283";
-    extraLocationConfig = ''
-      client_max_body_size 50000M;
-      proxy_read_timeout   600s;
-      proxy_send_timeout   600s;
-      send_timeout         600s;
-    '';
+  # Native Immich OIDC replaces nginx-sso on this vhost in both stages. The
+  # link stage's password login is only a fallback until the runbook's fresh
+  # OIDC verification succeeds; autoRegister remains false throughout.
+  services.nginx.virtualHosts."photos.${constants.BASE_DOMAIN}" = {
+    useACMEHost = constants.BASE_DOMAIN;
+    forceSSL = true;
+    locations."/" = photosProxyLocation;
   };
 }
