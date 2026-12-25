@@ -21,6 +21,10 @@ let
 
     ADMIN_UID = 1001;
 
+    # Kanidm 1.11's immutable built-in service account. nginx-sso uses this
+    # stable OIDC subject rather than an email attribute, which admin lacks.
+    KANIDM_ADMIN_SUBJECT = "00000000-0000-0000-0000-000000000000";
+
     RENDER_GID = 303;
 
     # Port / UID for apps (usually the same for both)

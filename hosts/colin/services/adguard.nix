@@ -30,8 +30,10 @@ in
         "53:53/tcp"
         "53:53/udp"
         "127.0.0.1:${toString constants.AD_GUARD}:80/tcp"
-        "20443:443/tcp"
-        "20443:443/udp"
+        # Keep the HTTPS/DoH listener off the LAN as well as the web UI. DNS
+        # on 53 is intentionally unchanged; this only closes the direct UI path.
+        "127.0.0.1:20443:443/tcp"
+        "127.0.0.1:20443:443/udp"
         "127.0.0.1:23000:3000/tcp"
       ];
       volumes = [

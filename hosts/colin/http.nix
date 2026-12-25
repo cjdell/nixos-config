@@ -11,6 +11,11 @@ let
   route53Creds = config.sops.templates."route-53-creds.env".path;
   r53DDNS = import ./utils/r53-ddns.nix { inherit pkgs route53Creds; };
   nginxSsoConfig = import ./utils/nginx-sso-config.nix { inherit config lib; };
+  # Kanidm access tokens expire after 15 minutes. Refresh them with the refresh
+  # token issued at login and persist the rotated token in the SSO cookie.
+  nginxSso = pkgs.nginx-sso.overrideAttrs (old: {
+    patches = (old.patches or [ ]) ++ [ ./utils/nginx-sso-oidc-refresh.patch ];
+  });
   mkSSOVirtualHost = import ./utils/nginx-sso-helper.nix;
   homeSso = mkSSOVirtualHost { proxyPass = "http://127.0.0.1:8080"; };
 in
@@ -51,7 +56,7 @@ in
     ];
     wants = [ "kanidm.service" ];
     serviceConfig = {
-      ExecStart = "${pkgs.nginx-sso}/bin/nginx-sso --frontend-dir=${pkgs.nginx-sso}/share/frontend -c ${
+      ExecStart = "${nginxSso}/bin/nginx-sso --frontend-dir=${nginxSso}/share/frontend -c ${
         config.sops.templates."nginx-sso-config".path
       }";
       Restart = "always";

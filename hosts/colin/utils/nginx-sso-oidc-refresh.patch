@@ -1,0 +1,20 @@
+--- a/plugins/auth/oidc/auth.go
++++ b/plugins/auth/oidc/auth.go
+@@ -120,6 +120,17 @@
+ 		return "", nil, plugins.ErrNoValidUserFound
+ 	}
+ 
++	// Kanidm access tokens expire after 15 minutes. Use the refresh token
++	// issued at login to renew them, and save the rotated token in the cookie.
++	// A failed refresh is treated as an expired SSO session so the normal
++	// login redirect can recover it.
++	refreshed, refreshErr := a.getOAuthConfig().TokenSource(r.Context(), token).Token()
++	if refreshErr != nil {
++		return "", nil, plugins.ErrNoValidUserFound
++	}
++	token = refreshed
++	sess.Values["oauth_token"] = token
++
+ 	u, err := a.getUserFromToken(r.Context(), token)
+ 	if err != nil {
+ 		if err == plugins.ErrNoValidUserFound {

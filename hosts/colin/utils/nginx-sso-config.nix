@@ -48,7 +48,10 @@ lib.generators.toYAML { } {
           regexp = ".*";
         }
       ];
-      allow = [ "@_authenticated" ];
+      # Only the immutable built-in Kanidm admin may pass the edge. This is
+      # deliberately not @_authenticated: other Kanidm accounts must not get
+      # app access merely by authenticating to the shared SSO service.
+      allow = [ constants.KANIDM_ADMIN_SUBJECT ];
     }
   ];
 

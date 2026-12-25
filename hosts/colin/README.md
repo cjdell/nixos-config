@@ -222,14 +222,23 @@ pulls it from the flake inputs), and the settings are in `./sops.nix`.
   `idm_admin` password are stored only in the encrypted sops file above.
 - Route53 DDNS units for `kanidm` and `nginx-sso` are included alongside the
   existing `server` record.
-- `https://nginx-sso.electronerds.com/` fronts every Colin web UI, including
-  the launcher. Browser-only published ports are bound to loopback. Home
-  Assistant and UniFi deliberately retain `--network=host`; their normal
-  HTTPS vhosts use SSO, but direct host-network ports remain a separate
-  network-isolation exception. DNS, torrent, camera/RTSP, MQTT, SMB and
-  Postgres listeners are intentionally unchanged.
-- This is a configuration change only; no rebuild was run. After any eventual
-  switch, run `sudo nixos-confirm` within the auto-rollback window.
+- `https://nginx-sso.electronerds.com/` is the single browser login boundary
+  for every Colin application web vhost, including the launcher and apps
+  without native OIDC. Its ACL allows only the built-in admin's fixed OIDC
+  subject, not every authenticated Kanidm account. App-local login forms remain
+  behind that boundary; no app user database is migrated as part of this change.
+  The deliberate `hello` vhost and the home page's `/ip` diagnostic stay public.
+- nginx-sso refreshes Kanidm's short-lived access tokens with the refresh token
+  issued at login, so its 24-hour cookie does not silently expire after 15
+  minutes.
+- Browser-only published ports are bound to loopback. Home Assistant and UniFi
+  deliberately retain `--network=host`; their normal HTTPS vhosts use SSO, but
+  direct host-network ports remain a documented network-isolation exception.
+  DNS, torrent, camera/RTSP, MQTT, SMB and Postgres listeners are intentionally
+  unchanged.
+- This is a configuration and toplevel-build change only; no switch was run.
+  After any eventual switch, run `sudo nixos-confirm` within the auto-rollback
+  window.
 
 ## Rebuild
 
