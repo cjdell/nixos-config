@@ -112,6 +112,13 @@
         group = "wheel";
         mode = "0440";
       };
+
+      # Dedicated SMB credential for Apple Time Machine. The value is generated
+      # and stored only in the encrypted sops file; never put it in the Nix store.
+      timemachine_smb_password = {
+        owner = "root";
+        mode = "0600";
+      };
     };
 
     templates = {

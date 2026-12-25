@@ -287,6 +287,27 @@ pulls it from the flake inputs), and the settings are in `./sops.nix`.
   the shared network namespace, `wg1` handshake/routes and the public IP from
   both Stremio and qBittorrent before running `sudo nixos-confirm`.
 
+## Time Machine over SMB
+
+`services/timemachine.nix` provides an Apple Time Machine destination using
+Samba + `vfs_fruit` and Avahi DNS-SD. It creates the dedicated top-level ZFS
+dataset `electronerds/ds-timemachine` (mounted at
+`/electronerds/ds-timemachine`) with `atime=off`, `compression=zstd`, and
+`quota=500G`. This is a logical quota, not a reservation: the pool must have
+enough free space for actual backups. The share is `TimeMachine`, restricted to
+the `timemachine` system account (UID 8973). Its SMB password is the encrypted
+`sops` secret `timemachine_smb_password` in `secrets/secrets.yaml`; the password
+is pushed into Samba's passdb by `timemachine-smb-password.service`.
+
+The Avahi `_adisk._tcp` record advertises `dk0=adVN=TimeMachine`; keep that value
+in sync with the share name. Verify locally with:
+
+```sh
+smbclient //localhost/TimeMachine -U timemachine
+smbclient -L //localhost
+zfs get quota,atime,compression,mountpoint electronerds/ds-timemachine
+```
+
 ## Rebuild
 
 ```sh

@@ -24,6 +24,7 @@
     ./polyfin.nix
     ./status-dashboard.nix
     ./terminal.nix
+    ./timemachine.nix
     ./unifi.nix
     ./whoogle.nix
     ./yggdrasil.nix
