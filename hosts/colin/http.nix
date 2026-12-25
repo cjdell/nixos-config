@@ -42,7 +42,9 @@ in
 
   sops.templates."nginx-sso-config" = {
     content = nginxSsoConfig;
-    reloadUnits = [ "nginx-sso.service" ];
+    # nginx-sso has no systemd Reload= handler; restart it when the rendered
+    # configuration (including rotated credentials) changes.
+    restartUnits = [ "nginx-sso.service" ];
   };
 
   # Front-auth for every Colin web UI. Start only after Kanidm is available:
