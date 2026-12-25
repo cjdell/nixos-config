@@ -22,6 +22,7 @@
     ./samba.nix
     ./stremio.nix
     ./polyfin.nix
+    ./status-dashboard.nix
     ./terminal.nix
     ./unifi.nix
     ./whoogle.nix

@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Colin Server Status</title>
+    <style>
+        :root {
+            color-scheme: light dark;
+            --bg: #f3f6fa;
+            --card: #ffffff;
+            --text: #172033;
+            --muted: #667085;
+            --border: #e2e8f0;
+            --accent: #0891b2;
+            --good: #15803d;
+            --bad: #b91c1c;
+            --shadow: 0 8px 24px rgba(15, 23, 42, 0.07);
+        }
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --bg: #0f172a;
+                --card: #172033;
+                --text: #e5edf7;
+                --muted: #94a3b8;
+                --border: #29364b;
+                --accent: #67e8f9;
+                --good: #4ade80;
+                --bad: #f87171;
+                --shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+            }
+        }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            padding: 32px 20px 48px;
+            background: var(--bg);
+            color: var(--text);
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+        }
+        .container { max-width: 1180px; margin: 0 auto; }
+        .topbar {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 20px;
+            margin-bottom: 26px;
+        }
+        .eyebrow {
+            margin: 0 0 7px;
+            color: var(--accent);
+            font-size: 0.75rem;
+            font-weight: 700;
+            letter-spacing: 0.14em;
+            text-transform: uppercase;
+        }
+        h1 { margin: 0; font-size: clamp(1.7rem, 4vw, 2.35rem); letter-spacing: -0.03em; }
+        .subtitle { margin: 8px 0 0; color: var(--muted); font-size: 0.92rem; }
+        .refresh-tools { display: flex; align-items: center; gap: 10px; padding-top: 8px; }
+        .live-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--good); box-shadow: 0 0 0 4px color-mix(in srgb, var(--good) 15%, transparent); }
+        .live-dot.error { background: var(--bad); }
+        #updated { color: var(--muted); font-size: 0.82rem; white-space: nowrap; }
+        button {
+            border: 1px solid var(--border);
+            border-radius: 9px;
+            background: var(--card);
+            color: var(--text);
+            cursor: pointer;
+            padding: 8px 12px;
+            font: inherit;
+            font-size: 0.82rem;
+        }
+        button:hover { border-color: var(--accent); }
+        #status { min-height: 1.2em; margin: -12px 0 20px; color: var(--bad); font-size: 0.85rem; }
+        .summary-grid, .network-grid, .disk-grid { display: grid; gap: 14px; }
+        .summary-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        .network-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        .disk-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        .card {
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            box-shadow: var(--shadow);
+            padding: 20px;
+            min-width: 0;
+        }
+        .card-label { color: var(--muted); font-size: 0.78rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+        .big-number { margin: 12px 0 10px; font-size: 2rem; font-weight: 750; letter-spacing: -0.04em; }
+        .big-number small { color: var(--muted); font-size: 0.9rem; font-weight: 500; letter-spacing: 0; }
+        .bar { height: 7px; overflow: hidden; border-radius: 99px; background: var(--border); }
+        .bar > span { display: block; height: 100%; width: 0; border-radius: inherit; background: var(--accent); transition: width 0.3s ease; }
+        .detail { margin: 12px 0 0; color: var(--muted); font-size: 0.82rem; line-height: 1.5; }
+        .section-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 30px 0 14px; }
+        .section-heading h2 { margin: 0; font-size: 1.05rem; }
+        .section-heading span { color: var(--muted); font-size: 0.78rem; }
+        .network-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+        .network-head h3, .disk-head h3 { margin: 0; font-size: 1rem; }
+        .interface-name { margin: 5px 0 0; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.78rem; }
+        .badge { border-radius: 99px; padding: 4px 8px; background: color-mix(in srgb, var(--good) 12%, transparent); color: var(--good); font-size: 0.7rem; font-weight: 700; }
+        .badge.offline { background: color-mix(in srgb, var(--bad) 12%, transparent); color: var(--bad); }
+        .addresses { min-height: 1.2em; margin: 12px 0 16px; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.72rem; line-height: 1.5; overflow-wrap: anywhere; }
+        .traffic-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+        .traffic-label { display: block; color: var(--muted); font-size: 0.75rem; }
+        .traffic-value { display: block; margin-top: 5px; font-size: 1.05rem; font-weight: 700; }
+        .traffic-total { display: block; margin-top: 4px; color: var(--muted); font-size: 0.72rem; }
+        .disk-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+        .disk-percent { color: var(--accent); font-size: 1.25rem; font-weight: 750; }
+        .disk-source { margin: 5px 0 14px; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.72rem; }
+        .footer { margin-top: 28px; color: var(--muted); font-size: 0.78rem; line-height: 1.6; }
+        @media (max-width: 850px) {
+            .summary-grid, .network-grid, .disk-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        }
+        @media (max-width: 560px) {
+            body { padding: 22px 14px 36px; }
+            .topbar { display: block; }
+            .refresh-tools { margin-top: 16px; }
+            .summary-grid, .network-grid, .disk-grid { grid-template-columns: 1fr; }
+            .section-heading { display: block; }
+            .section-heading span { display: block; margin-top: 5px; }
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+    <header class="topbar">
+        <div>
+            <p class="eyebrow">colin / live</p>
+            <h1>Server status</h1>
+            <p class="subtitle">Machine health and network traffic at a glance</p>
+        </div>
+        <div class="refresh-tools">
+            <span id="live-dot" class="live-dot" title="Metrics collector status"></span>
+            <span id="updated">collecting…</span>
+            <button id="refresh" type="button">Refresh</button>
+        </div>
+    </header>
+    <p id="status" role="status" aria-live="polite"></p>
+
+    <section class="summary-grid" aria-label="Machine summary">
+        <article class="card">
+            <div class="card-label">CPU</div>
+            <div class="big-number" id="cpu-value">—</div>
+            <div class="bar"><span id="cpu-bar"></span></div>
+            <p class="detail" id="cpu-detail">Waiting for a sample</p>
+        </article>
+        <article class="card">
+            <div class="card-label">Memory</div>
+            <div class="big-number" id="memory-value">—</div>
+            <div class="bar"><span id="memory-bar"></span></div>
+            <p class="detail" id="memory-detail">Waiting for a sample</p>
+        </article>
+        <article class="card">
+            <div class="card-label">Uptime &amp; load</div>
+            <div class="big-number" id="uptime-value">—</div>
+            <p class="detail" id="load-detail">Waiting for a sample</p>
+        </article>
+    </section>
+
+    <div class="section-heading">
+        <h2>Network interfaces</h2>
+        <span>current rates and cumulative kernel counters</span>
+    </div>
+    <section id="interfaces" class="network-grid" aria-label="Network interfaces"></section>
+
+    <div class="section-heading">
+        <h2>Filesystems</h2>
+        <span>used, available and total space</span>
+    </div>
+    <section id="disks" class="disk-grid" aria-label="Filesystem usage"></section>
+
+    <p class="footer">
+        Read-only metrics refresh every five seconds. Rates are calculated between samples;
+        totals are the kernel's cumulative interface counters. WireGuard tunnel counters are
+        read from the host and the existing Stremio network namespace; this page does not
+        change any routes or tunnels.
+    </p>
+</div>
+<script>
+    const byId = id => document.getElementById(id);
+    const escapeHtml = value => String(value).replace(/[&<>"']/g, character => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[character]);
+
+    function formatBytes(value) {
+        if (value === null || value === undefined || !Number.isFinite(value)) return '—';
+        const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+        let index = 0;
+        let amount = value;
+        while (amount >= 1024 && index < units.length - 1) {
+            amount /= 1024;
+            index += 1;
+        }
+        const digits = index === 0 || amount >= 10 ? 0 : 1;
+        return `${amount.toFixed(digits)} ${units[index]}`;
+    }
+    function formatPercent(value) {
+        return value === null || value === undefined || !Number.isFinite(value)
+            ? '—' : `${value.toFixed(1)}%`;
+    }
+    function formatUptime(seconds) {
+        if (!Number.isFinite(seconds)) return '—';
+        const days = Math.floor(seconds / 86400);
+        const hours = Math.floor((seconds % 86400) / 3600);
+        const minutes = Math.floor((seconds % 3600) / 60);
+        return days > 0 ? `${days}d ${hours}h ${minutes}m` : `${hours}h ${minutes}m`;
+    }
+    function setMeter(valueId, barId, value) {
+        byId(valueId).textContent = formatPercent(value);
+        byId(barId).style.width = value === null || value === undefined || !Number.isFinite(value)
+            ? '0' : `${Math.max(0, Math.min(100, value))}%`;
+    }
+
+    function renderInterface(item) {
+        const available = item.available === true;
+        const addresses = available && item.addresses.length
+            ? item.addresses.join(' · ') : 'No addresses reported';
+        const error = available ? '' : `<p class="detail">${escapeHtml(item.error || 'interface unavailable')}</p>`;
+        return `<article class="card">
+            <div class="network-head">
+                <div><h3>${escapeHtml(item.label)}</h3><p class="interface-name">${escapeHtml(item.interface)}</p></div>
+                <span class="badge ${available ? '' : 'offline'}">${available ? 'reporting' : 'unavailable'}</span>
+            </div>
+            <div class="addresses">${escapeHtml(addresses)}</div>
+            <div class="traffic-grid">
+                <div><span class="traffic-label">Receive / now</span><strong class="traffic-value">${formatBytes(item.rx_rate)}/s</strong><span class="traffic-total">${formatBytes(item.rx_bytes)} total</span></div>
+                <div><span class="traffic-label">Transmit / now</span><strong class="traffic-value">${formatBytes(item.tx_rate)}/s</strong><span class="traffic-total">${formatBytes(item.tx_bytes)} total</span></div>
+            </div>
+            ${error}
+        </article>`;
+    }
+
+    function renderDisk(disk) {
+        if (!disk.available) {
+            return `<article class="card"><div class="disk-head"><h3>${escapeHtml(disk.label)}</h3><span class="disk-percent">—</span></div><p class="disk-source">${escapeHtml(disk.path)}</p><p class="detail">${escapeHtml(disk.error || 'not mounted')}</p></article>`;
+        }
+        return `<article class="card">
+            <div class="disk-head"><h3>${escapeHtml(disk.label)}</h3><span class="disk-percent">${formatPercent(disk.percent)}</span></div>
+            <p class="disk-source">${escapeHtml(disk.path)} · ${escapeHtml(disk.source)}</p>
+            <div class="bar"><span style="width:${Math.max(0, Math.min(100, disk.percent || 0))}%"></span></div>
+            <p class="detail">${formatBytes(disk.used)} used · ${formatBytes(disk.free)} free<br>${formatBytes(disk.total)} total</p>
+        </article>`;
+    }
+
+    function render(data) {
+        if (data.error) {
+            byId('status').textContent = data.error;
+            byId('live-dot').classList.add('error');
+            return;
+        }
+        byId('status').textContent = '';
+        byId('live-dot').classList.remove('error');
+        byId('updated').textContent = `updated ${new Date(data.timestamp * 1000).toLocaleTimeString()}`;
+
+        setMeter('cpu-value', 'cpu-bar', data.cpu.usage);
+        byId('cpu-detail').textContent = `${data.cpu.count} CPUs · load ${data.load_average.map(value => value.toFixed(2)).join(' / ')}`;
+        setMeter('memory-value', 'memory-bar', data.memory.percent);
+        byId('memory-detail').textContent = `${formatBytes(data.memory.used)} used of ${formatBytes(data.memory.total)} · ${formatBytes(data.memory.swap_used)} swap used`;
+        byId('uptime-value').textContent = formatUptime(data.uptime);
+        byId('load-detail').textContent = `1 / 5 / 15 min load: ${data.load_average.map(value => value.toFixed(2)).join(' / ')}`;
+        byId('interfaces').innerHTML = data.interfaces.map(renderInterface).join('');
+        byId('disks').innerHTML = data.disks.map(renderDisk).join('');
+    }
+
+    let refreshing = false;
+    async function loadMetrics() {
+        if (refreshing) return;
+        refreshing = true;
+        try {
+            const response = await fetch('/api/metrics', { cache: 'no-store' });
+            if (!response.ok) throw new Error(`metrics request failed (${response.status})`);
+            render(await response.json());
+        } catch (error) {
+            byId('status').textContent = error.message;
+            byId('live-dot').classList.add('error');
+        } finally {
+            refreshing = false;
+        }
+    }
+    byId('refresh').addEventListener('click', loadMetrics);
+    loadMetrics();
+    window.setInterval(loadMetrics, 5000);
+</script>
+</body>
+</html>
