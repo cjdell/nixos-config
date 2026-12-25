@@ -15,8 +15,8 @@ let
     BASE_DOMAIN = "electronerds.com";
 
     # Secrets (Route53 credentials, Wi-Fi AP passphrase, WireGuard private key,
-    # Tailscale auth key, nginx htpasswd) live in sops, not here:
-    #   hosts/colin/secrets/secrets.yaml
+    # Tailscale auth key, Kanidm/SSO credentials) live in sops, not here:
+    #   hosts/colin/secrets/secrets.yaml and kanidm.yaml
     # See hosts/colin/sops.nix.
 
     ADMIN_UID = 1001;

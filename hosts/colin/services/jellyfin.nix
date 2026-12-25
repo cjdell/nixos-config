@@ -8,6 +8,7 @@
 
 let
   constants = import ../constants.nix;
+  mkSSOVirtualHost = import ../utils/nginx-sso-helper.nix;
 in
 {
   users.users.jellyfin = {
@@ -22,7 +23,7 @@ in
       image = "linuxserver/jellyfin";
       autoStart = true;
       ports = [
-        "${toString constants.JELLYFIN}:8096"
+        "127.0.0.1:${toString constants.JELLYFIN}:8096"
         "7359:7359/udp"
       ];
       volumes = [
@@ -41,16 +42,11 @@ in
     };
   };
 
-  services.nginx.virtualHosts = {
-    "tv.${constants.BASE_DOMAIN}" = {
+  services.nginx.virtualHosts."tv.${constants.BASE_DOMAIN}" =
+    (mkSSOVirtualHost {
+      proxyPass = "http://127.0.0.1:${toString constants.JELLYFIN}";
+    })
+    // {
       serverAliases = [ "tv.www.${constants.BASE_DOMAIN}" ];
-      useACMEHost = "${constants.BASE_DOMAIN}";
-      forceSSL = true;
-      locations."/" = {
-        proxyPass = "http://127.0.0.1:${toString constants.JELLYFIN}";
-        recommendedProxySettings = true;
-        proxyWebsockets = true;
-      };
     };
-  };
 }

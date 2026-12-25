@@ -9,6 +9,7 @@
 let
   constants = import ../constants.nix;
   RENDER_GID = "303";
+  mkSSOVirtualHost = import ../utils/nginx-sso-helper.nix;
 in
 {
   users.users.bittorrent = {
@@ -23,7 +24,7 @@ in
       image = "linuxserver/qbittorrent:latest";
       autoStart = true;
       ports = [
-        "${toString constants.BITTORRENT}:${toString constants.BITTORRENT}"
+        "127.0.0.1:${toString constants.BITTORRENT}:${toString constants.BITTORRENT}"
         "6881:6881/tcp"
         "6881:6881/udp"
       ];
@@ -42,15 +43,11 @@ in
     };
   };
 
-  services.nginx.virtualHosts = {
-    "bittorrent.${constants.BASE_DOMAIN}" = {
+  services.nginx.virtualHosts."bittorrent.${constants.BASE_DOMAIN}" =
+    (mkSSOVirtualHost {
+      proxyPass = "http://127.0.0.1:${toString constants.BITTORRENT}";
+    })
+    // {
       serverAliases = [ "bittorrent.www.${constants.BASE_DOMAIN}" ];
-      useACMEHost = "${constants.BASE_DOMAIN}";
-      forceSSL = true;
-      locations."/" = {
-        proxyPass = "http://127.0.0.1:${toString constants.BITTORRENT}";
-        recommendedProxySettings = true;
-      };
     };
-  };
 }

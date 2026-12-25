@@ -12,7 +12,29 @@
       wireguard_key = { };
       tailscale_pre_auth_key = { };
       ap_passphrase = { };
-      htpasswd = { };
+
+      # Kanidm's built-in `admin` service account is the only application
+      # identity. The separate idm_admin password keeps the provisioner/CLI
+      # account stable across restarts. All values live only in this encrypted
+      # file; the Nix configuration contains paths/placeholders, not secrets.
+      kanidm_admin_password = {
+        sopsFile = ./secrets/kanidm.yaml;
+        owner = "kanidm";
+      };
+      kanidm_idm_admin_password = {
+        sopsFile = ./secrets/kanidm.yaml;
+        owner = "kanidm";
+      };
+      nginx_sso_client_secret = {
+        sopsFile = ./secrets/kanidm.yaml;
+        owner = "kanidm";
+      };
+      nginx_sso_cookie_key = {
+        sopsFile = ./secrets/kanidm.yaml;
+        owner = "root";
+        mode = "0600";
+      };
+
       yggdrasil_private_key = {
         sopsFile = ./secrets/yggdrasil.yaml;
         owner = "root";
@@ -51,21 +73,6 @@
         AWS_SECRET_ACCESS_KEY=${config.sops.placeholder.aws_access_key_secret}
       '';
 
-      # nginx basic-auth file (home page + Frigate). The sops value is the
-      # apr1 hash; the "admin:" prefix is added here.
-      #
-      # Group/mode are load-bearing: nginx workers run as the `nginx` user and
-      # open this file per request. The sops-nix default (0400 root:root) is
-      # unreadable to them, so any request that actually carries credentials
-      # dies with `[crit] open() ... Permission denied` -> 500, while a
-      # credential-less request still gets a 401. 0440 root:nginx is the
-      # minimum that works.
-      htpasswd = {
-        content = "admin:${config.sops.placeholder.htpasswd}\n";
-        group = config.services.nginx.group;
-        mode = "0440";
-        reloadUnits = [ "nginx.service" ];
-      };
     };
   };
 }

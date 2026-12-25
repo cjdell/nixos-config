@@ -15,6 +15,7 @@
     ./homeassistant.nix
     ./immich.nix
     ./jellyfin.nix
+    ./kanidm.nix
     ./librespeed.nix
     ./mosquitto.nix
     ./postgres.nix

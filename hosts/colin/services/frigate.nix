@@ -3,6 +3,7 @@
 let
   constants = import ../constants.nix;
   FRIGATE_UID = 8971;
+  mkSSOVirtualHost = import ../utils/nginx-sso-helper.nix;
 in
 {
   users.users.frigate = {
@@ -26,9 +27,9 @@ in
         "/electronerds/ds-cameras/config:/config"
       ];
       ports = [
-        "8971:5000" # Insecure
-        # "8971:8971" # Secure
-        "1984:1984" # go2rtc admin panel
+        "127.0.0.1:8971:5000" # Insecure
+        # "127.0.0.1:8971:8971" # Secure
+        "127.0.0.1:1984:1984" # go2rtc admin panel
         "8554:8554"
         "8555:8555/tcp"
         "8555:8555/udp"
@@ -56,30 +57,7 @@ in
     chmod -R g+rw                           /electronerds/ds-cameras
   '';
 
-  services.nginx.virtualHosts = {
-    "cameras.${constants.BASE_DOMAIN}" = {
-      useACMEHost = "${constants.BASE_DOMAIN}";
-      forceSSL = true;
-
-      locations."/" = {
-        proxyPass = "http://127.0.0.1:${toString FRIGATE_UID}";
-        recommendedProxySettings = true;
-        proxyWebsockets = true;
-      };
-
-      extraConfig = ''
-        auth_basic_user_file ${config.sops.templates."htpasswd".path};
-
-        if ($internal = 0) {
-          # rewrite ^ /go-away;
-          set $auth_basic Restricted;
-        }
-        if ($internal = 1) {
-          set $auth_basic off;
-        }
-
-        auth_basic $auth_basic;
-      '';
-    };
+  services.nginx.virtualHosts."cameras.${constants.BASE_DOMAIN}" = mkSSOVirtualHost {
+    proxyPass = "http://127.0.0.1:${toString FRIGATE_UID}";
   };
 }

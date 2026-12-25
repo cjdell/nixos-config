@@ -2,6 +2,7 @@
 
 let
   constants = import ../constants.nix;
+  mkSSOVirtualHost = import ../utils/nginx-sso-helper.nix;
 in
 {
   users.users.homeassistant = {
@@ -24,6 +25,9 @@ in
         PGID = "100";
       };
       extraOptions = [
+        # Preserve existing HA integration behavior. The nginx vhost uses
+        # Kanidm SSO; direct host-network :8123 remains a deliberate
+        # network-isolation exception (see hosts/colin/README.md).
         "--network=host"
         "--dns=127.0.0.1"
       ];
@@ -63,16 +67,11 @@ in
       };
     };
 
-  services.nginx.virtualHosts = {
-    "homeassistant.${constants.BASE_DOMAIN}" = {
+  services.nginx.virtualHosts."homeassistant.${constants.BASE_DOMAIN}" =
+    (mkSSOVirtualHost {
+      proxyPass = "http://127.0.0.1:${toString constants.HOME_ASSISTANT}";
+    })
+    // {
       serverAliases = [ "homeassistant.www.${constants.BASE_DOMAIN}" ];
-      useACMEHost = "${constants.BASE_DOMAIN}";
-      forceSSL = true;
-      locations."/" = {
-        proxyPass = "http://127.0.0.1:${toString constants.HOME_ASSISTANT}";
-        recommendedProxySettings = true;
-        proxyWebsockets = true;
-      };
     };
-  };
 }

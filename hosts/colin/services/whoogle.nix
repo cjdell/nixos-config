@@ -8,6 +8,7 @@
 
 let
   constants = import ../constants.nix;
+  mkSSOVirtualHost = import ../utils/nginx-sso-helper.nix;
 in
 {
   virtualisation.oci-containers.containers = {
@@ -16,7 +17,7 @@ in
       image = "benbusby/whoogle-search";
       autoStart = true;
       ports = [
-        "${toString constants.WHOOGLE}:5000"
+        "127.0.0.1:${toString constants.WHOOGLE}:5000"
       ];
       environment = {
         TZ = "Europe/London";
@@ -24,15 +25,11 @@ in
     };
   };
 
-  services.nginx.virtualHosts = {
-    "search.${constants.BASE_DOMAIN}" = {
+  services.nginx.virtualHosts."search.${constants.BASE_DOMAIN}" =
+    (mkSSOVirtualHost {
+      proxyPass = "http://127.0.0.1:${toString constants.WHOOGLE}";
+    })
+    // {
       serverAliases = [ "search.www.${constants.BASE_DOMAIN}" ];
-      useACMEHost = "${constants.BASE_DOMAIN}";
-      forceSSL = true;
-      locations."/" = {
-        proxyPass = "http://127.0.0.1:${toString constants.WHOOGLE}";
-        recommendedProxySettings = true;
-      };
     };
-  };
 }

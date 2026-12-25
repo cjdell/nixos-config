@@ -8,6 +8,7 @@
 
 let
   constants = import ../constants.nix;
+  mkSSOVirtualHost = import ../utils/nginx-sso-helper.nix;
 in
 {
   virtualisation.oci-containers.containers = {
@@ -16,7 +17,7 @@ in
       image = "hurlenko/filebrowser";
       autoStart = true;
       ports = [
-        "${toString constants.FILE_BROWSER}:8080"
+        "127.0.0.1:${toString constants.FILE_BROWSER}:8080"
       ];
       volumes = [
         "/electronerds/ds-private:/data"
@@ -32,15 +33,11 @@ in
     };
   };
 
-  services.nginx.virtualHosts = {
-    "files.${constants.BASE_DOMAIN}" = {
+  services.nginx.virtualHosts."files.${constants.BASE_DOMAIN}" =
+    (mkSSOVirtualHost {
+      proxyPass = "http://127.0.0.1:${toString constants.FILE_BROWSER}";
+    })
+    // {
       serverAliases = [ "files.www.${constants.BASE_DOMAIN}" ];
-      useACMEHost = "${constants.BASE_DOMAIN}";
-      forceSSL = true;
-      locations."/" = {
-        proxyPass = "http://127.0.0.1:${toString constants.FILE_BROWSER}";
-        recommendedProxySettings = true;
-      };
     };
-  };
 }

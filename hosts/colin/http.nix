@@ -10,6 +10,9 @@ let
   constants = import ./constants.nix;
   route53Creds = config.sops.templates."route-53-creds.env".path;
   r53DDNS = import ./utils/r53-ddns.nix { inherit pkgs route53Creds; };
+  nginxSsoConfig = import ./utils/nginx-sso-config.nix { inherit config lib; };
+  mkSSOVirtualHost = import ./utils/nginx-sso-helper.nix;
+  homeSso = mkSSOVirtualHost { proxyPass = "http://127.0.0.1:8080"; };
 in
 {
   imports = [
@@ -18,7 +21,43 @@ in
       domain = "${constants.BASE_DOMAIN}";
       zone = "Z09459613U5DJIXXHIEVL";
     })
+    (r53DDNS {
+      hostname = "kanidm";
+      domain = "${constants.BASE_DOMAIN}";
+      zone = "Z09459613U5DJIXXHIEVL";
+      serviceName = "r53-ddns-kanidm";
+    })
+    (r53DDNS {
+      hostname = "nginx-sso";
+      domain = "${constants.BASE_DOMAIN}";
+      zone = "Z09459613U5DJIXXHIEVL";
+      serviceName = "r53-ddns-nginx-sso";
+    })
   ];
+
+  sops.templates."nginx-sso-config" = {
+    content = nginxSsoConfig;
+    reloadUnits = [ "nginx-sso.service" ];
+  };
+
+  # Front-auth for every Colin web UI. Start only after Kanidm is available:
+  # nginx-sso fetches its OIDC discovery document during startup.
+  systemd.services.nginx-sso = {
+    description = "NGINX SSO";
+    wantedBy = [ "multi-user.target" ];
+    after = [
+      "network.target"
+      "kanidm.service"
+    ];
+    wants = [ "kanidm.service" ];
+    serviceConfig = {
+      ExecStart = "${pkgs.nginx-sso}/bin/nginx-sso --frontend-dir=${pkgs.nginx-sso}/share/frontend -c ${
+        config.sops.templates."nginx-sso-config".path
+      }";
+      Restart = "always";
+      RestartSec = 5;
+    };
+  };
 
   # Use DNS based challenge to acquire SSL certificates. Works even if NGINX is down.
   security.acme = {
@@ -48,16 +87,6 @@ in
   services.nginx = {
     enable = true;
 
-    commonHttpConfig = ''
-      geo $internal {
-        default         0;
-        192.168.0.0/16  1;
-        10.0.0.0/8      1;
-        # 51.148.168.145  1;
-        217.155.0.0/16  1;
-      }
-    '';
-
     virtualHosts = {
       # 404
       "_" = {
@@ -68,36 +97,36 @@ in
         };
       };
 
-      # Home page
-      "${constants.BASE_DOMAIN}" = {
-        serverAliases = [ "www.${constants.BASE_DOMAIN}" ];
+      # nginx-sso login endpoint (backed by the local Kanidm instance).
+      "nginx-sso.${constants.BASE_DOMAIN}" = {
         useACMEHost = "${constants.BASE_DOMAIN}";
         forceSSL = true;
-
-        extraConfig = ''
-          auth_basic_user_file ${config.sops.templates."htpasswd".path};
-
-          if ($internal = 0) {
-            # rewrite ^ /go-away;
-            set $auth_basic Restricted;
-          }
-          if ($internal = 1) {
-            set $auth_basic off;
-          }
-
-          auth_basic $auth_basic;
-        '';
-
         locations."/" = {
-          root = "${./home-page}";
+          proxyPass = "http://127.0.0.1:8082";
+          recommendedProxySettings = true;
+          extraConfig = ''
+            proxy_cookie_flags nginx-sso-main secure httponly samesite=lax;
+          '';
         };
+      };
 
-        # locations."/go-away" = {
-        #   return = "200 'Go Away!'";
-        #   extraConfig = ''
-        #     add_header Content-Type text/plain;
-        #   '';
-        # };
+      # Home page: the same SSO boundary as the apps, with a public /ip
+      # diagnostic endpoint that reveals only the requester's own address.
+      "${constants.BASE_DOMAIN}" = homeSso // {
+        serverAliases = [ "www.${constants.BASE_DOMAIN}" ];
+        locations = homeSso.locations // {
+          "/" = {
+            root = "${./home-page}";
+            extraConfig = homeSso.locations."/".extraConfig;
+          };
+          "= /ip" = {
+            return = "200 \"$remote_addr\\n\"";
+            extraConfig = ''
+              add_header Content-Type text/plain;
+              add_header Cache-Control "no-store";
+            '';
+          };
+        };
       };
 
       "hello.${constants.BASE_DOMAIN}" = {

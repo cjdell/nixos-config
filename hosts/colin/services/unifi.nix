@@ -8,6 +8,7 @@
 
 let
   constants = import ../constants.nix;
+  mkSSOVirtualHost = import ../utils/nginx-sso-helper.nix;
 in
 {
   users.users.unifi = {
@@ -34,6 +35,9 @@ in
       };
       extraOptions = [
         # "--pull=always"
+        # Preserve UniFi discovery behavior. The nginx vhost uses Kanidm
+        # SSO; direct host-network :8443/:8081 remain a deliberate
+        # network-isolation exception (see hosts/colin/README.md).
         "--network=host"
         "--privileged"
         # "--sysctl net.ipv4.ip_unprivileged_port_start=0"
@@ -42,14 +46,7 @@ in
     };
   };
 
-  services.nginx.virtualHosts = {
-    "unifi.${constants.BASE_DOMAIN}" = {
-      useACMEHost = "${constants.BASE_DOMAIN}";
-      forceSSL = true;
-      locations."/" = {
-        proxyPass = "https://127.0.0.1:8443";
-        recommendedProxySettings = true;
-      };
-    };
+  services.nginx.virtualHosts."unifi.${constants.BASE_DOMAIN}" = mkSSOVirtualHost {
+    proxyPass = "https://127.0.0.1:8443";
   };
 }

@@ -8,6 +8,7 @@
 
 let
   constants = import ../constants.nix;
+  mkSSOVirtualHost = import ../utils/nginx-sso-helper.nix;
 in
 {
   users.users.adguard = {
@@ -28,10 +29,10 @@ in
         # "127.0.0.1:53:53/udp"
         "53:53/tcp"
         "53:53/udp"
-        "${toString constants.AD_GUARD}:80/tcp"
+        "127.0.0.1:${toString constants.AD_GUARD}:80/tcp"
         "20443:443/tcp"
         "20443:443/udp"
-        "23000:3000/tcp"
+        "127.0.0.1:23000:3000/tcp"
       ];
       volumes = [
         "/srv/adguard/work:/opt/adguardhome/work"
@@ -46,15 +47,11 @@ in
     };
   };
 
-  services.nginx.virtualHosts = {
-    "adguard.${constants.BASE_DOMAIN}" = {
+  services.nginx.virtualHosts."adguard.${constants.BASE_DOMAIN}" =
+    (mkSSOVirtualHost {
+      proxyPass = "http://127.0.0.1:${toString constants.AD_GUARD}";
+    })
+    // {
       serverAliases = [ "adguard.www.${constants.BASE_DOMAIN}" ];
-      useACMEHost = "${constants.BASE_DOMAIN}";
-      forceSSL = true;
-      locations."/" = {
-        proxyPass = "http://127.0.0.1:${toString constants.AD_GUARD}";
-        recommendedProxySettings = true;
-      };
     };
-  };
 }

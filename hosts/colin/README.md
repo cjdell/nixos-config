@@ -206,12 +206,30 @@ fallback.
 ## Secrets
 
 Secrets live in `hosts/colin/secrets/secrets.yaml` (sops), encrypted to the
-fleet age key. `/var/lib/sops-nix/key.txt` must exist on the host; sops renders
-`/run/secrets/*` and `/run/secrets/rendered/*` (Route53 env, htpasswd,
-`create_ap.conf`) at activation, so nothing secret is in `/nix/store`. The sops
-*module* is imported by `./default.nix` (`sops-nix.nixosModules.sops` — it is
-not part of `mkHost`, since each host pulls it from the flake inputs), and the
-settings are in `./sops.nix`.
+fleet age key; Kanidm/SSO credentials have their own encrypted file at
+`hosts/colin/secrets/kanidm.yaml`. `/var/lib/sops-nix/key.txt` must exist on the
+host; sops renders `/run/secrets/*` and `/run/secrets/rendered/*` (Route53 env,
+`nginx-sso-config`, `create_ap.conf`) at activation, so nothing secret is in
+`/nix/store`. The sops *module* is imported by `./default.nix`
+(`sops-nix.nixosModules.sops` — it is not part of `mkHost`, since each host
+pulls it from the flake inputs), and the settings are in `./sops.nix`.
+
+## Kanidm + single-admin SSO (2026-12-25)
+
+- `https://kanidm.electronerds.com/` is a local Kanidm 1.11 instance. Its only
+  application identity is the built-in `admin` service account; do not add a
+  person named `admin`. The requested password and a separate stable
+  `idm_admin` password are stored only in the encrypted sops file above.
+- Route53 DDNS units for `kanidm` and `nginx-sso` are included alongside the
+  existing `server` record.
+- `https://nginx-sso.electronerds.com/` fronts every Colin web UI, including
+  the launcher. Browser-only published ports are bound to loopback. Home
+  Assistant and UniFi deliberately retain `--network=host`; their normal
+  HTTPS vhosts use SSO, but direct host-network ports remain a separate
+  network-isolation exception. DNS, torrent, camera/RTSP, MQTT, SMB and
+  Postgres listeners are intentionally unchanged.
+- This is a configuration change only; no rebuild was run. After any eventual
+  switch, run `sudo nixos-confirm` within the auto-rollback window.
 
 ## Rebuild
 
