@@ -4,10 +4,18 @@
   pkgs,
   ...
 }:
+let
+  defaultSwapEngine =
+    if config.ai.defaultSwapEngine == null then
+      null
+    else
+      lib.findFirst (e: e.id == config.ai.defaultSwapEngine) null config.ai.swapEngines;
+  defaultUnit = if defaultSwapEngine == null then "strata" else defaultSwapEngine.unit;
+in
 
 # `gpu-mode` — one command that hands the R9700 to exactly one thing:
 #
-#   gpu-mode llm     Strata (the primary model; nothing loads at boot)
+#   gpu-mode llm     the default LLM lane (Radiance here; nothing loads at boot)
 #   gpu-mode sd      the Flux-schnell sd-server (./sd-server.nix)
 #   gpu-mode game    stop everything, 32 GiB of VRAM free for gaming
 #   gpu-mode         status: who holds the card right now
@@ -42,6 +50,7 @@
       # them — hardcoding "strata strata-second" here is how a third model
       # would silently survive 'gpu-mode sd|game' and re-grab the card.
       export GPU_MODE_LLM_UNITS="${lib.concatStringsSep " " config.ai.strataEngineUnits}"
+      export GPU_MODE_DEFAULT_UNIT="${defaultUnit}"
       exec ${pkgs.bash}/bin/bash ${./gpu-mode.sh} "$@"
     '')
   ];

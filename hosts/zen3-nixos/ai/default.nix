@@ -200,6 +200,15 @@
       description = "the model Strata serves as the PRIMARY (boot/wake) engine: an iq3s / ud-iq4-xs[-v31] / coder-iq1m Flash-Next pack, a qwen36 lane, qwen38-looped (the looped-adapter Flash-Next) or qwen4-35b-a3b";
     };
 
+    # The idle-card default for `gpu-mode llm` and the virtual model
+    # `r9700-current`. Null keeps the Strata primary; a value must name an
+    # entry in ai.swapEngines, which lets a non-Strata engine be the default.
+    defaultSwapEngine = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "id of the default non-Strata swap engine; null = ai.strataModel";
+    };
+
     # Every Strata engine unit, primary first, set by ./strata.nix from the
     # same list that generates the units. Read by ./gpu-mode.nix, which bakes
     # it into the `gpu-mode` command so a lease switch stops EVERY model
@@ -287,17 +296,17 @@
     # verified live, so "ud-iq4-xs" below is a schema entry only - switching
     # back to it means re-running scripts/fetch-strata-udiq4xs.sh + repack.
     #
-    # PRIMARY means three things at once: what `gpu-mode llm` starts, what a
-    # reboot serves, and what the virtual model `r9700-current` loads when the
-    # card is idle (see ./strata-swap.py). Since 2026-12-21 that is the LOOPED
-    # Flash-Next lane (docs/looped-flash-next.md): the same v31 weights with
-    # the recurrent-depth adapter, chosen because the fleet's agentic traffic
-    # is long-think traffic and the adapter's paired eval wins there
-    # (LiveCodeBench v6 +8 pp, thinking tokens -33.5 %) at ~30 % slower
-    # per-token decode. Every other selectable model is still individually
-    # selectable by name on :8080 - the primary is only the lane the box
-    # defaults to, not the only one it can run.
+    # Strata's own primary/fallback lane. It remains selectable by name on
+    # :8080, but the idle-card default is separately selected by
+    # ai.defaultSwapEngine below (Radiance since 2026-12-25). The looped lane
+    # stays here as the Strata primary because its recurrent-depth adapter is
+    # useful for long-think agentic work (docs/looped-flash-next.md).
     ai.strataModel = "qwen38-looped";
+
+    # Radiance is the idle-card default: `gpu-mode llm`, a cold
+    # `r9700-current` request, and OpenCode's default all select it. The
+    # looped Flash-Next lane remains the Strata primary/fallback.
+    ai.defaultSwapEngine = "mistral-5-nano";
 
     environment.systemPackages = with pkgs; [
       rocmPackages.rocminfo

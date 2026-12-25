@@ -340,13 +340,13 @@ The serving engine is **Strata** (a separate stack from llama.cpp), on **v0.2.23
 
 Full details (0.1.43/0.1.44/0.2.12 answer-changing defaults, the #879 audit, the fp16-overflow clamps, the hang-watchdog class, the 0.2.17 port notes, the swap shim contract): **`docs/strata.md`**.
 
-## Looped Flash-Next lane (`qwen38-looped` — the PRIMARY :8080 lane since 2026-12-21, selectable by name since 2026-12-03)
+## Looped Flash-Next lane (`qwen38-looped` — the Strata primary/fallback, selectable by name since 2026-12-03)
 
 A third way to run **the same v31 pack**: the recurrent-depth adapter from `alesha-pro/Looped-Qwen3.8-Flash-Next` (268 MB, MIT — loops core layers 16–31 T times, T=2 → 64 effective layer applications, base weights 100 % frozen) on the `alesha-pro/Strata` fork `feat/looped-qwen4exp@d16b9bb` (bumped 2026-12-13 from `aebf1cf` for the two loop-path correctness fixes: **GDN value-head LoRAs uploaded in the GGUF's tiled order** — the HF order misrouted 46 of 48 value heads in every looped GDN layer — and **`ssm_conv_channels` as the prefill `kGdnQkv` LoRA stride**, which a shadowed local `C` had been feeding `cublasSgemm` wrong, silently skipping the GDN qkv LoRA delta on the prompt path) — engine **0.1.70, the same one the main lane runs** (the fork base is still upstream main in our v0.2.23 era; upstream PR **#7673 merged 2026-12-04 into v0.2.26**, so the fold-back is open, but the two 12-07 fixes are not upstream yet — keep the fork until they back-merge).
 
-- **Since 2026-12-21 this is the PRIMARY lane** (`ai.strataModel = "qwen38-looped"`): `strata.service` runs it, `gpu-mode llm` and a reboot load it, and the virtual model `r9700-current` wakes it when the card is idle. The stock unit is now `strata-ud-iq4-xs-v31`. Revert = one line in `hosts/zen3-nixos/ai/default.nix`.
+- **Strata primary/fallback since 2026-12-21** (`ai.strataModel = "qwen38-looped"`): `strata.service` runs it and it remains selectable by name. Since 2026-12-25 the idle-card default is Radiance `mistral-5-nano` (`ai.defaultSwapEngine`), so `gpu-mode llm` and a cold `r9700-current` request load Radiance instead. The stock unit is `strata-ud-iq4-xs-v31`.
 - **Switch by name on :8080**: `qwen3.8-flash-next-unsloth-ud-iq4-xs-v31-looped` ↔ `qwen3.8-flash-next-unsloth-ud-iq4-xs-v31`. **T is fixed at startup per unit** — the fork lacks #7673's per-request `loop_passes` override, and name-blind traffic (Recallium, whose shim forces thinking OFF) follows the live engine, so whatever is resident gets the name-blind traffic.
-- **The trade** (authors' paired eval): thinking tokens −33.5 %, LiveCodeBench v6 +8 pp at T=2, total wall-clock ~flat; **per-token decode −~30 %** and **−4.2 pp on non-thinking direct** at T=2. Chosen as the default for long-think agentic work; the −4.2 pp is the cost Recallium's thinking-off traffic now pays. **Measured here: 48.4 tok/s decode at T=2** (stock lane 62–68) — matches the Strix Halo report, swap ~35 s either way.
+- **The trade** (authors' paired eval): thinking tokens −33.5 %, LiveCodeBench v6 +8 pp at T=2, total wall-clock ~flat; **per-token decode −~30 %** and **−4.2 pp on non-thinking direct** at T=2. Kept as the Strata fallback for long-think agentic work; the −4.2 pp is the cost Recallium's thinking-off traffic can pay when this lane is live. **Measured here: 48.4 tok/s decode at T=2** (stock lane 62–68) — matches the Strix Halo report, swap ~35 s either way.
 - `--loop-cd-omega` stays 0 (upstream uses 0.15 only for T=3). **The fork REFUSES `--batch` with `--loop-adapter`** — the entry's `noBatch` pins its batch config to parallel=1 so `strata-batch on` cannot crash-loop it. DFlash2 drafts normally at T=2 (88–91 % acceptance per fork + the Strix Halo run).
 - **Adapters live on `/models-nvme`** (on the fast WD_BLACK root, with the rest of the models): `scripts/fetch-looped-flash-next.sh`, HF commits + sha256 pinned — sliderforthewin's **merged** ckpt live (measured faster than the original), alesha-pro's original beside it for adapter A/B.
 
@@ -444,7 +444,7 @@ our measurements: **`docs/qwen4-35b.md`**.
 Mistral 5 Nano (2026-12-17, 95B total / 6.7B active, 512 MXFP4 routed experts top-10, GDP
 linear + DSA sparse attention with ONE 256-dim KV head, 1M context, Pixtral vision) runs on
 zen3-nixos as a `kind = "radiance"` strata-swap lane. **Radiance**
-(codeberg.org/StillDeadcode/radiance, `docker.io/stilldeadcode/radiance:2.12.0`) is an
+(codeberg.org/StillDeadcode/radiance, `docker.io/stilldeadcode/radiance:2.13.0`) is an
 AMD-native engine — AQL kernel dispatch, IQ*R trellis quant, native FP8 KV, DFlash2 drafting.
 Measured here 2026-12-22 (`scripts/bench-radiance.sh` vs `scripts/bench-llama-lane.sh`, same
 prompts): **141.4 tok/s decode / 7,088 tok/s prefill** vs the llama.cpp HIP lane's 17.6 /
@@ -461,6 +461,7 @@ prompts): **141.4 tok/s decode / 7,088 tok/s prefill** vs the llama.cpp HIP lane
   swappable), `reasoning-effort-map` (the v15 template only knows low/high/max; `medium` is a
   400 without it).
 - **Not power-bound:** raising the card cap 240 W → 300 W changed decode by 0.2 %.
+- **Default since 2026-12-25:** `ai.defaultSwapEngine = "mistral-5-nano"` makes this the idle-card default for `gpu-mode llm` and a cold `r9700-current` request. The looped Flash-Next lane remains the Strata primary/fallback; OpenCode's local catalog default is also `mistral-5-nano`.
 - **Dashboard plumbed in:** `https://radiance.ai.chrisdell.info/` (the engine's own SPA: live
   VRAM, throughput, draft acceptance, queue depth; allow-listed, `deny all`) and the API prefix
   `http://192.168.49.50/radiance-nano/`. `/metrics` is Prometheus-shaped (vLLM names) for

@@ -75,6 +75,14 @@ is about 4.7M tokens, or roughly 18 maximum-length Nano conversations at 7.19 Ki
 `kv-resident` is deliberately not set: upstream's capability gate names qwen4exp/glm5next, not
 mistrallarge5, and the live engine reported `kv_streaming:false`.
 
+## Default lane (2026-12-25)
+
+`ai.defaultSwapEngine = "mistral-5-nano"` makes Radiance the idle-card default. `gpu-mode llm`
+starts `radiance-nano` (and stops the other LLM units), while a cold `r9700-current` request wakes
+the same model. The swap table also advertises `mistral-5-nano` as its default. OpenCode's local
+catalog default is `mistral-5-nano`; the looped Flash-Next lane remains the Strata primary/fallback
+and is still selectable by name.
+
 The pack is the maintainer's **single-card TP1 build**: IQ2R-XL calibrated routed experts
 (23 of the 28 routed layers at u2), IQ8R dense trunk, bundled DFlash2 drafter, full BF16
 Pixtral vision tower. Upstream KLD against the untouched native checkpoint: **0.0494**

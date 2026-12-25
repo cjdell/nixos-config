@@ -1651,13 +1651,14 @@ almost entirely fixed cost.
   the other model's in-flight streams (journal line `SWAP <id> -> <id>`);
   name-blind traffic follows whichever model is live — llama-swap-era
   semantics, back with a Nix-built table (`swapConfig`) over the selectable
-  models. `gpu-mode llm` restores the **primary** and stops every running
-  partner first (warning + prompt if a turn is in flight);
-  `gpu-mode sd|game` stop ALL LLM units — the list is
+  models. `gpu-mode llm` restores the **default** and stops every other running
+  LLM unit first (warning + prompt if a turn is in flight). The default is
+  `ai.defaultSwapEngine` when set (currently `mistral-5-nano`), otherwise the
+  Strata primary; `gpu-mode sd|game` stop ALL LLM units — the list is
   `config.ai.strataEngineUnits` (primary first), baked into the command by
   `gpu-mode.nix` as `GPU_MODE_LLM_UNITS`, so a new selectable model needs no
-  gpu-mode edit; a reboot always comes back on
-  `ai.strataModel` (only `strata.service` has wantedBy). `strata-batch` still
+  gpu-mode edit. The Strata primary remains `ai.strataModel`; the idle-card
+  default is independent of it. `strata-batch` still
   means flash-next-batching; on the ownPath partner the batch2 config is
   `parallel = 1`, a documented no-op.
 - **A virtual model: `r9700-current` (2026-12-21).** The swap table gained a
@@ -1666,8 +1667,8 @@ almost entirely fixed cost.
   resident** and is never considered for a swap, because an agent that does not
   care which competent model it gets should not pay a 30-90 s reload for one.
   If nothing is resident it *does* load something — the alias's `wake` entry
-  (default: the table's first entry, i.e. `config.ai.strataModel`, currently
-  `qwen38-looped`) — and that is the only case in which the shim starts an
+  (default: the table's first entry, currently `mistral-5-nano` through
+  `ai.defaultSwapEngine`) — and that is the only case in which the shim starts an
   engine from cold. It is gated on the lease marker `gpu-mode.sh` writes,
   `/var/lib/gpu-mode/lease` (`llm|sd|game`, written before the units move; the
   directory is a tmpfiles rule in `gpu-mode.nix`): under `sd` or `game` the

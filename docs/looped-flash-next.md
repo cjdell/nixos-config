@@ -33,9 +33,11 @@ reasoning" — the model refines the hidden state instead of emitting a
   wall-clock only ~+4–5 % on long-think tasks, −4.3 pp direct. That is the
   whole deal — win conditional on long-think-heavy traffic, which is exactly
   what the opencode agents on this box generate. As of 2026-12-21 that is why
-  it is the **PRIMARY** lane (`ai.strataModel = "qwen38-looped"`), not just a
-  swappable comparison lane: boot, `gpu-mode llm` and the virtual model
-  `r9700-current` all load it, and the stock v31 unit is now a partner.
+  it remains the **Strata primary/fallback** lane (`ai.strataModel =
+  "qwen38-looped"`). Since 2026-12-25 the idle-card default is Radiance
+  `mistral-5-nano` (`ai.defaultSwapEngine`), so `gpu-mode llm` and a cold
+  `r9700-current` request load Radiance instead; this lane is still selectable
+  by name, and the stock v31 unit remains a partner.
 
 ## What runs here
 
@@ -110,10 +112,11 @@ curl -s 192.168.49.50/v1/chat/completions -d '{"model":"qwen3.8-flash-next-unslo
 curl -s 192.168.49.50/v1/chat/completions -d '{"model":"qwen3.8-flash-next-unsloth-ud-iq4-xs-v31", ...}'
 ```
 
-Name-blind traffic follows whatever is live — which is why the STOCK unit
-stays the primary and why Recallium (whose shim forces `enable_thinking=false`
-— precisely the traffic the −4.2 pp regression would hit) must not be left on
-the looped lane. Adapters A/B: point `--loop-adapter` at
+Name-blind traffic follows whatever is live. The STOCK unit stays the Strata
+primary/fallback, while Radiance is the idle-card default; Recallium (whose
+shim forces `enable_thinking=false` — precisely the traffic the −4.2 pp
+regression would hit) should therefore be checked against the live lane rather
+than assumed to stay on looped. Adapters A/B: point `--loop-adapter` at
 `../alesha-pro/ckpt_final.safetensors` and restart the unit.
 
 Unit-level facts: `strata-qwen38-looped.service`, loopback :8100,

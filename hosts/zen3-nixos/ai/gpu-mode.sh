@@ -35,20 +35,22 @@ LEASE=/var/lib/gpu-mode/lease
 # table is stopped on a lease switch without touching this script; the
 # fallback covers running the script bare.
 read -r -a LLM_UNITS <<< "${GPU_MODE_LLM_UNITS:-strata}"
+# The idle-card default can be a non-Strata swap engine (currently Radiance).
+DEFAULT_UNIT=${GPU_MODE_DEFAULT_UNIT:-strata}
 
 usage() {
   cat <<'EOF'
 gpu-mode — give the R9700 to exactly one thing at a time
 
   gpu-mode            who holds the card right now (default)
-  gpu-mode llm        Strata (the primary model: Pi sessions, Recallium,
-                      strata.ai / llm.ai / 192.168.49.50 endpoints). Starts the
-                      PRIMARY model (config.ai.strataModel); every other
-                      selectable model in the strata-swap table (the Coder
-                      IQ1_M, Qwen3.6-35B-A3B, Inkling-2-Mini) is picked
-                      per-request through :8080 — a request naming it swaps
-                      the engines (./strata-swap.py), costing a multi-minute
-                      model load, and 'gpu-mode llm' puts the primary back.
+  gpu-mode llm        the default LLM lane (Pi sessions, Recallium,
+                      strata.ai / llm.ai / 192.168.49.50 endpoints). Starts
+                      the DEFAULT model (ai.defaultSwapEngine, or the Strata
+                      primary when that option is null); every other selectable
+                      model in the strata-swap table is picked per-request through
+                      :8080 — a request naming it swaps the engines
+                      (./strata-swap.py), costing a multi-minute model load, and
+                      'gpu-mode llm' puts the default back.
   gpu-mode sd         FLUX.1-schnell on stable-diffusion.cpp (./sd-server.nix)
                       web UI http://192.168.49.50/sd/  (https://sd.ai.chrisdell.info)
   gpu-mode game       free the GPU for gaming  (aliases: free, off)
@@ -65,7 +67,7 @@ that load is multi-minute (~60 GiB of RAM; the box is sluggish while it runs).
 18 GB of flux weights takes a minute or two (fast once the page cache is warm).
 
 Nothing loads at boot (no engine has wantedBy) — the first request pays
-the model load, or 'gpu-mode llm' starts the primary explicitly.
+the model load, or 'gpu-mode llm' starts the default explicitly.
 EOF
 }
 
@@ -156,7 +158,7 @@ mode_status() {
     md=$(json_field model)
     echo "  llm       : active via strata-swap (:8080) — model: ${md:-not answering}"
     echo "             loaded: ${ld:-?}, in flight: ${fl:-?}"
-    echo "             units : ${states}(swap on request; gpu-mode llm = primary)"
+    echo "             units : ${states}(swap on request; gpu-mode llm = default)"
   else
     echo "  llm       : $states"
   fi
@@ -175,21 +177,22 @@ mode_status() {
 mode_llm() {
   local was u waited=0
   set_lease llm
-  was=$(systemctl is-active strata 2>/dev/null) || true
-  # The llm lease is one engine, and strata-swap holds the choice: if a
-  # partner model is live, "llm" means the PRIMARY back, so stop whichever
-  # partners are running (like any other mode switch — an in-flight partner
-  # generation is interrupted, warning first).
-  for u in "${LLM_UNITS[@]:1}"; do
+  was=$(systemctl is-active "$DEFAULT_UNIT" 2>/dev/null) || true
+  # The llm lease is one engine, and strata-swap holds the choice: if another
+  # model is live, "llm" means the DEFAULT back, so stop every other LLM unit
+  # (like any other mode switch — an in-flight generation is interrupted,
+  # warning first).
+  for u in "${LLM_UNITS[@]}"; do
+    [ "$u" = "$DEFAULT_UNIT" ] && continue
     if is_on "$u"; then
       warn_llm_inflight
-      echo "handing the LLM lease back to the primary model (stopping $u)..."
+      echo "handing the LLM lease back to the default model (stopping $u)..."
       $SUDO systemctl stop "$u"
     fi
   done
-  echo "handing the R9700 to Strata (stopping sd-server)..."
+  echo "handing the R9700 to the default LLM lane ($DEFAULT_UNIT; stopping sd-server)..."
   $SUDO systemctl stop sd-server
-  $SUDO systemctl start strata
+  $SUDO systemctl start "$DEFAULT_UNIT"
   # A serve layer that is already active with an UNLOADED engine (SD evicted
   # it) starts the model only on the next request: send a 1-token warm-up so
   # 'gpu-mode llm' really means "ready when this command returns".
@@ -200,26 +203,26 @@ mode_llm() {
   echo "waiting for the model (multi-minute: ~60 GiB RAM + expert-cache fill)..."
   while :; do
     if strata_loaded; then
-      echo "Strata ready — the LLM endpoints live again (:8080, /v1/chat/completions)."
+      echo "Default LLM lane ready — the endpoints live again (:8080, /v1/chat/completions)."
       return 0
     fi
-    if ! is_on strata; then
-      # The shim may have swapped the primary out seconds after starting it:
+    if ! is_on "$DEFAULT_UNIT"; then
+      # The shim may have swapped the default out seconds after starting it:
       # a request naming another model is a legitimate swap, and 'gpu-mode llm'
       # losing that race is not a failure — the card is still on the LLM lease,
       # only the resident model moved. Report it instead of crying.
       for u in "${LLM_UNITS[@]}"; do
         if is_on "$u" && strata_loaded; then
-          echo "a request naming another model swapped the primary out: $u is live ($(json_field model)) — the LLM lease holds, :8080 answers."
+          echo "a request naming another model swapped the default out: $u is live ($(json_field model)) — the LLM lease holds, :8080 answers."
           return 0
         fi
       done
-      echo "ERROR: strata.service is not active — journalctl -u strata" >&2
+      echo "ERROR: $DEFAULT_UNIT.service is not active — journalctl -u $DEFAULT_UNIT" >&2
       return 1
     fi
     [ $((waited % 30)) -eq 0 ] && echo "  ${waited}s ... loaded: $(json_field loaded)"
     if [ "$waited" -ge 900 ]; then
-      echo "still loading after 15 min — watch: journalctl -fu strata, /var/lib/strata/strata.log"
+      echo "still loading after 15 min — watch: journalctl -fu $DEFAULT_UNIT"
       return 0
     fi
     sleep 5

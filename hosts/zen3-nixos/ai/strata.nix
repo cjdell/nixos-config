@@ -706,6 +706,17 @@ let
   model = config.ai.strataModel;
   m = models.${model};
 
+  # An external swap engine can be the idle-card default even though it is not
+  # a Strata models-map entry. Keep the Strata primary as the fallback and put
+  # the selected external entry first in the shim table, so its BOOT/default
+  # and the alias wake target agree.
+  defaultSwapEngine =
+    if config.ai.defaultSwapEngine == null then
+      null
+    else
+      lib.findFirst (e: e.id == config.ai.defaultSwapEngine) null config.ai.swapEngines;
+  defaultModel = if defaultSwapEngine == null then m.modelName else defaultSwapEngine.id;
+
   # The Flash-Next pack pipeline vs the own-path engine (see the models map):
   # ownPath entries carry their complete `args`, `mmproj`, `context` and
   # `preconditions`; the shared run line below is Flash-Next-only.
@@ -723,12 +734,13 @@ let
   # A models-map entry joins the table when it says `selectable = true` (the
   # old ones whose GGUFs were deleted are deliberately not marked: ConditionPathExists
   # would only turn a request naming them into a confusing swap failure). The
-  # primary is always the table's first entry — MODELS[0] is the shim's own
-  # boot/default convention — so `ai.strataModel` alone still decides what a
-  # reboot serves. Nothing starts at boot (no wantedBy on any engine) and the
-  # shim only ever SWAPS between table entries while one is already live — it
-  # never starts an engine onto the off-lease card (./gpu-mode.nix owns that
-  # lease). The first request pays the model load.
+  # primary is the table's first entry unless ai.defaultSwapEngine selects an
+  # external entry; that entry is first so MODELS[0] is the shim's own
+  # boot/default convention and the alias wake target agree. Nothing starts at
+  # boot (no wantedBy on any engine) and the shim only ever SWAPS between table
+  # entries while one is already live — it never starts an engine onto the
+  # off-lease card (./gpu-mode.nix owns that lease). The first request pays the
+  # model load.
   # A request whose `model` names none of them (absent included) goes to the
   # live engine untouched, which is how Recallium's name-blind calls keep
   # working. The partners keep their table positions by attr-name sort order,
@@ -1438,9 +1450,10 @@ let
   # The shim's routing table (read at its ExecStart via SWAP_CONFIG): the ids
   # clients put in `"model"` are exactly the configs' model_name values, which
   # serve's own /v1/models echoes - so what the shim advertises, the engines
-  # confirm. Primary first: MODELS[0] is the shim's own boot/default entry.
-  # Appended last: the non-Strata engines from ai.swapEngines (./inkling.nix) —
-  # same routing, but `kind` tells the shim to speak llama-server's readiness
+  # confirm. The default entry is first: MODELS[0] is the shim's own
+  # boot/default entry. The remaining non-Strata engines from ai.swapEngines
+  # (./inkling.nix) — same routing, but `kind` tells the shim to speak
+  # llama-server's readiness
   # dialect (/slots) instead of /v1/status. Their ports come from their own
   # modules, so the whole list is asserted distinct: a partner's auto-assigned
   # 8092+N port must never silently collide with a hand-picked swapEngines port
@@ -1451,18 +1464,27 @@ let
   # do not care which competent model they get (subagents, title generators,
   # classification passes, the supervisor's judge calls) can ask for
   # `r9700-current` and never pay a reload: the shim answers with whatever is
-  # already resident. If nothing is resident it loads `wake` — the primary, the
-  # same lane `gpu-mode llm` and a reboot load — and only when gpu-mode's lease
-  # file says the card is on the llm lease, so a background agent can never
+  # already resident. If nothing is resident it loads `wake` — the default,
+  # the same lane `gpu-mode llm` selects — and only when gpu-mode's lease file
+  # says the card is on the llm lease, so a background agent can never
   # take VRAM away from Flux or a game. Full contract: the header of
   # ./strata-swap.py. Another virtual name is one more entry here.
   swapAliases = [
     {
       id = "r9700-current";
-      wake = m.modelName;
-      description = "whatever model is resident on the R9700: never swaps; loads the primary lane if nothing is up";
+      wake = defaultModel;
+      description = "whatever model is resident on the R9700: never swaps; loads the default lane if nothing is up";
     }
   ];
+
+  swapEngineConfig = e: {
+    id = e.id;
+    unit = e.unit;
+    port = e.port;
+    vram_min_mib = e.vramMinMiB;
+    kind = e.kind;
+    max_ctx = e.maxCtx;
+  };
 
   swapConfig =
     let
@@ -1479,7 +1501,15 @@ let
       # A virtual name must not shadow a real engine: the shim routes by id, so
       # an alias spelled like a lane would be ambiguous.
       ++ (map (a: a.id) swapAliases);
+      defaultEntries =
+        if defaultSwapEngine == null then [ ] else [ (swapEngineConfig defaultSwapEngine) ];
+      otherSwapEngines =
+        if config.ai.defaultSwapEngine == null then
+          config.ai.swapEngines
+        else
+          lib.filter (e: e.id != config.ai.defaultSwapEngine) config.ai.swapEngines;
     in
+    assert (config.ai.defaultSwapEngine == null || defaultSwapEngine != null);
     assert (lib.all (p: lib.count (q: q == p) allPorts == 1) allPorts);
     # ... and every `model` a client can put in a request resolves to exactly
     # one unit. Two entries over the same GGUF (the fp8/fp4 pair) make this
@@ -1488,30 +1518,25 @@ let
     assert (lib.all (i: lib.count (j: j == i) allIds == 1) allIds);
     pkgs.writeText "strata-swap.json" (
       builtins.toJSON {
-        models = [
-          {
-            id = m.modelName;
-            unit = "strata";
-            port = primaryPort;
-            vram_min_mib = vramMinFor m;
-            max_ctx = m.context or 0;
-          }
-        ]
-        ++ map (p: {
-          id = p.mm.modelName;
-          unit = p.unit;
-          port = p.port;
-          vram_min_mib = vramMinFor p.mm;
-          max_ctx = p.mm.context or 0;
-        }) partnerConfigs
-        ++ map (e: {
-          id = e.id;
-          unit = e.unit;
-          port = e.port;
-          vram_min_mib = e.vramMinMiB;
-          kind = e.kind;
-          max_ctx = e.maxCtx;
-        }) config.ai.swapEngines;
+        models =
+          defaultEntries
+          ++ [
+            {
+              id = m.modelName;
+              unit = "strata";
+              port = primaryPort;
+              vram_min_mib = vramMinFor m;
+              max_ctx = m.context or 0;
+            }
+          ]
+          ++ map (p: {
+            id = p.mm.modelName;
+            unit = p.unit;
+            port = p.port;
+            vram_min_mib = vramMinFor p.mm;
+            max_ctx = p.mm.context or 0;
+          }) partnerConfigs
+          ++ map swapEngineConfig otherSwapEngines;
         aliases = swapAliases;
       }
     );
