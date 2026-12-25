@@ -18,8 +18,9 @@ AMD-native engine: raw AQL kernel dispatch instead of HIP graphs, its own quant 
 (IQ*R trellis, FWHT128 rotation), native FP8 KV for the `mistrallarge5` architecture, and
 DFlash2 block drafting. `mistrallarge5` support landed in **v2.11.0** (2026-12-19);
 **v2.12.0** (2026-12-21) added DFlash2 drafting and `expert-split: width`. Radiance is
-delivered as a container image (`docker.io/stilldeadcode/radiance:2.12.0`, 1.44 GiB),
-which the unit pulls into root's podman store on first start.
+delivered as a container image (`docker.io/stilldeadcode/radiance:2.13.0`),
+which the unit pulls into root's podman store on first start. **v2.13.0** (2026-12-23)
+added scheduler/prefix-cache fixes and the Mistral DFlash2 support used by this lane.
 
 Measured **on this card** on 2026-12-22 with `scripts/bench-radiance.sh` (greedy,
 temperature 0, one stream, cold prefix cache; the engine's own `timings` block, which is
@@ -40,7 +41,8 @@ Radiance's load takes 9.3 s (34.3 GiB read from NVMe at 4.9 GB/s) and it settles
 ## The config, and the four load-bearing knobs
 
 `radiance-nano.nix` writes the YAML the container reads (`/etc/radiance/radiance.yaml`);
-every value below was tested here, not taken from upstream's example.
+the performance values below were tested here; the host-parking values are sized from the live
+memory ledger.
 
 1. **`placement: expert_tiered` + `host-pool-mib: 8192`, not `all_vram`.** At `all_vram`
    the weights take 28.68 GiB and the KV pool is capped at 1.21 GiB = 148,560 tokens, so a
@@ -60,6 +62,18 @@ every value below was tested here, not taken from upstream's example.
 4. **The 240 W power cap is not the limit.** Raising it to the card's 300 W default moved
    decode from 141.4 to 141.6 tok/s. Decode is bound by the expert plane sitting in VRAM,
    not by clocks — do not "fix performance" by touching `power1_cap`.
+
+## Host parking (2026-12-25)
+
+The lane now admits **4 sequences** instead of 2 and parks finished conversations in host RAM:
+`prefix-cache-mib: 32768` (32 GiB), `prefix-cache-ttl: 0` (retain until memory is wanted), and
+`checkpoint-slots: 48`. The 3.78 GiB VRAM KV pool still backs two full 262,144-token sessions;
+the host tier is what lets additional finished conversations resume without recomputing their
+attention blocks. Linear-state snapshots live in the checkpoint store, not in `prefix-cache-mib`.
+On this pack a slot is 31,653,888 bytes (~30.2 MiB), so 48 slots are ~1.45 GiB. The 32 GiB tier
+is about 4.7M tokens, or roughly 18 maximum-length Nano conversations at 7.19 KiB/token.
+`kv-resident` is deliberately not set: upstream's capability gate names qwen4exp/glm5next, not
+mistrallarge5, and the live engine reported `kv_streaming:false`.
 
 The pack is the maintainer's **single-card TP1 build**: IQ2R-XL calibrated routed experts
 (23 of the 28 routed layers at u2), IQ8R dense trunk, bundled DFlash2 drafter, full BF16
@@ -118,7 +132,7 @@ or `game` lease the unit is stopped, so the UI is down by design.
 
 - **Rootful vs rootless podman.** The systemd unit runs as root, so the image lives in
   root's container store. An ad-hoc `podman run` as `cjdell` uses the user store and needs
-  the fully-qualified `docker.io/stilldeadcode/radiance:2.12.0` name (this fleet defines no
+  the fully-qualified `docker.io/stilldeadcode/radiance:2.13.0` name (this fleet defines no
   unqualified-search registries).
 - **`LimitMEMLOCK=infinity` is required.** Without it Radiance warns *"the pinned range …
   could not be locked against swap (RLIMIT_MEMLOCK is 8.00 MiB)"* and the host expert pool

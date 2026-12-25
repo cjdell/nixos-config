@@ -5,7 +5,11 @@
 # AMD-native runtime — raw AQL kernel dispatch instead of HIP graphs, its own
 # quant format (IQ*R trellis), native FP8 KV for `mistrallarge5`, and DFlash2
 # block drafting. v2.11.0 (2026-12-19) added the `mistrallarge5` architecture,
-# v2.12.0 (2026-12-21) added DFlash2 drafting and `expert-split: width` for it.
+# v2.12.0 (2026-12-21) added DFlash2 drafting and `expert-split: width` for it;
+# v2.13.0 (2026-12-23) is the image used here. The host prefix tier is explicit:
+# four live sequences, a 32 GiB parked-conversation cache, and 48 checkpoint
+# slots (30.2 MiB each on this model). Upstream's `kv-resident` streaming is not
+# used: its capability gate names qwen4exp/glm5next, not mistrallarge5.
 # Measured on THIS card (2026-12-22, scripts/bench-radiance.sh, greedy, one
 # stream, cold prefix cache):
 #   decode   141.4 tok/s  (90.0 tok/s with speculation off -> DFlash2 = +57 %)
@@ -65,7 +69,7 @@
 }:
 let
   port = 8104; # roster: 8091 strata .. 8098 deepseek, 8100 looped, 8101 q4, 8102 vk, 8103 llama-nano, 8104 here
-  image = "docker.io/stilldeadcode/radiance:2.12.0";
+  image = "docker.io/stilldeadcode/radiance:2.13.0";
   modelDir = "/models-nvme/Mistral-5-Nano-Radiance";
   pack = "nemochonk-nano-iq2r-xl-df2.rad";
   maxCtx = 262144;
@@ -99,9 +103,17 @@ let
           num-speculative-tokens: 3
           draft-window: fixed
           max-model-len: ${toString maxCtx}
-          max-num-seqs: 2
+          # Four live sequences; finished conversations are parked in the host
+          # prefix tier below, so resuming one does not require a full prefill.
+          max-num-seqs: 4
           max-num-batched-tokens: 2048
-          checkpoint-slots: 32
+          # 48 x 30.2 MiB = 1.45 GiB on this model. The store is shared by
+          # running and parked conversations; do not set it to 0.
+          checkpoint-slots: 48
+          # Host RAM for evicted attention blocks. TTL 0 keeps a conversation
+          # until the memory is wanted; a full tier drops its LRU entries.
+          prefix-cache-mib: 32768
+          prefix-cache-ttl: 0
           # Model-card sampling, identical for every reasoning effort.
           temp: 1.0
           top-p: 1.0
