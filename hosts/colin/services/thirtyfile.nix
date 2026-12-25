@@ -6,7 +6,7 @@
 # claim, while the built-in Kanidm admin account has no mail attribute.
 # nginx-sso supplies the login instead. Single-user mode disables accounts,
 # sharing, WebDAV and the Control panel.
-{ lib, ... }:
+{ ... }:
 
 let
   constants = import ../constants.nix;
@@ -17,14 +17,6 @@ let
   DATA_BASE = "/srv/thirtyfile";
   PRIVATE_SPACE = "/private";
 
-  # Colin has no shared PRIVILEGED_RANGES constant. Keep the private
-  # LAN/fleet/VPN ranges and the tailnet here; no public address is trusted.
-  TRUSTED_RANGES = [
-    "192.168.0.0/16"
-    "10.0.0.0/8"
-    "100.64.0.0/10"
-  ];
-  rangeGate = lib.concatMapStringsSep "\n" (range: "allow ${range};") TRUSTED_RANGES;
 in
 {
   virtualisation.oci-containers.containers.thirtyfile = {
@@ -34,8 +26,8 @@ in
     image = "ghcr.io/thirtyfile/thirtyfile:1.5.3";
     autoStart = true;
     ports = [
-      # Loopback only: the public vhost is protected by nginx-sso and the
-      # trusted-network gate below. Do not expose this port directly.
+      # Loopback only: the public vhost is protected by nginx-sso. Do not
+      # expose this port directly.
       "127.0.0.1:${toString THIRTYFILE_PORT}:8080"
     ];
     volumes = [
@@ -82,19 +74,14 @@ in
   services.nginx.virtualHosts."files.${constants.BASE_DOMAIN}" =
     (mkSSOVirtualHost {
       proxyPass = "http://127.0.0.1:${toString THIRTYFILE_PORT}";
-      # Single-user mode has no application accounts. In addition to SSO, restrict
-      # it to the same trusted home/LAN/Tailnet ranges used by the web terminal.
-      # catch403=false prevents a range-deny response from looping through login.
+      # Single-user mode has no application accounts; nginx-sso is the login
+      # boundary and the published port remains loopback-only.
       catch403 = false;
       # The shared helper's 300s proxy timeout also applies to /sso-auth. Raise
       # both directions to 1 hour for ThirtyFile's auth checks only.
       extraAuthLocationConfig = ''
         proxy_read_timeout 3600s;
         proxy_send_timeout 3600s;
-      '';
-      extraServerConfig = ''
-        ${rangeGate}
-        deny all;
       '';
       extraLocationConfig = ''
         # See the map in http.nix: sibling *.electronerds.com navigations are

@@ -1,10 +1,12 @@
 # Polyfin native Kanidm OIDC on Colin
 
-This is a first-run runbook, not a claim that Polyfin is already initialized.
-The Nix module in `hosts/colin/services/polyfin.nix` now proxies Polyfin
-directly behind the existing trusted-range gate; it no longer uses nginx-sso.
-The Kanidm `polyfin` client is declared in `hosts/colin/services/kanidm.nix`
-with the callback below and the existing sops `polyfin_oidc_client_secret`.
+This is a first-run runbook. The Nix module in
+`hosts/colin/services/polyfin.nix` proxies Polyfin directly; it does not use
+nginx-sso. The Kanidm `polyfin` client is declared in
+`hosts/colin/services/kanidm.nix` with the callback below and the existing sops
+`polyfin_oidc_client_secret`. The public vhost has no network-range gate:
+Polyfin's own provider-only login is the authentication boundary, and its
+published port remains loopback-only.
 
 ## Settings applied by the helper
 
@@ -20,40 +22,32 @@ exists, it uses the Polyfin admin API to set or verify:
 | Client secret | read only from the sops runtime file; never written to Nix config, the store, or logs |
 | Callback | `https://polyfin.electronerds.com/admin/api/provider/callback` (read-only in Polyfin, verified after saving) |
 | User claim | `preferred_username` |
-| Create accounts | `false` |
+| Create accounts | `true` for members of the dedicated `polyfin_users` group |
 | Administrator claim/value | `groups` / `admins@kanidm.electronerds.com` |
 | Other server name | `polyfin.electronerds.com` |
 | Known proxies | preserve existing entries and add `127.0.0.1` and `10.88.0.1` |
 
-Colin's Kanidm client is scoped to the existing `admins` group. The reference
-host's `providerCreateAccounts=true` also relies on a separate `polyfin_users`
-group, which Colin does not have. Do not enable universal account creation as
-a substitute for that authorization boundary. The helper therefore leaves it
-false. It also does **not** change a user's `providerOnly` flag: provider-only
-mode must follow a successful link, not precede it.
+Colin's Kanidm client is scoped to `polyfin_users`, whose exhaustive membership
+is the built-in `admin` service account. The separate `admins` group remains
+the administrator-role claim and is not an authorization scope for this client.
+Automatic account creation therefore cannot admit another Kanidm identity.
+The helper does **not** change a user's `providerOnly` flag: provider-only mode
+must follow a successful link, not precede it.
 
-## 1. Create the first administrator interactively
+## 1. Bootstrap the first administrator over loopback
 
-1. After the operator activates the configuration, create an SSH tunnel from
-   the operator's machine to Colin's loopback published port and open
-   `http://127.0.0.1:18088/admin/`:
+Perform this before removing the old public network gate. Use only
+`http://127.0.0.1:18088/admin/` (or an SSH tunnel to that address); do not open
+first-run setup through the public HTTPS name. Read the one-time setup code
+from `sudo podman logs polyfin` on Colin and create one administrator with a
+strong password. Do not create a second Polyfin account. Keep the browser
+session signed in; if two-step sign-in is required, finish it interactively.
+The settings helper refuses to bypass a pending two-step sign-in.
 
-   ```sh
-   ssh -N -L 18088:127.0.0.1:18088 colin
-   ```
-
-   Use the loopback URL for first-run setup. The public HTTPS name is not yet a
-   valid Polyfin Host/Origin pair until `publicAddress` and `serverNames` have
-   been configured; do not rewrite setup requests to hide that mismatch.
-2. Read the one-time setup code from `sudo podman logs polyfin` on Colin and
-   use it in Polyfin's setup page. Create one administrator with a strong
-   password. Do not create a second Polyfin account and do not assume that an
-   account named `admin` already exists.
-3. Keep the browser session signed in. If two-step sign-in is required, finish
-   it interactively; the helper refuses to bypass it.
-
-If setup is still required, stop here. The helper deliberately refuses to
-create an administrator or to invent provider state.
+The one-time bootstrap can instead use the loopback admin API directly, with
+the setup code and a random temporary password held only in a root-only file.
+It must finish the Kanidm link, enable provider-only mode, verify a fresh
+provider login, and remove that file before the public vhost is made open.
 
 ## 2. Apply the native provider settings
 
@@ -90,24 +84,22 @@ Polyfin receives the new value; activation does not implicitly reapply it.
 
 ## 3. Link and only then enforce provider-only mode
 
-1. Reload the admin app and sign in with the first administrator's password if
-   the existing browser session is no longer valid.
-2. Under **My account → Identity provider**, choose **Link with Kanidm** and
-   complete the Kanidm login. Link the account to the existing built-in Kanidm
-   `admin` service account, whose subject is
-   `00000000-0000-0000-0000-000000000000`; do not add
-   `provision.persons.admin` or create a replacement person.
-3. Confirm that the callback returns to Polyfin and that the account is linked.
-4. Only after that link, use the **Users** page to enable **Identity provider
-   only** for the first administrator. This is the point at which password
-   sign-in becomes refused. Do not claim this flag was set before linking.
-5. Test a fresh Kanidm login, not an existing Polyfin cookie. Verify the native
-   admin and web-player flows, the `preferred_username` and standard `groups`
-   claims, and that a password attempt is refused after provider-only mode.
+Link the first administrator to the existing built-in Kanidm `admin` service
+account, whose subject is `00000000-0000-0000-0000-000000000000`; do not add
+`provision.persons.admin` or create a replacement person. The browser flow is
+**My account → Identity provider → Link with Kanidm**, or the equivalent
+loopback admin API flow during bootstrap. Confirm that the callback returns
+to Polyfin and that the account is linked.
 
-If the built-in Kanidm service account cannot complete the interactive link,
-stop and report that requirement rather than creating a new Kanidm person or
-enabling automatic account creation.
+Only after that link, enable **Identity provider only** for the first
+administrator. This is the point at which password sign-in becomes refused;
+do not claim this flag was set before linking. Test a fresh Kanidm login, not
+an existing Polyfin cookie. Verify the native admin and web-player flows, the
+`preferred_username` and standard `groups` claims, and that a password attempt
+is refused after provider-only mode. With `polyfin_users` limited to `admin`,
+a fresh provider login reuses the sole account rather than creating another
+one; automatic creation is for a deliberately expanded group, not a second
+manual Polyfin provisioning step.
 
 ## Routing and network invariants
 
@@ -115,9 +107,9 @@ enabling automatic account creation.
   and restore use the SSH-tunneled loopback URL described above; the public
   name becomes usable after the helper saves `publicAddress` and `serverNames`.
   No route rewrites `Origin` or disables Polyfin's same-origin check.
-- The server-level `allow` ranges and final `deny all` remain unchanged. Native
-  Jellyfin API routes are proxied directly; they are not redirected to a
-  browser OIDC flow.
+- The old public `allow` ranges and final `deny all` are removed only after the
+  loopback bootstrap and provider-only verification. Native Jellyfin API routes
+  are proxied directly; they are not redirected to a browser OIDC flow.
 - Polyfin still joins Stremio's network namespace with
   `--network=container:stremio`. Stremio publishes Polyfin's loopback port and
   owns the single `wg1` tunnel. Do not add a Polyfin WireGuard configuration or

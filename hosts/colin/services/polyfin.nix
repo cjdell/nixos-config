@@ -18,13 +18,6 @@ let
   # index so update-containers cannot silently change the application.
   IMAGE = "ghcr.io/moodiness/polyfin@sha256:308ff5d7b9432c1b7c594b1b146a5b8c948198d0bce7a9749588954495f05827";
 
-  # Keep Colin's private LAN/fleet/VPN ranges and tailnet trusted.
-  TRUSTED_RANGES = [
-    "192.168.0.0/16"
-    "10.0.0.0/8"
-    "100.64.0.0/10"
-  ];
-  rangeGate = lib.concatMapStringsSep "\n" (range: "allow ${range};") TRUSTED_RANGES;
   webLoginProxy = {
     proxyPass = "http://127.0.0.1:${toString HOST_PORT}";
     recommendedProxySettings = false;
@@ -116,14 +109,12 @@ in
 
   # Polyfin has its own Jellyfin-compatible accounts and API. Do not use
   # nginx-sso here: native Jellyfin clients cannot complete a browser OIDC
-  # redirect. The trusted-range gate and Polyfin's own login are the boundary;
-  # the published port is loopback-only so it cannot bypass the gate.
+  # redirect. Polyfin's own login is the boundary; the published port remains
+  # loopback-only so it cannot bypass the public vhost.
   services.nginx.virtualHosts."polyfin.${constants.BASE_DOMAIN}" = {
     useACMEHost = constants.BASE_DOMAIN;
     forceSSL = true;
     extraConfig = ''
-      ${rangeGate}
-      deny all;
       client_max_body_size 100M;
       proxy_connect_timeout 300;
       proxy_send_timeout 360;
@@ -155,8 +146,8 @@ in
     };
   };
 
-  # Apply native Kanidm OIDC only after an administrator has been created and
-  # linked interactively. The client secret remains in the sops runtime file.
+  # Apply native Kanidm OIDC after the one-time first-admin bootstrap. The
+  # client secret remains in the sops runtime file.
   systemd.services.polyfin-oidc-configure = {
     description = "Apply Polyfin native Kanidm OIDC settings after first-admin setup";
     after = [ "podman-polyfin.service" ];

@@ -175,9 +175,11 @@ def main():
             "providerClientId": "polyfin",
             "providerAllowHttp": False,
             "providerUserClaim": "preferred_username",
-            # Colin's client is scoped to admins only. The reference host's
-            # universal-creation mode needs a separate polyfin_users group.
-            "providerCreateAccounts": False,
+            # The dedicated polyfin_users group contains only Kanidm's
+            # built-in admin. Provider-only accounts are created automatically
+            # for members of that group; no per-user Polyfin provisioning is
+            # needed.
+            "providerCreateAccounts": True,
             "providerAdminClaim": "groups",
             "providerAdminValue": ADMIN_GROUP,
         }
@@ -197,12 +199,6 @@ def main():
                 )
         if current.get("providerAllowHttp"):
             raise Refused("providerAllowHttp is already enabled; refusing to change it")
-        if current.get("providerCreateAccounts"):
-            raise Refused(
-                "providerCreateAccounts is already enabled; review the Kanidm "
-                "authorization group before changing it"
-            )
-
         # Polyfin's updateSettings copies these four non-pointer fields
         # directly from the request. Preserve the values returned by GET
         # instead of accidentally clearing them with an omitted/empty payload.
@@ -249,8 +245,8 @@ def main():
                 raise Refused("verification failed for knownProxies")
 
         print(
-            "Polyfin native OIDC settings verified. Account linking and "
-            "providerOnly remain interactive first-run steps."
+            "Polyfin native OIDC settings verified with automatic account "
+            "creation enabled for the admin-only polyfin_users group."
         )
     except Refused as error:
         print("polyfin-oidc: " + str(error), file=sys.stderr)

@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Reconcile Colin's Home Assistant Kanidm OIDC component and runtime secret.
 
-Usage: homeassistant-oidc.py ARCHIVE CONFIG_DIR SECRET_FILE UID GID
+Usage: homeassistant-oidc.py ARCHIVE RELEASE_ARCHIVE CONFIG_DIR SECRET_FILE UID GID
 
-ARCHIVE is the pinned hass-oidc-auth v1.4.0 source tarball. SECRET_FILE is a
-sops-rendered path, not a value. The helper never logs the secret and never
+ARCHIVE is the pinned hass-oidc-auth v1.4.0 source tarball; RELEASE_ARCHIVE is
+the matching release ZIP, which contains the built static/style.css omitted
+from the source tarball. SECRET_FILE is a sops-rendered path, not a value. The
+helper never logs the secret and never
 places it in an environment variable or a Nix store file. It preserves the
 existing HA configuration and integrations, changing only the managed OIDC
 include, the managed component directory, and the marked secret entry.
@@ -18,6 +20,7 @@ import re
 import shutil
 import tarfile
 import tempfile
+import zipfile
 
 ARCHIVE_PREFIX = "hass-oidc-auth-1.4.0/custom_components/auth_oidc/"
 COMPONENT_VERSION = "1.4.0"
@@ -125,6 +128,20 @@ def extract_component(archive, staging):
         raise ValueError("OIDC archive is not the pinned v1.4.0 component")
 
 
+def extract_built_static(archive, staging):
+    """Copy the release-built stylesheet into the source extraction."""
+    target = staging / "static/style.css"
+    with zipfile.ZipFile(archive) as bundle:
+        try:
+            member = bundle.getinfo("static/style.css")
+        except KeyError:
+            raise ValueError("release archive does not contain static/style.css") from None
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with bundle.open(member) as source, open(target, "wb") as output:
+            shutil.copyfileobj(source, output)
+    os.chmod(target, 0o644)
+
+
 def apply_provider_patch(staging):
     """Apply the narrow local-provider removal patch, or recognize it already applied."""
     init_path = staging / "__init__.py"
@@ -136,7 +153,7 @@ def apply_provider_patch(staging):
     init_path.write_text(source.replace(PROVIDER_PATCH_OLD, PROVIDER_PATCH_NEW, 1), encoding="utf-8")
 
 
-def install_component(archive, config_dir, uid, gid):
+def install_component(archive, release_archive, config_dir, uid, gid):
     """Install a complete staged component, retaining the old one until success."""
     custom_components = config_dir / "custom_components"
     custom_components.mkdir(parents=True, exist_ok=True)
@@ -151,6 +168,7 @@ def install_component(archive, config_dir, uid, gid):
         raise ValueError("an earlier OIDC backup needs manual inspection")
     try:
         extract_component(archive, staging)
+        extract_built_static(release_archive, staging)
         apply_provider_patch(staging)
         chown_tree(staging, uid, gid)
         if target.exists() or target.is_symlink():
@@ -219,6 +237,7 @@ def reconcile_secret(secret_file, config_dir, uid, gid):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
+    parser.add_argument("release_archive", type=Path)
     parser.add_argument("config_dir", type=Path)
     parser.add_argument("secret_file", type=Path)
     parser.add_argument("uid", type=int)
@@ -226,7 +245,9 @@ def main():
     args = parser.parse_args()
 
     args.config_dir.mkdir(parents=True, exist_ok=True)
-    install_component(args.archive, args.config_dir, args.uid, args.gid)
+    install_component(
+        args.archive, args.release_archive, args.config_dir, args.uid, args.gid
+    )
     reconcile_configuration(args.config_dir, args.uid, args.gid)
     reconcile_secret(args.secret_file, args.config_dir, args.uid, args.gid)
 

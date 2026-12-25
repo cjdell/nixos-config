@@ -34,6 +34,14 @@ in
         members = [ "admin" ];
         overwriteMembers = true;
       };
+      # Polyfin has a separate authorization boundary. Only the immutable
+      # built-in admin is a member, so automatic Polyfin account creation can
+      # never admit another Kanidm identity.
+      groups.polyfin_users = {
+        present = true;
+        members = [ "admin" ];
+        overwriteMembers = true;
+      };
       extraJsonFile = pkgs.writeText "kanidm-extra.json" "{}";
 
       # Native application clients. Colin intentionally has one Kanidm
@@ -85,12 +93,18 @@ in
         originLanding = "https://polyfin.${constants.BASE_DOMAIN}/";
         basicSecretFile = config.sops.secrets.polyfin_oidc_client_secret.path;
         preferShortUsername = true;
-        scopeMaps.admins = [
-          "email"
-          "openid"
-          "profile"
-          "groups"
-        ];
+        scopeMaps = {
+          # Retire the old broad authorization boundary. The dedicated group
+          # contains only the built-in admin, while the groups claim still
+          # carries admins@kanidm.electronerds.com for Polyfin's admin role.
+          "admins" = [ ];
+          "polyfin_users" = [
+            "email"
+            "openid"
+            "profile"
+            "groups"
+          ];
+        };
       };
 
       systems.oauth2.jellyfin = {

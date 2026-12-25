@@ -2,12 +2,16 @@
 
 let
   constants = import ../constants.nix;
-  # hass-oidc-auth v1.4.0 (tag fd43c1e11751d97e05fa6d78dbecef78fd3f4ff2).
-  # The archive is pinned by hash; the helper applies Colin's narrow
-  # local-provider enforcement patch after extracting it.
-  homeAssistantOidcArchive = pkgs.fetchurl {
+  # hass-oidc-auth v1.4.0. Keep the source archive for Colin's narrow
+  # local-provider enforcement patch, and the release ZIP for the built CSS
+  # (the source tarball intentionally omits static/style.css).
+  homeAssistantOidcSource = pkgs.fetchurl {
     url = "https://github.com/christiaangoossens/hass-oidc-auth/archive/refs/tags/v1.4.0.tar.gz";
     hash = "sha256-wOTWoRepUIhtY9HnI6AwxXzuBOvvlLvqxemKwRu+yco=";
+  };
+  homeAssistantOidcRelease = pkgs.fetchurl {
+    url = "https://github.com/christiaangoossens/hass-oidc-auth/releases/download/v1.4.0/hass-oidc-auth.zip";
+    hash = "sha256-sNJ7gSjMyb3Knwli/V+kTFx5DDT6bAGFG3OorEtDoPs=";
   };
 in
 {
@@ -35,6 +39,9 @@ in
         # Kanidm login; networking.nix closes non-loopback access to :8123.
         "--network=host"
         "--dns=127.0.0.1"
+        # The host's /etc/hosts entry is not inherited by this container.
+        # Kanidm listens on loopback, so use the same address here.
+        "--add-host=kanidm.${constants.BASE_DOMAIN}:127.0.0.1"
       ];
     };
   };
@@ -45,13 +52,15 @@ in
   # HA is not started without the intended OIDC configuration.
   systemd.services.podman-homeassistant = {
     restartTriggers = [
-      homeAssistantOidcArchive
+      homeAssistantOidcSource
+      homeAssistantOidcRelease
       ../utils/homeassistant-oidc.py
       config.sops.secrets.home_assistant_oidc_client_secret.path
     ];
     preStart = ''
       ${pkgs.python3}/bin/python3 ${../utils/homeassistant-oidc.py} \
-        ${homeAssistantOidcArchive} \
+        ${homeAssistantOidcSource} \
+        ${homeAssistantOidcRelease} \
         /srv/homeassistant/config \
         ${config.sops.secrets.home_assistant_oidc_client_secret.path} \
         ${toString constants.HOME_ASSISTANT} 100

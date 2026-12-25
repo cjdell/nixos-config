@@ -119,8 +119,7 @@ in
       # electronerds.com site: browsers correctly send same-site, which
       # otherwise produces a false "cross-origin request blocked" 403.
       # Rewrite only same-site for this loopback-only app; genuine cross-site
-      # requests remain blocked, while nginx-sso and the vhost allow/deny gate
-      # remain the real access boundary.
+      # requests remain blocked, while nginx-sso remains the login boundary.
       map $http_sec_fetch_site $thirtyfile_sec_fetch_site {
         same-site same-origin;
         default   $http_sec_fetch_site;
