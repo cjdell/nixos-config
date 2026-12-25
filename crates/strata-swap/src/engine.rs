@@ -7,8 +7,9 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::config::{t, Model};
-use crate::httputil::{get_json, mono, py_round, sleep_secs};
+use crate::httputil::{get_python_json, mono, py_round, sleep_secs};
 use crate::params::PARAMS;
+use crate::pyjson::Json;
 use crate::state::STATE;
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
@@ -21,8 +22,8 @@ pub fn log(msg: &str) {
 // ---- probes (the four dialects) ----------------------------------------
 
 /// The engine's /v1/status JSON, or None if its serve layer is not answering.
-pub fn status_of(port: u16) -> Option<Value> {
-    get_json(port, "/v1/status", PROBE_TIMEOUT)
+pub fn status_of(port: u16) -> Option<Json> {
+    get_python_json(port, "/v1/status", PROBE_TIMEOUT)
 }
 
 /// (loaded, in_flight) from llama-server's /slots, or (None, None). An
@@ -30,24 +31,22 @@ pub fn status_of(port: u16) -> Option<Value> {
 /// model is fully loaded); the list counts busy slots (both spellings across
 /// versions). A 404/absent endpoint counts as not-live.
 pub fn llama_slots(port: u16) -> (Option<bool>, Option<i64>) {
-    let Some(slots) = get_json(port, "/slots", PROBE_TIMEOUT) else {
+    let Some(slots) = get_python_json(port, "/slots", PROBE_TIMEOUT) else {
         return (None, None);
     };
-    let Some(arr) = slots.as_array() else {
+    let Json::Arr(arr) = slots else {
         return (None, None);
     };
     let busy = arr
         .iter()
         .filter(|s| {
-            s.as_object().is_some()
+            matches!(s, Json::Obj(_))
                 && (s
                     .get("state")
-                    .and_then(|v| v.as_str())
+                    .and_then(Json::as_str)
                     .map(|v| v.eq_ignore_ascii_case("processing"))
                     .unwrap_or(false)
-                    || s.get("processing")
-                        .map(|v| v.as_bool() == Some(true))
-                        .unwrap_or(false))
+                    || matches!(s.get("processing"), Some(Json::Bool(true))))
         })
         .count() as i64;
     (Some(true), Some(busy))
@@ -56,14 +55,14 @@ pub fn llama_slots(port: u16) -> (Option<bool>, Option<i64>) {
 /// qwen4-vk's /health, or None if its serve side is not up. server.py builds
 /// its HTTP side only AFTER the engine printed READY, so an answer means the
 /// model is resident — no middle state.
-pub fn vk_health(port: u16) -> Option<Value> {
-    get_json(port, "/health", PROBE_TIMEOUT)
+pub fn vk_health(port: u16) -> Option<Json> {
+    get_python_json(port, "/health", PROBE_TIMEOUT)
 }
 
 /// Radiance's /stats JSON, or None if its server is not up. An answer means
 /// the weights are resident; /stats also carries in_flight (the drain signal).
-pub fn radiance_stats(port: u16) -> Option<Value> {
-    get_json(port, "/stats", PROBE_TIMEOUT)
+pub fn radiance_stats(port: u16) -> Option<Json> {
+    get_python_json(port, "/stats", PROBE_TIMEOUT)
 }
 
 // ---- per-model derived state -------------------------------------------
@@ -79,7 +78,7 @@ pub fn loaded_of(m: &Model) -> bool {
             let st = status_of(m.port);
             st.as_ref()
                 .and_then(|s| s.get("loaded"))
-                .map(crate::httputil::py_truthy)
+                .map(|v| v.truthy())
                 .unwrap_or(false)
         }
     }
@@ -103,14 +102,14 @@ pub fn inflight_of(m: &Model) -> i64 {
             let st = radiance_stats(m.port);
             st.as_ref()
                 .and_then(|s| s.get("in_flight"))
-                .map(crate::httputil::json_int)
+                .and_then(Json::int_saturating)
                 .unwrap_or(0)
         }
         _ => {
             let st = status_of(m.port);
             st.as_ref()
                 .and_then(|s| s.get("activity").and_then(|a| a.get("in_flight")))
-                .map(crate::httputil::json_int)
+                .and_then(Json::int_saturating)
                 .unwrap_or(0)
         }
     }
@@ -161,7 +160,7 @@ pub fn free_vram_mib() -> Option<i64> {
     item.get("mem_usage")?
         .get("free_vram")?
         .get("value")
-        .map(crate::httputil::json_int)
+        .and_then(crate::httputil::json_int_saturating)
 }
 
 /// Cached amd-smi reading: forked at most once per 10 s. The subprocess runs
@@ -305,11 +304,13 @@ pub fn wait_loaded(m: &Model, timeout_s: f64) -> bool {
         if loaded_of(m) {
             return true;
         }
-        let active = match run_cmd(
-            &["systemctl", "is-active", "--quiet", &m.unit],
-            Duration::from_secs(30),
-        ) {
-            Ok(out) => out.status.success(),
+        // Python deliberately leaves this subprocess unbounded: only the
+        // outer 1500 s deadline bounds the polling loop.
+        let active = match Command::new("systemctl")
+            .args(["is-active", "--quiet", &m.unit])
+            .status()
+        {
+            Ok(status) => status.success(),
             Err(_) => true, // spawn error: treat as active
         };
         if !active {

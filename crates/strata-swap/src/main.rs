@@ -17,6 +17,7 @@ mod httputil;
 mod metrics;
 mod params;
 mod proxy;
+mod pyint;
 mod pyjson;
 mod resp;
 mod state;
@@ -30,6 +31,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use crate::pyint::parse_python_int;
 use crate::resp::Resp;
 use crate::state::STATE;
 
@@ -533,14 +535,13 @@ fn do_post(
     let n: i128 = match cl {
         None => 0,
         Some((_, v)) => {
-            let s = String::from_utf8_lossy(v);
-            let t = s.trim(); // int() tolerates surrounding whitespace
-            if t.is_empty() {
+            if v.is_empty() {
                 0 // "" is falsy -> `or 0`
             } else {
-                match t.parse::<i128>() {
-                    Ok(n) => n,
-                    Err(_) => {
+                let s = String::from_utf8_lossy(v);
+                match parse_python_int(&s, 10) {
+                    Some(n) => n.to_i128_saturating(),
+                    None => {
                         // CPython's ValueError kills the handler thread with no
                         // response; the port answers 400 instead (deviation).
                         resp.send_error(400, Some("Bad Content-Length"), None, false);
@@ -642,14 +643,11 @@ fn pick_target(body: &[u8]) -> Option<String> {
     }
     // decode("utf-8", "replace") then json.loads, all inside the try.
     let text = String::from_utf8_lossy(body);
-    let Ok(b) = serde_json::from_str::<Value>(&text) else {
-        return None;
-    };
-    let asked = b.as_object().and_then(|o| o.get("model"));
-    if let Some(Value::String(s)) = asked {
+    let b = pyjson::parse_python(&text)?;
+    if let Some(s) = b.get("model").and_then(pyjson::Json::as_str) {
         let t = config::t();
         if t.by_id.contains_key(s) || t.by_alias.contains_key(s) {
-            return Some(s.clone());
+            return Some(s.to_string());
         }
     }
     None
@@ -662,29 +660,34 @@ fn is_probe(body: &[u8]) -> bool {
         return false;
     }
     let text = String::from_utf8_lossy(body); // decode("utf-8", "replace")
-    let Ok(b) = serde_json::from_str::<Value>(&text) else {
+    let Some(b) = pyjson::parse_python(&text) else {
         return false;
     };
-    let Some(obj) = b.as_object() else {
+    if !matches!(b, pyjson::Json::Obj(_)) {
         return false; // CPython's b.get would raise AttributeError uncaught
-    };
+    }
     let p = params::PARAMS.get().expect("params initialised at startup");
     // mt = b.get("max_tokens", b.get("max_completion_tokens"))
-    let mt = obj
+    let mt = b
         .get("max_tokens")
-        .or_else(|| obj.get("max_completion_tokens"));
-    // isinstance(mt, int) and not isinstance(mt, bool): JSON floats and bools
-    // are rejected; serde_json's as_i64 is None for floats.
-    let Some(mt) = mt.and_then(|v| v.as_i64()) else {
-        return false;
+        .or_else(|| b.get("max_completion_tokens"));
+    // isinstance(mt, int) and not isinstance(mt, bool): floats and bools are
+    // rejected. RawNumber is an arbitrary-precision Python int; a positive
+    // value outside i64 is necessarily above the tiny probe budget, while a
+    // negative one is below it.
+    let mt = match mt {
+        Some(pyjson::Json::Int(i)) => *i,
+        Some(pyjson::Json::RawNumber(n)) if n.starts_with('-') => i64::MIN,
+        Some(pyjson::Json::RawNumber(_)) => return false,
+        _ => return false,
     };
     if mt > p.probe_max_tokens {
         return false;
     }
-    if obj.get("tools").is_some_and(httputil::py_truthy) {
+    if b.get("tools").is_some_and(|v| v.truthy()) {
         return false;
     }
-    let Some(Value::Array(msgs)) = obj.get("messages") else {
+    let Some(pyjson::Json::Arr(msgs)) = b.get("messages") else {
         return false;
     };
     if msgs.is_empty() {
@@ -692,25 +695,29 @@ fn is_probe(body: &[u8]) -> bool {
     }
     let mut chars: i64 = 0;
     for m in msgs {
-        let c = m.as_object().and_then(|o| o.get("content"));
+        let c = m.get("content");
         match c {
-            Some(Value::String(s)) => chars += s.chars().count() as i64,
-            Some(Value::Array(parts)) => {
+            Some(pyjson::Json::Str(s)) => chars += s.len() as i64,
+            Some(pyjson::Json::Arr(parts)) => {
                 for part in parts {
-                    let Some(po) = part.as_object() else {
+                    if !matches!(part, pyjson::Json::Obj(_)) {
                         return false;
-                    };
+                    }
                     // p.get("type", "text") != "text" -> not a probe
-                    match po.get("type") {
+                    match part.get("type") {
                         None => {}
-                        Some(Value::String(t)) if t == "text" => {}
+                        Some(pyjson::Json::Str(t)) if t.matches("text") => {}
                         Some(_) => return false,
                     }
                     // chars += len(p.get("text") or "")
-                    match po.get("text") {
+                    match part.get("text") {
                         None => {}
-                        Some(Value::String(s)) => chars += s.chars().count() as i64,
-                        Some(v) if !httputil::py_truthy(v) => {}
+                        Some(pyjson::Json::Str(s)) => chars += s.len() as i64,
+                        // len() also accepts nonempty lists and dictionaries;
+                        // empty containers take the `or ""` branch and add 0.
+                        Some(pyjson::Json::Arr(a)) => chars += a.len() as i64,
+                        Some(pyjson::Json::Obj(o)) => chars += o.len() as i64,
+                        Some(v) if !v.truthy() => {}
                         // len() of a truthy non-string raises TypeError in
                         // CPython; treat it as "not a probe" instead.
                         Some(_) => return false,
@@ -718,7 +725,7 @@ fn is_probe(body: &[u8]) -> bool {
                 }
             }
             // content missing or null: nothing to count
-            None | Some(Value::Null) => {}
+            None | Some(pyjson::Json::Null) => {}
             // numbers/bools/objects: content parts we do not understand
             Some(_) => return false,
         }
@@ -740,13 +747,13 @@ fn rewrite_alias_model(body: Vec<u8>, lane: &str) -> Vec<u8> {
     let pyjson::Json::Obj(mut obj) = payload else {
         return body; // .get on a non-dict -> AttributeError -> caught
     };
-    let model = obj
-        .iter()
-        .find(|(key, _)| key == "model")
-        .and_then(|(_, value)| match value {
-            pyjson::Json::Str(s) => Some(s.clone()),
-            _ => None,
-        });
+    let model =
+        obj.iter()
+            .find(|(key, _)| key.matches("model"))
+            .and_then(|(_, value)| match value {
+                pyjson::Json::Str(s) => s.as_str().map(str::to_string),
+                _ => None,
+            });
     let Some(m) = model else {
         // A non-string `model` makes Python's `in BY_ALIAS` raise TypeError
         // uncaught; leave the body unchanged (safe deviation).
@@ -755,8 +762,8 @@ fn rewrite_alias_model(body: Vec<u8>, lane: &str) -> Vec<u8> {
     if !config::t().by_alias.contains_key(&m) {
         return body;
     }
-    if let Some((_, value)) = obj.iter_mut().find(|(key, _)| key == "model") {
-        *value = pyjson::Json::Str(lane.to_string());
+    if let Some((_, value)) = obj.iter_mut().find(|(key, _)| key.matches("model")) {
+        *value = pyjson::Json::from(lane);
     }
     pyjson::dumps_compact(&pyjson::Json::Obj(obj)).into_bytes()
 }
@@ -883,7 +890,7 @@ fn advertise(resp: &mut Resp) {
             .and_then(|d| d.get("meta"))
             .and_then(|m| m.get("n_ctx"))
             .filter(|v| httputil::py_truthy(v))
-            .map(httputil::json_int);
+            .and_then(httputil::json_int);
         let meta_nctx = match arch_ctx {
             Some(n) => Some(n),
             None => ctx_src.and_then(|m| m.max_ctx).filter(|&c| c != 0),

@@ -6,7 +6,7 @@
 // disconnect and stops the request. The worker owns a try_clone() of the
 // client stream for writing; the connection thread keeps the original for
 // polling and subsequent keep-alive reads.
-use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::io::{BufReader, BufWriter, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::os::unix::io::AsRawFd;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,7 +16,7 @@ use std::time::Duration;
 use crate::absorb::absorb;
 use crate::body::BodyStream;
 use crate::engine::log;
-use crate::httputil::{py_io_error, read_headers, HeaderError};
+use crate::httputil::{py_io_error, read_response_head};
 use crate::pyjson::{dumps, Json};
 use crate::resp::Resp;
 use crate::state::{accumulate, count_proxy, ProxyAccumulator, STATE};
@@ -96,60 +96,6 @@ fn is_client_gone_error(e: &std::io::Error) -> bool {
     matches!(e.kind(), ErrorKind::BrokenPipe | ErrorKind::ConnectionReset)
 }
 
-/// CPython http.client `_read_status()` + HTTPResponse.begin()'s
-/// `self.reason = reason.strip()`. `line` is the raw status line as read
-/// (trailing CRLF included). Err = Python's str(exception).
-fn parse_status_line(line: &[u8]) -> Result<(u16, String), String> {
-    if line.is_empty() {
-        return Err("Remote end closed connection without response".to_string());
-    }
-    let bad = || String::from_utf8_lossy(line).into_owned(); // BadStatusLine(line)
-    let text = String::from_utf8_lossy(line);
-    let is_ws = |c: char| matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c');
-    // str.split(None, 2): two whitespace-delimited tokens, then the rest.
-    let mut chars = text.char_indices().peekable();
-    let next_token = |chars: &mut std::iter::Peekable<std::str::CharIndices>| -> String {
-        while chars.peek().is_some_and(|(_, c)| is_ws(*c)) {
-            chars.next();
-        }
-        let start = chars.peek().map(|(i, _)| *i).unwrap_or(text.len());
-        let mut end = text.len();
-        for (i, c) in chars.by_ref() {
-            if is_ws(c) {
-                end = i;
-                break;
-            }
-        }
-        text[start..end].to_string()
-    };
-    let version = next_token(&mut chars);
-    let status_s = next_token(&mut chars);
-    // The remainder after the second token (Python's third split part).
-    while chars.peek().is_some_and(|(_, c)| is_ws(*c)) {
-        chars.next();
-    }
-    let rest_start = chars.peek().map(|(i, _)| *i).unwrap_or(text.len());
-    let rest = &text[rest_start..];
-    // Two-part line ("HTTP/1.1 200\r\n") -> the ValueError fallback sets
-    // reason = ""; a third part is reason.strip().
-    let reason = if rest.trim().is_empty() {
-        String::new()
-    } else {
-        rest.trim().to_string()
-    };
-    if !version.starts_with("HTTP/") {
-        return Err(bad());
-    }
-    if version != "HTTP/1.0" && version != "HTTP/0.9" && !version.starts_with("HTTP/1.") {
-        return Err(version); // UnknownProtocol(version)
-    }
-    let status: i64 = match status_s.parse() {
-        Ok(s) if (100..=999).contains(&s) => s,
-        _ => return Err(bad()),
-    };
-    Ok((status as u16, reason))
-}
-
 struct WorkerArgs {
     port: u16,
     method: String,
@@ -162,6 +108,51 @@ struct WorkerArgs {
     upstream_slot: Arc<Mutex<Option<Arc<TcpStream>>>>,
 }
 
+fn valid_upstream_header_name(name: &[u8]) -> bool {
+    !name.is_empty()
+        && name.iter().all(|b| *b <= 0x7f)
+        && name[0] != b':'
+        && !name[0].is_ascii_whitespace()
+        && name.iter().all(|b| !matches!(*b, b':' | b'\r' | b'\n'))
+}
+
+fn illegal_upstream_header_value(value: &[u8]) -> bool {
+    value.iter().enumerate().any(|(i, b)| {
+        (*b == b'\n' && !matches!(value.get(i + 1), Some(b' ' | b'\t')))
+            || (*b == b'\r' && !matches!(value.get(i + 1), Some(b' ' | b'\t' | b'\n')))
+    })
+}
+
+/// http.client's absolute-URI Host rule: a URL beginning with `http` and
+/// carrying a netloc uses that netloc instead of the loopback connection host.
+fn absolute_uri_netloc(path: &str) -> Option<&str> {
+    if !path.starts_with("http") {
+        return None;
+    }
+    let scheme_end = path.find("://")?;
+    if path[..scheme_end].contains('/') {
+        return None;
+    }
+    let rest = &path[scheme_end + 3..];
+    let end = rest
+        .find(|c| ['/', '?', '#'].contains(&c))
+        .unwrap_or(rest.len());
+    let netloc = &rest[..end];
+    (!netloc.is_empty()).then_some(netloc)
+}
+
+/// http.client's `_strip_ipv6_iface`: an interface scope in a bracketed
+/// absolute-URI netloc is removed, including everything after the percent.
+fn strip_ipv6_iface(netloc: &str) -> String {
+    if let Some(percent) = netloc.find('%') {
+        let prefix = &netloc[..percent];
+        if prefix.starts_with('[') {
+            return format!("{prefix}]");
+        }
+    }
+    netloc.to_string()
+}
+
 /// Build http.client's upstream request head and body. Host and Content-Length
 /// are filtered from the client headers, so they are generated here; an
 /// explicit Accept-Encoding suppresses the automatic `identity` value.
@@ -171,13 +162,37 @@ fn upstream_request(
     port: u16,
     body: Option<&[u8]>,
     headers: &[(Vec<u8>, Vec<u8>)],
-) -> Vec<u8> {
+) -> Result<Vec<u8>, String> {
+    // _validate_method/_validate_path followed by _encode_request's ASCII
+    // requirement. DEL is accepted in a method but rejected in a URL path.
+    if method
+        .chars()
+        .any(|c| (c as u32) <= 0x1f || (c as u32) > 0x7f)
+    {
+        return Err("invalid upstream method".to_string());
+    }
+    if path
+        .chars()
+        .any(|c| ((c as u32) <= 0x20) || (c as u32) == 0x7f || (c as u32) > 0x7f)
+    {
+        return Err("invalid upstream URL".to_string());
+    }
+    for (name, value) in headers {
+        if !valid_upstream_header_name(name) || illegal_upstream_header_value(value) {
+            return Err("invalid upstream header".to_string());
+        }
+    }
+
     let has_accept_encoding = headers
         .iter()
         .any(|(k, _)| k.eq_ignore_ascii_case(b"accept-encoding"));
     let mut req = Vec::new();
     req.extend_from_slice(format!("{method} {path} HTTP/1.1\r\n").as_bytes());
-    if port == 80 {
+    if let Some(netloc) = absolute_uri_netloc(path) {
+        req.extend_from_slice(b"Host: ");
+        req.extend_from_slice(strip_ipv6_iface(netloc).as_bytes());
+        req.extend_from_slice(b"\r\n");
+    } else if port == 80 {
         req.extend_from_slice(b"Host: 127.0.0.1\r\n");
     } else {
         req.extend_from_slice(format!("Host: 127.0.0.1:{port}\r\n").as_bytes());
@@ -198,7 +213,7 @@ fn upstream_request(
     if let Some(b) = body {
         req.extend_from_slice(b);
     }
-    req
+    Ok(req)
 }
 
 /// The upstream leg (Python's `upstream()` closure). Err = Python's str(e);
@@ -247,7 +262,7 @@ fn run_upstream(
         port,
         args.body.as_deref(),
         &args.headers,
-    );
+    )?;
     if let Err(e) = stream.write_all(&req) {
         return if is_client_gone_error(&e) {
             Ok(())
@@ -256,36 +271,19 @@ fn run_upstream(
         };
     }
 
-    // resp = conn.getresponse(): read the status line (skipping interim 100
-    // responses like HTTPResponse.begin()) and the header block.
+    // resp = conn.getresponse(): the shared head reader skips interim 100
+    // responses with CPython's bound and preserves raw header values.
     let mut reader = BufReader::with_capacity(64 * 1024, stream);
-    let (code, reason, headers) = loop {
-        let mut line = Vec::new();
-        let n = reader
-            .read_until(b'\n', &mut line)
-            .map_err(|e| py_io_error(&e))?;
-        if n == 0 || line.is_empty() {
-            return Err("Remote end closed connection without response".to_string());
-        }
-        if line.len() > 65_536 {
-            return Err("status line".to_string()); // LineTooLong("status line")
-        }
-        let (code, reason) = parse_status_line(&line)?;
-        let headers = read_headers(&mut reader).map_err(|e: HeaderError| e.py_str())?;
-        if code == 100 {
-            continue; // interim response: skip its headers, read the next one
-        }
-        break (code, reason, headers);
-    };
-    *status = Some(code as i64); // acc["status"] = resp.status
+    let head = read_response_head(&mut reader)?;
+    *status = Some(head.status as i64); // acc["status"] = resp.status
     if args.cancelled.load(Ordering::SeqCst) {
         return Ok(());
     }
 
     // self.send_response(resp.status, resp.reason) + the engine's headers
     // minus HOP_BY_HOP, names and values verbatim (duplicates included).
-    wresp.send_response_msg(code, &reason);
-    for (k, v) in &headers {
+    wresp.send_response_msg(head.status, &head.reason);
+    for (k, v) in &head.headers {
         if is_hop_by_hop(k) {
             continue;
         }
@@ -296,12 +294,12 @@ fn run_upstream(
     // while not cancelled.is_set(): chunk = resp.read1(64 * 1024) ...
     let mut body = {
         let mut hh: Vec<httparse::Header> = Vec::new();
-        for (k, v) in &headers {
+        for (k, v) in &head.headers {
             if let Ok(name) = std::str::from_utf8(k) {
                 hh.push(httparse::Header { name, value: v });
             }
         }
-        BodyStream::from_headers(&hh, code, &args.method)
+        BodyStream::from_headers(&hh, head.status, &args.method)
     };
     loop {
         if args.cancelled.load(Ordering::SeqCst) {
@@ -361,11 +359,11 @@ fn upstream_worker(
             ));
             // self._json(502, {...}) inside try/except: write errors ignored.
             let obj = Json::Obj(vec![(
-                "error".to_string(),
+                "error".into(),
                 Json::Obj(vec![
-                    ("type".to_string(), Json::from("bad_gateway")),
+                    ("type".into(), Json::from("bad_gateway")),
                     (
-                        "message".to_string(),
+                        "message".into(),
                         Json::from(format!("strata-swap: {}", msg)),
                     ),
                 ]),
@@ -471,6 +469,7 @@ pub fn proxy(client: &TcpStream, resp: &mut Resp, out: Outgoing) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::httputil::parse_status_line;
 
     #[test]
     fn status_line_parsing() {
@@ -487,6 +486,10 @@ mod tests {
         assert_eq!(
             parse_status_line(b"HTTP/1.1 502 Bad Gateway\r\n").unwrap(),
             (502, "Bad Gateway".to_string())
+        );
+        assert_eq!(
+            parse_status_line(b"HTTP/1.1 2_00 OK\r\n").unwrap(),
+            (200, "OK".to_string())
         );
         assert!(parse_status_line(b"garbage\r\n").is_err());
         assert!(parse_status_line(b"HTTP/1.1 abc OK\r\n").is_err());
@@ -528,15 +531,37 @@ mod tests {
     #[test]
     fn explicit_accept_encoding_suppresses_identity() {
         let headers = vec![(b"Accept-Encoding".to_vec(), b"gzip".to_vec())];
-        let req = upstream_request("POST", "/v1/chat/completions", 8091, Some(b"{}"), &headers);
+        let req =
+            upstream_request("POST", "/v1/chat/completions", 8091, Some(b"{}"), &headers).unwrap();
         let text = String::from_utf8(req).unwrap();
         assert!(!text.contains("Accept-Encoding: identity"));
         assert_eq!(text.matches("Accept-Encoding:").count(), 1);
         assert!(text.contains("Accept-Encoding: gzip\r\n"));
 
-        let get = upstream_request("GET", "/v1/status", 8091, None, &[]);
+        let get = upstream_request("GET", "/v1/status", 8091, None, &[]).unwrap();
         let get = String::from_utf8(get).unwrap();
         assert!(get.contains("Accept-Encoding: identity\r\n"));
         assert!(!get.contains("Content-Length:"));
+    }
+
+    #[test]
+    fn upstream_validation_and_absolute_uri_host() {
+        let req =
+            upstream_request("GET", "http://[::1%25eth0]:8091/v1/status", 8091, None, &[]).unwrap();
+        let text = String::from_utf8(req).unwrap();
+        assert!(text.starts_with("GET http://[::1%25eth0]:8091/v1/status HTTP/1.1\r\n"));
+        assert!(text.contains("Host: [::1]\r\n"));
+
+        for path in ["/bad path", "/bad\x7f", "/bad\u{e9}"] {
+            assert!(
+                upstream_request("GET", path, 8091, None, &[]).is_err(),
+                "{path:?}"
+            );
+        }
+        assert!(upstream_request("BAD\u{1}", "/", 8091, None, &[]).is_err());
+        let bad_name = vec![(b"Bad:Name".to_vec(), b"x".to_vec())];
+        assert!(upstream_request("GET", "/", 8091, None, &bad_name).is_err());
+        let bad_value = vec![(b"X-Test".to_vec(), b"ok\r\nInjected: yes".to_vec())];
+        assert!(upstream_request("GET", "/", 8091, None, &bad_value).is_err());
     }
 }

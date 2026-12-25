@@ -5,6 +5,8 @@
 // (chunk-size lines must never reach the usage regexes).
 use std::io::{Read, Result};
 
+use crate::pyint::parse_python_int;
+
 pub enum Mode {
     /// Content-Length: exactly `total` bytes.
     Length { remaining: usize },
@@ -25,6 +27,7 @@ pub struct BodyStream {
     chunk_end: bool,      // chunked: payload ended; CRLF is consumed on the next read1()
     trailer: bool,        // chunked: past the last chunk, consuming trailers
     trailer_lines: usize, // chunked: CPython's _MAXHEADERS bound
+    short_read: bool,     // length mode hit EOF before Content-Length was satisfied
 }
 
 impl BodyStream {
@@ -46,11 +49,12 @@ impl BodyStream {
                 .iter()
                 .find(|h| h.name.eq_ignore_ascii_case("content-length"))
                 .and_then(|h| std::str::from_utf8(h.value).ok())
-                // Python: int(length) — tolerates surrounding whitespace;
-                // negatives are dropped, unparseable values mean "no length".
-                .and_then(|s| s.trim().parse::<i64>().ok())
-                .filter(|n| *n >= 0)
-                .map(|n| n as usize)
+                // Python: int(length), including underscores and arbitrary
+                // precision. Negative values are dropped; positive overflow
+                // stays length-delimited instead of becoming close-delimited.
+                .and_then(|s| parse_python_int(s, 10))
+                .filter(|n| !n.is_negative())
+                .and_then(|n| n.to_usize_saturating())
         };
         let mode = if chunked {
             Mode::Chunked
@@ -74,6 +78,7 @@ impl BodyStream {
             chunk_end: false,
             trailer: false,
             trailer_lines: 0,
+            short_read: false,
         }
     }
 
@@ -123,9 +128,10 @@ impl BodyStream {
                 }
                 let want = remaining.min(64 * 1024);
                 if !self.fill_one(stream)? {
-                    // EOF short of Content-Length: forward what arrived, then
-                    // end. (read1() returns b"" here without raising — the
-                    // partial bytes were already forwarded on earlier calls.)
+                    // read1() forwards partial bytes and ends; a full
+                    // read_response() can inspect this flag and reject the
+                    // short body like HTTPResponse.read()'s IncompleteRead.
+                    self.short_read = true;
                     self.mode = Mode::Done;
                     return Ok(None);
                 }
@@ -177,10 +183,9 @@ impl BodyStream {
                         let Some(line) = self.take_line(stream)? else {
                             return Err(std::io::Error::other("EOF in chunk size"));
                         };
-                        let line = String::from_utf8_lossy(&line).into_owned();
-                        let size_text = line.split(';').next().unwrap_or("").trim();
-                        let size = usize::from_str_radix(size_text, 16)
-                            .map_err(|_| std::io::Error::other("bad chunk size"))?;
+                        let end = line.iter().position(|&b| b == b';').unwrap_or(line.len());
+                        let size = parse_chunk_size(&line[..end])
+                            .ok_or_else(|| std::io::Error::other("bad chunk size"))?;
                         if size == 0 {
                             self.trailer = true;
                             continue;
@@ -206,6 +211,7 @@ impl BodyStream {
             Mode::Close => {
                 // Yield whatever is available; None only at EOF with nothing.
                 if self.filled == self.start && !self.fill_one(stream)? {
+                    self.mode = Mode::Done;
                     return Ok(None);
                 }
                 let chunk = self.buf[self.start..self.filled].to_vec();
@@ -213,6 +219,12 @@ impl BodyStream {
                 Ok(Some(chunk))
             }
         }
+    }
+
+    /// Whether a full response read ended cleanly. Proxy read1() callers may
+    /// still forward a partial length-delimited body; probe callers must not.
+    pub fn complete(&self) -> bool {
+        matches!(&self.mode, Mode::Done) && !self.short_read
     }
 
     /// Make at least `want` unconsumed bytes available (blocking). Ok(false)
@@ -265,6 +277,17 @@ impl BodyStream {
     fn find_lf(&self) -> Option<usize> {
         (self.start..self.filled).find(|&i| self.buf[i] == b'\n')
     }
+}
+
+/// CPython's int(line, 16), including the 0x_ prefix form. Negative chunk
+/// sizes and integer overflow remain safe deviations.
+fn parse_chunk_size(line: &[u8]) -> Option<usize> {
+    let text = String::from_utf8_lossy(line);
+    let value = parse_python_int(&text, 16)?;
+    if value.is_negative() {
+        return None;
+    }
+    value.to_usize_checked()
 }
 
 #[cfg(test)]
@@ -331,6 +354,21 @@ mod tests {
         let hs = vec![hdr(b"content-length", b"not-a-number")];
         let bs = BodyStream::from_headers(&hs, 200, "GET");
         assert!(matches!(bs.mode, Mode::Close));
+    }
+
+    #[test]
+    fn content_length_uses_python_integer_syntax_and_saturation() {
+        let hs = vec![hdr(b"content-length", b"1_0")];
+        let bs = BodyStream::from_headers(&hs, 200, "GET");
+        assert!(matches!(bs.mode, Mode::Length { remaining: 10 }));
+        let hs = vec![hdr(b"content-length", b"123456789012345678901234567890")];
+        let bs = BodyStream::from_headers(&hs, 200, "GET");
+        assert!(matches!(
+            bs.mode,
+            Mode::Length {
+                remaining: usize::MAX
+            }
+        ));
     }
 
     #[test]
@@ -403,6 +441,17 @@ mod tests {
         let mut cur = Cursor::new(b"5;foo=bar\r\nhello\r\n0\r\n\r\n".to_vec());
         assert_eq!(bs.next(&mut cur).unwrap().unwrap(), b"hello".to_vec());
         assert!(bs.next(&mut cur).unwrap().is_none());
+    }
+
+    #[test]
+    fn chunk_sizes_follow_python_int_syntax() {
+        assert_eq!(parse_chunk_size(b"  +5\r\n"), Some(5));
+        assert_eq!(parse_chunk_size(b"0x5\r\n"), Some(5));
+        assert_eq!(parse_chunk_size(b"0x_5\r\n"), Some(5));
+        assert_eq!(parse_chunk_size(b"+0x_5\r\n"), Some(5));
+        assert_eq!(parse_chunk_size(b"5_0\r\n"), Some(0x50));
+        assert_eq!(parse_chunk_size(b"5x\r\n"), None);
+        assert_eq!(parse_chunk_size(b"-1\r\n"), None);
     }
 
     #[test]
