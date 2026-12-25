@@ -228,6 +228,11 @@ in
     extraOptions = [
       "--dns=${constants.PROTON_DNS_IPV4}"
       "--add-host=stremio-api.${constants.BASE_DOMAIN}:host-gateway"
+      # Polyfin joins this container's network namespace and inherits its
+      # hosts file and Proton DNS. Kanidm is local nginx on the Podman
+      # gateway, not the public DNS address; without this mapping Polyfin's
+      # OIDC token exchange cannot reach Colin's Kanidm.
+      "--add-host=kanidm.${constants.BASE_DOMAIN}:host-gateway"
     ];
   };
 
