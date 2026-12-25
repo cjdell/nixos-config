@@ -7,7 +7,7 @@
 # block drafting. v2.11.0 (2026-12-19) added the `mistrallarge5` architecture,
 # v2.12.0 (2026-12-21) added DFlash2 drafting and `expert-split: width` for it;
 # v2.13.0 (2026-12-23) is the image used here. The host prefix tier is explicit:
-# four live sequences, a 32 GiB parked-conversation cache, and 48 checkpoint
+# two live sequences, a 32 GiB parked-conversation cache, and 48 checkpoint
 # slots (30.2 MiB each on this model). Upstream's `kv-resident` streaming is not
 # used: its capability gate names qwen4exp/glm5next, not mistrallarge5.
 # Measured on THIS card (2026-12-22, scripts/bench-radiance.sh, greedy, one
@@ -103,9 +103,10 @@ let
           num-speculative-tokens: 3
           draft-window: fixed
           max-model-len: ${toString maxCtx}
-          # Four live sequences; finished conversations are parked in the host
-          # prefix tier below, so resuming one does not require a full prefill.
-          max-num-seqs: 4
+          # Keep two live sequences; additional finished conversations are
+          # parked in the host prefix tier below, so resuming one does not
+          # require a full prefill.
+          max-num-seqs: 2
           max-num-batched-tokens: 2048
           # 48 x 30.2 MiB = 1.45 GiB on this model. The store is shared by
           # running and parked conversations; do not set it to 0.

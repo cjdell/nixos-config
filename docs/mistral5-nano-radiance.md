@@ -65,7 +65,7 @@ memory ledger.
 
 ## Host parking (2026-12-25)
 
-The lane now admits **4 sequences** instead of 2 and parks finished conversations in host RAM:
+The lane keeps **2 live sequences** and parks additional finished conversations in host RAM:
 `prefix-cache-mib: 32768` (32 GiB), `prefix-cache-ttl: 0` (retain until memory is wanted), and
 `checkpoint-slots: 48`. The 3.78 GiB VRAM KV pool still backs two full 262,144-token sessions;
 the host tier is what lets additional finished conversations resume without recomputing their
