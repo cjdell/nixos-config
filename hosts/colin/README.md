@@ -277,6 +277,12 @@ pulls it from the flake inputs), and the settings are in `./sops.nix`.
   `ds-private` directories. Polyfin's first-run administrator setup is manual;
   no shared bootstrap password is created. Its optional addon/profile encryption
   key is generated locally and stored only in encrypted `secrets/polyfin.yaml`.
+- `polyfin-trackers.service` declares Polyfin's global torrent trackers in
+  `services/polyfin.nix`. It reconciles the embedded `settings.torrent_trackers`
+  row and restarts Polyfin only when the value changes; this is the Nix
+  equivalent of **Settings → Torrents → Trackers added to every torrent**, not
+  a Torrentio stream-source rewrite. The Nix list is authoritative; manual UI
+  edits to this field are replaced on the next switch.
 - This is a build/test-only change at present. After an approved switch, verify
   the shared network namespace, `wg1` handshake/routes and the public IP from
   both Stremio and qBittorrent before running `sudo nixos-confirm`.

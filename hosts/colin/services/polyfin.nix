@@ -18,6 +18,110 @@ let
   # index so update-containers cannot silently change the application.
   IMAGE = "ghcr.io/moodiness/polyfin@sha256:308ff5d7b9432c1b7c594b1b146a5b8c948198d0bce7a9749588954495f05827";
 
+  # These are Polyfin's own global torrent trackers, not Torrentio stream
+  # sources. Polyfin stores them in its embedded settings database and applies
+  # them when it starts; injecting tracker: sources into streams has different
+  # DHT and private-torrent semantics.
+  TORRENT_TRACKERS = [
+    "udp://tracker.opentrackr.org:1337/announce"
+    "udp://tracker.torrent.eu.org:451/announce"
+    "udp://open.demonii.com:1337/announce"
+    "udp://tracker.qu.ax:6969/announce"
+    "udp://exodus.desync.com:6969/announce"
+  ];
+  sqlQuote = value: "'" + lib.replaceStrings [ "'" ] [ "''" ] value + "'";
+  torrentTrackersArray = lib.concatMapStringsSep ", " (tracker: sqlQuote tracker) TORRENT_TRACKERS;
+  polyfinTrackersScript = pkgs.writeScript "polyfin-trackers.sh" ''
+    #!${pkgs.runtimeShell}
+    set -eu
+
+    data=/electronerds/ds-private/polyfin/data
+    if ! ${pkgs.util-linux}/bin/mountpoint -q /electronerds/ds-private; then
+      echo "polyfin-trackers: /electronerds/ds-private is not mounted; skipping" >&2
+      exit 0
+    fi
+
+    # The container can be active before its embedded PostgreSQL has written
+    # these files. Wait for both rather than creating a shadow tree on root.
+    attempts=0
+    while [ ! -s "$data/postgresql/polyfin.port" ] || [ ! -s "$data/postgresql/polyfin.password" ]; do
+      attempts=$((attempts + 1))
+      if [ "$attempts" -ge 30 ]; then
+        echo "polyfin-trackers: embedded PostgreSQL files did not appear" >&2
+        exit 1
+      fi
+      ${pkgs.coreutils}/bin/sleep 2
+    done
+    port=$(${pkgs.coreutils}/bin/cat "$data/postgresql/polyfin.port")
+    case "$port" in
+      ""|*[!0-9]*)
+        echo "polyfin-trackers: invalid embedded PostgreSQL port" >&2
+        exit 1
+        ;;
+    esac
+
+    # Polyfin shares Stremio's network namespace. Enter that namespace so the
+    # host psql can reach the embedded server's loopback port; the server is
+    # not listening on the host's loopback interface.
+    stremio_pid=$(${pkgs.podman}/bin/podman inspect stremio --format '{{.State.Pid}}')
+    export PGPASSWORD="$(${pkgs.coreutils}/bin/cat "$data/postgresql/polyfin.password")"
+    export PGCONNECT_TIMEOUT=5
+    polyfin_psql() {
+      ${pkgs.util-linux}/bin/nsenter -t "$stremio_pid" -n \
+        ${pkgs.postgresql_16}/bin/psql \
+        -h 127.0.0.1 -p "$port" -U polyfin -d polyfin \
+        -v ON_ERROR_STOP=1 "$@"
+    }
+
+    attempts=0
+    until polyfin_psql -Atqc 'SELECT 1' >/dev/null 2>&1; do
+      attempts=$((attempts + 1))
+      if [ "$attempts" -ge 30 ]; then
+        echo "polyfin-trackers: embedded PostgreSQL did not become ready" >&2
+        exit 1
+      fi
+      ${pkgs.coreutils}/bin/sleep 2
+    done
+
+    # Update only a differing singleton row. The CTE returns a machine-readable
+    # result so the shell can restart Polyfin only after an actual change.
+    result=$(polyfin_psql -Atqc "
+      WITH desired(trackers) AS (
+        SELECT ARRAY[${torrentTrackersArray}]::text[]
+      ),
+      changed AS (
+        UPDATE settings AS s
+        SET torrent_trackers = desired.trackers
+        FROM desired
+        WHERE s.singleton
+          AND s.torrent_trackers IS DISTINCT FROM desired.trackers
+        RETURNING s.torrent_trackers
+      )
+      SELECT CASE
+        WHEN (SELECT count(*) FROM settings WHERE singleton) <> 1 THEN 'missing'
+        WHEN EXISTS (SELECT FROM changed) THEN 'changed'
+        ELSE 'unchanged'
+      END;
+    ")
+    case "$result" in
+      changed)
+        echo "polyfin-trackers: updated torrent_trackers; restarting Polyfin"
+        ${pkgs.systemd}/bin/systemctl restart podman-polyfin.service
+        ;;
+      unchanged)
+        echo "polyfin-trackers: torrent_trackers already match"
+        ;;
+      missing)
+        echo "polyfin-trackers: Polyfin settings row is missing" >&2
+        exit 1
+        ;;
+      *)
+        echo "polyfin-trackers: unexpected database result" >&2
+        exit 1
+        ;;
+    esac
+  '';
+
   # The browser login shows only Polyfin's Kanidm button. Native TV clients
   # cannot use that browser button, so Quick Connect remains enabled in
   # Polyfin's server settings for them; this stylesheet hides it only in the
@@ -128,6 +232,22 @@ in
     after = [ "media-vpn.service" ];
     requires = [ "media-vpn.service" ];
     partOf = [ "podman-stremio.service" ];
+  };
+
+  # Apply the declared global trackers through Polyfin's own settings table.
+  # This is deliberately not a Torrentio proxy change: Polyfin's administrative
+  # tracker setting has different DHT/private-torrent behavior from stream
+  # sources. The service is started by multi-user.target after a switch or boot;
+  # it does not need an activation-script hook.
+  systemd.services.polyfin-trackers = {
+    description = "Reconcile Polyfin global torrent trackers";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "podman-polyfin.service" ];
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = polyfinTrackersScript;
+      TimeoutStartSec = 180;
+    };
   };
 
   # Polyfin has its own Jellyfin-compatible accounts and API. Do not use
