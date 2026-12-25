@@ -55,7 +55,9 @@ start only on demand):
                         engine's window, so a client can pick it without knowing
                         what it is picking. A request through an alias is
                         counted twice in /swap/metrics: against the lane that
-                        did the work, and against the alias.
+                        did the work, and against the alias. The request body's
+                         `model` is rewritten to that lane's real id: Strata's
+                         serve tolerates foreign names, Radiance rejects them.
    everything else      transparent pass-through to the live engine.
 
 THE SWAP, and its rules (./gpu-mode.nix is the lease owner; this shim only
@@ -440,6 +442,22 @@ def free_vram_mib():
         return int(item["free_vram"]["value"])
     except Exception:
         return None  # like gpu-mode.sh: skip the VRAM gate if amd-smi cannot answer
+
+
+def rewrite_alias_model(body_bytes, lane):
+    """Replace a virtual model's name with the lane that will answer it.
+
+    Strata's serve layer ignores a foreign `model` name, but Radiance validates
+    it and returns 404. The shim has already chosen the live lane for an alias,
+    so send that lane's real id upstream instead of the virtual name."""
+    try:
+        payload = json.loads(body_bytes.decode("utf-8"))
+        if payload.get("model") not in BY_ALIAS:
+            return body_bytes
+        payload["model"] = lane
+        return json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    except (AttributeError, UnicodeDecodeError, json.JSONDecodeError):
+        return body_bytes
 
 
 def _is_probe(body_bytes):
@@ -1024,7 +1042,11 @@ class Handler(BaseHTTPRequestHandler):
                         self.send_header(k, v)
                 self.end_headers()
                 while not cancelled.is_set():
-                    chunk = resp.read(64 * 1024)
+                    # read(), unlike read1(), can wait to fill its requested
+                    # size. With a trickling SSE upstream that held back each
+                    # token until 64 KiB had accumulated; read1() returns the
+                    # bytes already available (one upstream chunk at most).
+                    chunk = resp.read1(64 * 1024)
                     if not chunk:
                         break
                     absorb(chunk)
@@ -1143,7 +1165,7 @@ class Handler(BaseHTTPRequestHandler):
             # (tens of GB, tens of seconds) to emit one token is pure waste, and
             # it would stop another client's turn. serve answers a foreign
             # `model` name with the loaded engine — this is the nod. (An alias
-            # needs no such special case: it already goes to the live engine.)
+            # already goes to the live engine and gets its real id rewritten.)
             live_now = live_model()
             if live_now is not None and live_now != target:
                 log(f"NOD {target} -> {live_now} (probe: {n} body bytes; no swap)")
@@ -1165,6 +1187,8 @@ class Handler(BaseHTTPRequestHandler):
                     s["requests"] += 1
                     s["errors"] += 1
             return self._json(err.pop("_status", 503), err)
+        if target in BY_ALIAS:
+            body = rewrite_alias_model(body, lane)
         self.upstream_port = port
         # `target` is only set when the request named a table model or an alias,
         # and after a successful swap the live lane IS that target; anything

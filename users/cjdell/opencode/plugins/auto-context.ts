@@ -86,6 +86,9 @@ type ServerConfig = {
   wake?: { command: string; timeoutSeconds?: number }
   // Defaults to <endpoint without /v1>/health.
   healthURL?: string
+  // Additional provider settings passed through to OpenCode. In particular,
+  // headerTimeout/chunkTimeout are milliseconds, or false to disable them.
+  settings?: Record<string, unknown>
 }
 
 // The given list. Endpoints are not secret; keys are read from secretFile /
@@ -159,6 +162,11 @@ const SERVERS: ServerConfig[] = [
     endpointEnv: "RTX2060_DORY_ENDPOINT",
     input: ["text"],
     output: ["text"],
+    // This lane has one server slot. A 131K prompt can occupy it for many
+    // minutes, and queued requests then wait for response headers too. OpenCode's
+    // default five-minute header timeout would cancel those requests and retry
+    // them into the same queue, so let this local lane wait without that limit.
+    settings: { headerTimeout: false },
     staticModels: [
       {
         id: "dory-q4",
@@ -379,7 +387,12 @@ export default Plugin.define({
             name: s.providerID,
             activation: "enabled",
             package: "@opencode/ai/providers/openai-compatible",
-            settings: { baseURL: s.endpoint, provider: s.providerID, apiKey: s.apiKey },
+            settings: {
+              baseURL: s.endpoint,
+              provider: s.providerID,
+              apiKey: s.apiKey,
+              ...s.settings,
+            },
           } as any,
           models: modelsFor(s) as any,
         })
