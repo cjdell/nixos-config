@@ -18,6 +18,22 @@ let
   # index so update-containers cannot silently change the application.
   IMAGE = "ghcr.io/moodiness/polyfin@sha256:308ff5d7b9432c1b7c594b1b146a5b8c948198d0bce7a9749588954495f05827";
 
+  # Polyfin's stock Jellyfin login page also offers a password form, a user
+  # list and Quick Connect. Colin has one provider-only administrator, so keep
+  # those non-provider choices out of the login page. The provider button is
+  # inserted by Polyfin's own script in the separate .readOnlyContent element.
+  # This is a CSS override, not a redirect: an existing web-player session can
+  # still open /web/#/home normally.
+  loginOnlyCss = ''
+    #loginPage .manualLoginForm,
+    #loginPage .visualLoginForm,
+    #loginPage .btnManual,
+    #loginPage .btnQuick,
+    #loginPage .btnForgotPassword {
+      display: none !important;
+    }
+  '';
+
   webLoginProxy = {
     proxyPass = "http://127.0.0.1:${toString HOST_PORT}";
     recommendedProxySettings = false;
@@ -28,7 +44,12 @@ let
       proxy_set_header X-Forwarded-Proto $scheme;
       proxy_set_header X-Forwarded-For $remote_addr;
       proxy_set_header X-Real-IP $remote_addr;
+      # The upstream index is HTML and is served without compression here so
+      # nginx can add the login-only stylesheet before </head>.
       proxy_set_header Accept-Encoding "";
+      sub_filter_types text/html;
+      sub_filter '</head>' '<style>${loginOnlyCss}</style></head>';
+      sub_filter_once on;
     '';
   };
   adminApiProxy = {
