@@ -22,6 +22,7 @@
     ./samba.nix
     ./stremio.nix
     ./polyfin.nix
+    ./terminal.nix
     ./unifi.nix
     ./whoogle.nix
     ./yggdrasil.nix
