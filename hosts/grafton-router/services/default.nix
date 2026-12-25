@@ -26,11 +26,13 @@
     ./mosquitto.nix
     ./otbr.nix
     ./postgres.nix
+    ./proton-wireguard.nix
     ./qbittorrent.nix
     ./qwencraft.nix
     ./rustagon.nix
     ./tailscale.nix
     ./web-blocks.nix
     ./zigbee2mqtt.nix
+    ./yggdrasil.nix
   ];
 }

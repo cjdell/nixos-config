@@ -12,7 +12,11 @@ in
 {
   # networking.hostName comes from mkHost ({ networking.hostName = "colin"; }
   # in flake.nix) — it must match the hosts/<name> directory.
-  networking.enableIPv6 = false; # TalkTalk *still* don't support IPv6
+  # Yggdrasil's NixOS module requires global IPv6 to be enabled. Keep the
+  # TalkTalk WAN interface IPv6-disabled; ygg0 inherits the enabled default.
+  networking.enableIPv6 = true;
+  networking.dhcpcd.IPv6rs = false;
+  boot.kernel.sysctl."net.ipv6.conf.eno1.disable_ipv6" = true;
 
   # Open ports in the firewall.
   # networking.firewall.allowedTCPPorts = [ ... ];

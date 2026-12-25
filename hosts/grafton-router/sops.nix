@@ -36,6 +36,11 @@
       aws_access_key_secret = { };
       pppoe_password = { };
       wireguard_key = { };
+      # Proton VPN tunnel key, read by systemd-networkd for proton0.
+      proton_wireguard_key = {
+        group = "systemd-network";
+        mode = "0440";
+      };
       home_assistant_header = { };
       home_assistant_token = { };
       nginx_sso_client_secret = { };
@@ -50,6 +55,11 @@
         owner = "headscale";
       };
       tailscale_pre_auth_key = { };
+      yggdrasil_private_key = {
+        sopsFile = ./secrets/yggdrasil.yaml;
+        owner = "root";
+        mode = "0600";
+      };
       leigh_hackspace_tailscale_pre_auth_key = { };
       # Router -> grafton-hackspace-client key used by hackspace-tunnel-check to
       # ask the VM which layer is down (root in there is password-only, and

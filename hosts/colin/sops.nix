@@ -13,6 +13,11 @@
       tailscale_pre_auth_key = { };
       ap_passphrase = { };
       htpasswd = { };
+      yggdrasil_private_key = {
+        sopsFile = ./secrets/yggdrasil.yaml;
+        owner = "root";
+        mode = "0600";
+      };
 
       # Brave Search API key for the brave-search MCP server that
       # users/cjdell/opencode.nix spawns (BRAVE_API_KEY_FILE). colin is the one

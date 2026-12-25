@@ -12,12 +12,18 @@ rec {
   VLAN10_INTERFACE = "vlan10"; # experimental VLAN
   PODMAN_INTERFACE = "podman0"; # podman default-network bridge
   TAILSCALE_INTERFACE = "tailscale0";
+  YGGDRASIL_INTERFACE = "ygg0";
+  YGGDRASIL_SUBNET = "200::/7";
+  ROUTER_YGG_IPV6 = "200:94ff:505f:2ba4:b103:1bf2:f567:63c2";
+  DBTHR33_YGG_IPV6 = "200:d77e:1967:853d:5e7e:d947:7369:b225";
+  COLIN_YGG_IPV6 = "201:60ed:cc2b:8117:1ad2:bb19:695e:43d";
 
   # ---------------------------------------------------------------------------
   # Router addresses
   # ---------------------------------------------------------------------------
   LAN_IPV4 = "192.168.49.1"; # router on lan (192.168.49.1/24)
   VLAN10_IPV4 = "192.168.10.1"; # router on vlan10 (192.168.10.1/24)
+  ROUTER_PUBLIC_IPV4 = "51.148.168.145"; # Paid static PPPoE WAN address used by dbthr33/colin peering
 
   # LAN's /64 slice of the delegated prefix (subnet-id 0x49).
   # ⚠️ Self-expiring credential — the ISP owns this prefix. Before ever
@@ -82,6 +88,7 @@ rec {
   HTTPS_PORT = 443;
   STUN_PORT = 3479; # headscale DERP STUN
   TAILSCALE_PORT = 41641; # tailscale wireguard (all nodes)
+  YGGDRASIL_PORT = 12345; # private dbthr33/colin peering listener
   MDNS_PORT = 5353;
   HOME_ASSISTANT_PORT = 8123; # Home Assistant (host-network container)
   # meter-relay's web UI + /api. Single source of truth for the reverse-proxy

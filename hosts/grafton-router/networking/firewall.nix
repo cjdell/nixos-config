@@ -117,6 +117,9 @@ in
           tcp dport ${toString c.HTTPS_PORT}      accept comment "HTTPS from anywhere"
           udp dport ${toString c.STUN_PORT}       accept comment "STUN (headscale DERP)"
           udp dport ${toString c.TAILSCALE_PORT}  accept comment "Tailscale from anywhere"
+          # Peers may use dynamic ISP source addresses. Yggdrasil authenticates
+          # them with AllowedPublicKeys, so the firewall does not pin IPv4 sources.
+          tcp dport ${toString c.YGGDRASIL_PORT} accept comment "Yggdrasil peering from any source"
 
           # --- ICMP -------------------------------------------------------------------
           icmp type echo-request limit rate 10/second accept comment "allow ping (rate limited)"
@@ -196,6 +199,12 @@ in
 
           # LAN can initiate to VLAN10
           iifname ${c.LAN_INTERFACE} oifname ${c.VLAN10_INTERFACE} accept comment "LAN to VLAN10"
+
+          # LAN clients use their router default route to reach the private
+          # overlay. Keep this pair explicit rather than relying on the generic
+          # delegated-prefix accept below; ygg-v6-nat makes replies return via
+          # ygg0 instead of dbthr33 routing the LAN's public prefix via WAN.
+          iifname ${c.LAN_INTERFACE} oifname ${c.YGGDRASIL_INTERFACE} ip6 daddr ${c.YGGDRASIL_SUBNET} accept comment "LAN to Yggdrasil"
 
           # Thread mesh (services/otbr.nix): wpan0 is the Thread interface the
           # OTBR container runs on the host network namespace. Only NEW flows
@@ -421,6 +430,22 @@ in
           # interface delivered it. No legitimate LAN/VM source ever owns
           # fd7a:115c:a1e0::/48 — see the constant's comment.
           oifname ${c.LAN_INTERFACE} ip6 saddr ${c.TAILNET_V6_SUBNET} ip6 daddr { ${c.HACKSPACE_IPV6_SUBNET}, ${c.HACKSPACE_ULA_SUBNET} } masquerade comment "our tailnet -> hackspace v6: SNAT to the LAN address before the VM sees it"
+        }
+      '';
+    };
+
+    # LAN -> Yggdrasil needs a return path through the router too. Without
+    # masquerading, dbthr33 receives the LAN client's public IPv6 source and
+    # sends its reply through eno1/default; the reply then has to find its way
+    # back through the ISP and the router. SNAT to the router's ygg0 address
+    # makes the reply follow 200::/7 back over ygg0, where conntrack de-NATs it
+    # and forwards it to the original LAN client.
+    ygg-v6-nat = {
+      family = "inet";
+      content = ''
+        chain postrouting {
+          type nat hook postrouting priority srcnat; policy accept;
+          iifname ${c.LAN_INTERFACE} oifname ${c.YGGDRASIL_INTERFACE} ip6 daddr ${c.YGGDRASIL_SUBNET} masquerade comment "LAN to Yggdrasil: return replies via ygg0"
         }
       '';
     };
