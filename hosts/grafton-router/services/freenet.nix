@@ -51,7 +51,8 @@ in
     locations = freenetVhost.locations // {
       "/" = freenetVhost.locations."/" // {
         extraConfig = freenetVhost.locations."/".extraConfig + ''
-          allow 192.168.49.0/24;
+          allow ${constants.LAN_SUBNET};
+          allow ${constants.LAN_IPV6_SUBNET};
           deny all;
         '';
       };
