@@ -498,6 +498,22 @@
         "type": "github"
       }
     },
+    "kanidm_nixpkgs": {
+      "locked": {
+        "lastModified": 1798133650,
+        "narHash": "sha256-2rvXFYkA23euPm2t5DRYd3QPDFRqZ29gRciOCJCUpuU=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "cdaea047fcab9e534ffff5011e32872ec500665d",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "cdaea047fcab9e534ffff5011e32872ec500665d",
+        "type": "github"
+      }
+    },
     "llama-cpp": {
       "inputs": {
         "flake-parts": "flake-parts_3",
@@ -875,6 +891,7 @@
         "gc-rust-node": "gc-rust-node",
         "home-assistant-rust": "home-assistant-rust",
         "home-manager": "home-manager",
+        "kanidm_nixpkgs": "kanidm_nixpkgs",
         "llama-cpp": "llama-cpp",
         "llama-cpp-prism": "llama-cpp-prism",
         "microvm": "microvm",

@@ -13,6 +13,12 @@
     # nixos-unstable is the default nixpkgs for every host, including
     # grafton-router.
     nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
+    # Kanidm 1.12 is needed on grafton-router, but bumping the fleet-wide
+    # nixpkgs pin would also change unrelated packages and options. Keep a
+    # separate, reproducible pin for this one package set.
+    kanidm_nixpkgs = {
+      url = "github:NixOS/nixpkgs/cdaea047fcab9e534ffff5011e32872ec500665d";
+    };
     nixos-hardware = {
       # url = "git+file:///home/cjdell/Projects/nixos-hardware";
       url = "github:cjdell/nixos-hardware/master";
@@ -213,6 +219,7 @@
     {
       self,
       nixpkgs,
+      kanidm_nixpkgs,
       nixos-hardware,
       nixos-apple-silicon,
       nixos-utils,
@@ -480,9 +487,9 @@
         }).linuxPackages_latest.broadcom_sta.name;
 
       # kanidm 1.10 was marked insecure (EOL) and blocked the grafton-router
-      # rebuild on 2026-10-09; the router now runs kanidm_1_11 (1.11.2, no known
-      # vulnerabilities), so no kanidm entry belongs here. If a future nixpkgs
-      # bump EOLs it again, upgrade the domain one minor version at a time
+      # rebuild on 2026-10-09. The router now runs kanidm_1_12 (1.12.4), so no
+      # kanidm entry belongs here. If a future nixpkgs bump EOLs it again,
+      # upgrade the domain one minor version at a time
       # (https://kanidm.github.io/kanidm/master/server_updates.html) rather than
       # re-adding a permit.
 
@@ -519,6 +526,9 @@
 
       # pkgs used by the legacy machines below.
       pkgs = mkPkgs nixpkgs;
+
+      # Separate package set used only by hosts that need a newer Kanidm.
+      kanidmPkgs = inputs.kanidm_nixpkgs.legacyPackages.${system};
 
       # Upstream llama.cpp's flake packages build the FULL test suite by
       # default: .devops/nix/package.nix never sets LLAMA_BUILD_TESTS, so cmake's
@@ -620,7 +630,7 @@
           ++ (import (./hosts + "/${host}") inputs);
           specialArgs = {
             inherit inputs;
-            inherit llamaCppPkgs;
+            inherit llamaCppPkgs kanidmPkgs;
             llamaServerPackage = llama-cpp-prism.packages.${system'}.vulkan;
           };
         };
@@ -823,7 +833,7 @@
               microvm.nixosModules.host
             ]
             ++ (import ./hosts/grafton-router inputs);
-            specialArgs = { inherit inputs; };
+            specialArgs = { inherit inputs kanidmPkgs; };
           };
 
           # macbookair-nixos — the Apple M1 (Asahi) aarch64 build box

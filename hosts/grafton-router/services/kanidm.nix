@@ -1,15 +1,16 @@
 {
   config,
   pkgs,
+  kanidmPkgs,
   ...
 }:
 
 let
   KANIDM_PORT = 8999;
-  # 1.10.5 went EOL/insecure in nixpkgs (2026-10-09). Upgraded in place: domain
-  # backup taken first, then one minor step 1.10 -> 1.11 (kanidm requires
-  # sequential minor upgrades — see book/src/server_updates.md).
-  kanidm_pkg = pkgs.kanidm_1_11.withSecretProvisioning;
+  # Upgraded in place from 1.11.2: domain backup taken first, then one minor
+  # step 1.11 -> 1.12 (kanidm requires sequential minor upgrades — see
+  # book/src/server_updates.md).
+  kanidm_pkg = kanidmPkgs.kanidm_1_12.withSecretProvisioning;
 in
 {
   # Grant kanidm access to nginx group for ACME certificates
