@@ -19,7 +19,7 @@
 #   bundled), rocprofiler-register (NEEDED by hsa), rocm-core, and
 #   rocm-device-libs (the amdgcn bitcode comgr compiles kernels with).
 #
-# Tested end-to-end on zen1-nixos (RX 5700 XT): clinfo/fah-client enumerate
+# Tested end-to-end on zen1-nixos (RX 5600 XT): clinfo/fah-client enumerate
 # `gfx1010:xnack-` as an OpenCL 2.0 device, driver 3649.0 (HSA1.1,LC).
 pkgs:
 let

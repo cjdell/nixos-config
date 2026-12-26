@@ -10,7 +10,7 @@
 //!   `nvidia-smi --query-gpu` polling — one entry per GPU line, since the
 //!   asus-i7-6700 has two cards — and the control is `nvidia-smi -i N -pl`
 //!   (per-card NVML power cap).
-//! * `--gpu amd` — RX 5700 XT (zen1): amdgpu exposes everything natively in
+//! * `--gpu amd` — RX 5600 XT (zen1): amdgpu exposes everything natively in
 //!   sysfs (gpu_busy_percent, hwmon temps/power, pp_dpm clock tables); the
 //!   control is a write to `hwmon/power1_cap` (microwatts), which works with
 //!   the default ppfeaturemask on Navi 10 (verified on zen1).
@@ -448,7 +448,7 @@ fn ram_speed(dmi: &str) -> String {
 // gpu-panel on zen3): gpu_busy_percent, mem_info_vram_*, hwmon temps labelled
 // edge/junction/mem, power1_average/power1_cap in microwatts, pwm1 0..255,
 // and the current+max clocks out of the pp_dpm_sclk/pp_dpm_mclk tables. The
-// control is a write to power1_cap — verified on the RX 5700 XT (Navi 10)
+// control is a write to power1_cap — verified on the RX 5600 XT (Navi 10)
 // with the *default* ppfeaturemask: no overdrive bits needed for the cap.
 
 #[derive(Clone)]

@@ -2,7 +2,7 @@
 
 Folding-heater telemetry web panel — ONE app for every space heater in the
 fleet (asus-i7-6700-nixos: GTX 1060 6GB + GTX 970 via the proprietary driver,
-zen1-nixos: RX 5700 XT via amdgpu sysfs; more to come). Each heater differs
+zen1-nixos: RX 5600 XT via amdgpu sysfs; more to come). Each heater differs
 in what its GPU exposes, so the GPU half is pluggable behind one Sample
 schema; the CPU half (k10temp/coretemp, cpufreq, RAPL) is cross-vendor sysfs
 and shared. gpu-panel on zen3 is the overdrive-equipped sibling for AMD

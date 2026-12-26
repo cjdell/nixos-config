@@ -7,7 +7,7 @@
 [
   ../../common/desktop.nix
   ./christmas-display.nix
-  # folding@home space heater (native v8 client, CPU + RX 5700 XT OpenCL)
+  # folding@home space heater (native v8 client, CPU + RX 5600 XT OpenCL)
   ./folding-heater.nix
   ../../common/nfs.nix
   ../../common/nosleep.nix

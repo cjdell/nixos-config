@@ -79,7 +79,7 @@ All in `hosts/<name>`, on the `192.168.49.0/24` LAN with domain `grafton.lan`; t
 | **N100-NAS** | `.22` | Media/app NAS (Jellyfin, Immich, Silo, Grafana, qBittorrent, Postgres). **autoRollback ON** |
 | **GEN8-NAS** | `.23` | Bulk file + snapshot host (Samba/NFS, sanoid/syncoid) |
 | **N40L-NAS** | `.21` | Backup target (ZFS `sas-16tb`) |
-| **zen1-nixos** | `.51` | folding@home space heater (Ryzen 1800X + RX 5700 XT) |
+| **zen1-nixos** | `.51` | folding@home space heater (Ryzen 1800X + RX 5600 XT) |
 | **haswellatx-nixos** | `.54` | folding@home space heater + Plasma console (i5-4460, R9 290/390) |
 | **3d-printer-server** | `.60` | Klipper 3-D-print server (Smoothieboard) |
 | **asus-i7-6700-nixos** | `.65` | folding@home space heater + Plasma console (i7-6700, GTX 1060 + 970) |

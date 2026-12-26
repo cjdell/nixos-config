@@ -13,7 +13,7 @@
 # The panel has one GPU backend per vendor; a host says which one it is:
 #   gpu = "nvidia" + nvidiaSmi   asus-i7-6700 (GTX 1060 + GTX 970 via nvidia-smi;
 #                                one card + one cap slider per GPU line)
-#   gpu = "amd"                  zen1 (RX 5700 XT via amdgpu sysfs)
+#   gpu = "amd"                  zen1 (RX 5600 XT via amdgpu sysfs)
 # Adding the next heater (haswellatx, ...) is another folding-heater.nix that
 # imports this module and sets the two or three options below — never a copy
 # of the service or the crate.
@@ -67,7 +67,7 @@
     gpuName = lib.mkOption {
       type = lib.types.str;
       default = "";
-      example = "Radeon RX 5700 XT";
+      example = "Radeon RX 5600 XT";
       description = "Display name override (amdgpu sysfs exposes no product name).";
     };
 
