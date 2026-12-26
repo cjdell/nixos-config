@@ -95,7 +95,7 @@ type ServerConfig = {
 // apiKeyEnv at runtime, never stored here.
 const SERVERS: ServerConfig[] = [
   {
-    // Local default lane — Radiance Mistral 5 Nano. ai.defaultSwapEngine makes
+    // Local default lane — Radiance Breadchonk Nano. ai.defaultSwapEngine makes
     // it the target of both `gpu-mode llm` and a cold `r9700-current` request;
     // the looped Flash-Next lane remains the Strata primary/fallback. No bearer
     // key. The shim also advertises `r9700-current`, which never triggers a
@@ -103,7 +103,7 @@ const SERVERS: ServerConfig[] = [
     providerID: "strata",
     endpoint: "https://strata.ai.chrisdell.info/v1",
     endpointEnv: "STRATA_ENDPOINT",
-    stableID: "mistral-5-nano",
+    stableID: "breadchonk-nano",
     setDefault: true,
   },
   {

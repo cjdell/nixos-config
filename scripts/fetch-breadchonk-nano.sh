@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fetch the Radiance (.rad) container for Breadchonk-Nano-95B v3.0 — the
 # post-trained NemoChonk-Nano-95B-A7B-Preview that hosts/zen3-nixos/ai/
-# breadchonk-nano.nix serves as a trial swap lane on the R9700.
+# breadchonk-nano.nix serves as the default swap lane on the R9700.
 #
 # WHAT IT IS: chleba/breadchonk-nano-95b (v3.0) — JEPA temporal step-PRM +
 # derailment-DPO + orthogonal weight souping post-trained from 100% untouched

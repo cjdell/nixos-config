@@ -34,9 +34,9 @@ reasoning" — the model refines the hidden state instead of emitting a
   whole deal — win conditional on long-think-heavy traffic, which is exactly
   what the opencode agents on this box generate. As of 2026-12-21 that is why
   it remains the **Strata primary/fallback** lane (`ai.strataModel =
-  "qwen38-looped"`). Since 2026-12-25 the idle-card default is Radiance
-  `mistral-5-nano` (`ai.defaultSwapEngine`), so `gpu-mode llm` and a cold
-  `r9700-current` request load Radiance instead; this lane is still selectable
+  "qwen38-looped"`). Since 2026-12-26 the idle-card default is Radiance
+  `breadchonk-nano` (`ai.defaultSwapEngine`), so `gpu-mode llm` and a cold
+  `r9700-current` request load Breadchonk instead; this lane is still selectable
   by name, and the stock v31 unit remains a partner.
 
 ## What runs here

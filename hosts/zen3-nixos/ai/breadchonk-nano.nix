@@ -1,5 +1,5 @@
 # breadchonk-nano — Breadchonk-Nano-95B v3.0 on the R9700, the Radiance
-# TRIAL swap lane (:8105).
+# Default swap lane (:8105).
 #
 # WHY THIS LANE EXISTS: breadchonk-nano-95b (chleba, CHD-Data) is a
 # post-training of the EXACT base ./radiance-nano.nix serves
@@ -73,9 +73,9 @@
 # THE UNIT is swap-only (no wantedBy): strata-swap starts it on a `model`
 # mismatch while the llm lease is live, and ./gpu-mode.nix stops it for
 # sd/game/off through ai.strataEngineUnits. `kind = "radiance"` is the shim's
-# readiness/drain dialect (same as ./radiance-nano.nix). Trial lane: NOT
-# ai.defaultSwapEngine, no subdomain — the API prefix below and direct
-# 127.0.0.1:8105 are the whole surface until the A/B verdict.
+# readiness/drain dialect (same as ./radiance-nano.nix). It is the default
+# swap engine since 2026-12-26; no subdomain — the API prefix below and direct
+# 127.0.0.1:8105 are the whole surface.
 {
   config,
   lib,
@@ -138,10 +138,10 @@ let
           # The recipe also sets `checkpoint-inside: auto`, but that key is not
           # in the v2.13.0 schema (it belongs to the PRs the recipe header cites
           # as not-yet-released); Radiance refuses unknown keys at startup, so
-          # it stays out. The current lane's checkpoint-slots default behaviour
-          # applies instead.
+          # it stays out. Match the current lane's 48 slots: eight slots caused
+          # checkpoint eviction and full-prefill on resumed conversations.
           checkpoint-dtype: bf16
-          checkpoint-slots: 8
+          checkpoint-slots: 48
           # Host RAM for evicted attention blocks; TTL 0 keeps a conversation
           # until the memory is wanted (same as the current Radiance lane).
           prefix-cache-mib: 32768
@@ -186,7 +186,7 @@ in
   ];
 
   systemd.services.breadchonk-nano = {
-    description = "Radiance TP1 (Breadchonk-Nano-95B v3.0, 37G down-boost + MTP) on the R9700 — trial strata-swap lane";
+    description = "Radiance TP1 (Breadchonk-Nano-95B v3.0, 37G down-boost + MTP) on the R9700 — default strata-swap lane";
     documentation = [
       "https://radiance.stilldeadco.de"
       "https://codeberg.org/StillDeadcode/radiance"

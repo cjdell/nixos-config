@@ -34,7 +34,7 @@
 #                         engine), the fast Nano lane: :8104 swap entry + the
 #                         radiance. subdomain dashboard
 #   breadchonk-nano.nix - the same base post-trained (Breadchonk v3.0) on a
-#                         down-boosted Radiance pack — trial swap lane on :8105
+#                         down-boosted Radiance pack — default swap lane on :8105
 #   sd-server.nix       - Flux-schnell stable-diffusion.cpp server + sd. subdomain
 #                         (started by gpu-mode, NOT at boot)
 #   gpu-mode.nix        - the `gpu-mode` command: lease the R9700 to llm / sd /
@@ -116,10 +116,10 @@
     # subdomain. ConditionPathExists keeps it inert until
     # scripts/fetch-radiance-nano.sh has run.
     ./radiance-nano.nix
-    # The Breadchonk-Nano trial lane: the same NemoChonk base post-trained
+    # The Breadchonk-Nano default lane: the same NemoChonk base post-trained
     # (JEPA step-PRM + derailment DPO), on a third-party down-boosted Radiance
     # pack. :8105 swap entry; ConditionPathExists keeps it inert until
-    # scripts/fetch-breadchonk-nano.sh has run. Trial only — not the default.
+    # scripts/fetch-breadchonk-nano.sh has run. Default swap engine since 2026-12-26.
     ./breadchonk-nano.nix
     # ./ollama-bridge.nix
     ./recallium.nix
@@ -308,15 +308,15 @@
     #
     # Strata's own primary/fallback lane. It remains selectable by name on
     # :8080, but the idle-card default is separately selected by
-    # ai.defaultSwapEngine below (Radiance since 2026-12-25). The looped lane
+    # ai.defaultSwapEngine below (Breadchonk since 2026-12-26). The looped lane
     # stays here as the Strata primary because its recurrent-depth adapter is
     # useful for long-think agentic work (docs/looped-flash-next.md).
     ai.strataModel = "qwen38-looped";
 
-    # Radiance is the idle-card default: `gpu-mode llm`, a cold
+    # Breadchonk is the idle-card default: `gpu-mode llm`, a cold
     # `r9700-current` request, and OpenCode's default all select it. The
     # looped Flash-Next lane remains the Strata primary/fallback.
-    ai.defaultSwapEngine = "mistral-5-nano";
+    ai.defaultSwapEngine = "breadchonk-nano";
 
     environment.systemPackages = with pkgs; [
       rocmPackages.rocminfo
