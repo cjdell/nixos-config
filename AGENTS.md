@@ -629,6 +629,11 @@ Full details (step tables, `gpu-probe-traditional`, `gpu-probe-envtest`, `gpu-pr
   path equals the running one, the host is synced down to the live system and
   nothing needs switching. Do not destroy pre-existing submodule dirt
   (`crates/home-assistant-rust`) in the process.
+- **Complete sessions publish and deploy by default.** When a task reaches a
+  conclusion and needs no further instruction, commit the changes, push
+  `origin/main`, deploy to the intended host, and run `sudo nixos-confirm` on
+  autoRollback hosts. Verify the host and generation before deploying; do not
+  leave the work merely local.
 - **Back external claims with a web search before asserting them.** Local docs and memory are snapshots; upstreams move daily. Before saying an engine "does/doesn't support X", a model "can't fit Y", or a card "can't do Z", search the upstream README/issues and recent community measurements — then label every number **measured** vs **estimated** and the source. (2026-12-20: "Strata on a 2060 is laughable" was wrong in kind — Strata's published floor is 12 GB VRAM + 32 GB RAM with a documented VRAM-hot / RAM-experts / SSD-ngram hybrid tier; the honest claim was *this* box's 5.75 GiB VRAM sits below that floor, not that the engine refuses small cards.) "Will it run" estimator sites are estimates, not measurements — prefer upstream docs and first-person benchmark posts.
 - **Prefer helper scripts over inline one-liners** for repeated/complex operations (HA API calls, multi-step deploys, TFTP testing, …). Keep them in `scripts/` (committed) or `/tmp/` (scratch), make them idempotent, and give every network call a `timeout`.
 - **Set timeouts on everything that talks to the network** (`timeout N cmd`); bare `ssh`/`curl`/`ping` to a flaky or dead host will stall the session. Never `pgrep -f`/`pkill -f` with a pattern that matches your own shell's command line.
