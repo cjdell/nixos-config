@@ -143,6 +143,9 @@ sudo nixos-rebuild switch --flake .
   Orphaned `nix-daemon <pid>` workers can hold that lock indefinitely. Kill
   only those stale workers (TERM, then KILL if needed); leave the main
   `nix-daemon` and the active rebuild alone. The rebuild should then continue.
+- Check that builds are actually running and producing output; do not wait hours
+  for a stuck rebuild. Diagnose a stalled lock as above rather than starting
+  duplicate rebuilds.
 - Local `path:` inputs freeze at the `flake.lock` `narHash`; use
   `nix flake update <name>` after editing them. Prefer `git+file://` for local
   inputs with build trees.
