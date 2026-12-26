@@ -14,9 +14,9 @@ let
   # This port is published by stremio.nix, not by polyfin. Podman discards
   # port mappings on a container using --network=container:stremio.
   HOST_PORT = 18088;
-  # Polyfin 0.137.0, reviewed 2026-12-23. Pin the multi-architecture OCI
+  # Polyfin 0.153.0, reviewed 2026-12-26. Pin the multi-architecture OCI
   # index so update-containers cannot silently change the application.
-  IMAGE = "ghcr.io/moodiness/polyfin@sha256:308ff5d7b9432c1b7c594b1b146a5b8c948198d0bce7a9749588954495f05827";
+  IMAGE = "ghcr.io/moodiness/polyfin@sha256:4e552998d5238d71e64cc0b28a5e10717317324c32b32485d7e2d376e83a7fe5";
 
   # These are Polyfin's own global torrent trackers, not Torrentio stream
   # sources. Polyfin stores them in its embedded settings database and applies
