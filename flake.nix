@@ -109,6 +109,11 @@
       url = "git+file:///home/cjdell/Projects/gc-business/gc-rust-node";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # Freenet's supervised, self-updating peer and its NixOS module.
+    freenet = {
+      url = "github:freenet/freenet-core/v1.0.0";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     sops-nix = {
       url = "github:Mic92/sops-nix";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -227,6 +232,7 @@
       gc-rust-node,
       crane,
       home-assistant-rust,
+      freenet,
       sops-nix,
       home-manager,
       plasma-manager,

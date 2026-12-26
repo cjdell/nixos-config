@@ -2,6 +2,7 @@
   nixos-utils,
   sops-nix,
   home-manager,
+  freenet,
   ...
 }:
 
@@ -16,6 +17,8 @@
   nixos-utils.nixosModules.containers
   nixos-utils.nixosModules.notifications
   nixos-utils.nixosModules.health
+
+  freenet.nixosModules.default
 
   sops-nix.nixosModules.sops
   home-manager.nixosModules.home-manager

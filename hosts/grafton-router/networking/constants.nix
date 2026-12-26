@@ -107,6 +107,7 @@ rec {
   STUN_PORT = 3479; # headscale DERP STUN
   TAILSCALE_PORT = 41641; # tailscale wireguard (all nodes)
   YGGDRASIL_PORT = 12345; # private dbthr33/colin peering listener
+  FREENET_PORT = 31337; # Freenet peer-to-peer UDP transport
   MDNS_PORT = 5353;
   HOME_ASSISTANT_PORT = 8123; # Home Assistant (host-network container)
   # meter-relay's web UI + /api. Single source of truth for the reverse-proxy
