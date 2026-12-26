@@ -138,6 +138,11 @@ sudo nixos-rebuild switch --flake .
 - zen3-nixos is the fleet build server. A client without an authorized root key
   silently falls back to local builds; check `sudo cat /etc/nix/machines`.
 - Always run `sudo nixos-confirm` on autoRollback hosts.
+- If a rebuild hangs in `nix-instantiate --find-file nixos-system`, inspect
+  `sudo lslocks -o PID,COMMAND,PATH | grep /nix/var/nix/db/big-lock`.
+  Orphaned `nix-daemon <pid>` workers can hold that lock indefinitely. Kill
+  only those stale workers (TERM, then KILL if needed); leave the main
+  `nix-daemon` and the active rebuild alone. The rebuild should then continue.
 - Local `path:` inputs freeze at the `flake.lock` `narHash`; use
   `nix flake update <name>` after editing them. Prefer `git+file://` for local
   inputs with build trees.
