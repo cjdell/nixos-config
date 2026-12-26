@@ -10,8 +10,8 @@ let
   inherit (import ../../../utils/convert.nix { inherit lib; }) convertToEnvFile;
   # Per-system package set (nixos-utils' flake packages are nested by system).
   # Note: in a NixOS module `config.system` is the `system.*` options set, so
-  # the architecture must come from `pkgs.hostPlatform.system`.
-  containerUi = builtins.getAttr pkgs.hostPlatform.system inputs.nixos-utils.packages;
+  # the architecture must come from `pkgs.stdenv.hostPlatform.system`.
+  containerUi = builtins.getAttr pkgs.stdenv.hostPlatform.system inputs.nixos-utils.packages;
 in
 {
   # ============================================================================

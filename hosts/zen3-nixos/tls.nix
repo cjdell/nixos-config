@@ -63,7 +63,7 @@
     # the account key was copied to /var/lib/acme/.lego/accounts/ so lego
     # reuses it instead of registering a new account.
     #
-    # dnsProvider/dnsPropagationCheck are set PER-CERT below, not in
+    # dnsProvider/dns*PropagationCheck are set PER-CERT below, not in
     # `defaults`: with them in defaults the generated lego script came out
     # with --http (no --dns flag) even though nix eval reported the option
     # as inherited. Per-cert options demonstrably make it into the script.
@@ -77,7 +77,8 @@
     certs."ai.chrisdell.info" = {
       email = "me@chrisdell.info";
       dnsProvider = "route53";
-      dnsPropagationCheck = true;
+      dnsAuthoritativePropagationCheck = true;
+      dnsRecursivePropagationCheck = false;
       extraDomainNames = [ "*.ai.chrisdell.info" ];
       environmentFile = config.sops.templates."route-53-creds.env".path;
       group = config.services.nginx.group;

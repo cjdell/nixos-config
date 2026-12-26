@@ -97,7 +97,7 @@
         server = {
           host = "127.0.0.1";
           port = 8802;
-          cookie_secret_path = pkgs.writeText "cookie_secret_path" "12345678123456781234567812345678";
+          cookie_secret_path = "${pkgs.writeText "cookie_secret_path" "12345678123456781234567812345678"}";
           base_url = "https://tailscale.home.chrisdell.info/admin";
         };
         headscale = {
@@ -111,6 +111,7 @@
           enabled = true;
         };
         oidc = {
+          enabled = true;
           issuer = "https://kanidm.home.chrisdell.info/oauth2/openid/headscale";
           client_id = "headscale";
           client_secret_path = "${config.sops.secrets.headscale_secret.path}";

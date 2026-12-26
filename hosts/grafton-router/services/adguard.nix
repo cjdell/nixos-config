@@ -7,11 +7,9 @@ in
     enable = true;
     # Any changes made through the web UI will be thrown away
     mutableSettings = false;
-    # Admin UI port
-    port = 8153;
     settings = {
       # Admin UI listen address (NGINX proxies this)
-      host = "127.0.0.1";
+      http.address = "127.0.0.1:8153";
 
       # Split DNS for internal network services. Allows things to still work without internet access.
       user_rules = [

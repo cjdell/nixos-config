@@ -90,7 +90,8 @@ in
 
     defaults = {
       dnsProvider = "route53";
-      dnsPropagationCheck = true;
+      dnsAuthoritativePropagationCheck = true;
+      dnsRecursivePropagationCheck = false;
       email = "me@chrisdell.info"; # Your email for Let's Encrypt notifications
       # server = "https://acme-staging-v02.api.letsencrypt.org/directory";
     };

@@ -159,6 +159,7 @@ in
     ];
 
     after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
     # No wantedBy: the R9700 is a lease. Nothing starts this at boot or during
     # a switch; strata-swap or `systemctl start radiance-nano` brings it up.
     wantedBy = [ ];

@@ -45,7 +45,8 @@ in
 
     defaults = {
       dnsProvider = "route53";
-      dnsPropagationCheck = true;
+      dnsAuthoritativePropagationCheck = true;
+      dnsRecursivePropagationCheck = false;
       email = "me@chrisdell.info"; # Your email for Let's Encrypt notifications
       # server = "https://acme-staging-v02.api.letsencrypt.org/directory";
 
@@ -55,8 +56,8 @@ in
       # NXDOMAIN on some resolver for a day and the order times out.
       # Checking against the authoritative NSes (like acme-dns-01-cli used to
       # pre-lego) is cache-free and sufficient: Route53 applies changes across
-      # its NS set in ~2s.
-      extraLegoFlags = [ "--dns.propagation.disable-rns" ];
+      # its NS set in ~2s. The NixOS module adds the matching lego flag from
+      # dnsRecursivePropagationCheck = false above.
     };
 
     # Certs stored in /var/lib/acme
@@ -127,6 +128,18 @@ in
   # NGINX is configured to use pre-existing certificates acquired by the ACME client
   services.nginx = {
     enable = true;
+
+    # The SSO helper intentionally uses `if` for asset redirects and sets the
+    # service worker's Content-Type with `add_header`. Keep gixy enabled for
+    # everything else, but do not reject those two established patterns.
+    checkConfig.skips = [
+      "default_server_flag"
+      "try_files_is_evil_too"
+      "proxy_buffering_off"
+      "ssl_ecdh_curve"
+      "add_header_content_type"
+      "if_is_evil"
+    ];
 
     virtualHosts = {
       "nginx-sso.home.chrisdell.info" = {

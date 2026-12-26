@@ -9,7 +9,7 @@
 let
   mkSSOVirtualHost = import ../../../utils/nginx-sso-helper.nix;
   # Per-system package set (frigate-monitor's flake packages are nested by system)
-  fm = inputs.frigate-monitor.packages.${pkgs.hostPlatform.system}.default;
+  fm = inputs.frigate-monitor.packages.${pkgs.stdenv.hostPlatform.system}.default;
 in
 {
   # ============================================================================

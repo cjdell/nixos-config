@@ -1,6 +1,7 @@
 {
   config,
   pkgs,
+  kanidmOldPkgs,
   ...
 }:
 
@@ -8,7 +9,7 @@ let
   constants = import ../constants.nix;
   KANIDM_DOMAIN = "kanidm.${constants.BASE_DOMAIN}";
   KANIDM_PORT = 8999;
-  kanidm_pkg = pkgs.kanidm_1_11.withSecretProvisioning;
+  kanidm_pkg = kanidmOldPkgs.kanidm_1_11.withSecretProvisioning;
 in
 {
   # The Kanidm service needs to read the ACME private key through nginx's

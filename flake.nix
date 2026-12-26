@@ -6,22 +6,27 @@
 # the flag overrides the fallback value, not the remote scheduling.
 # sudo nixos-rebuild boot   --flake .
 # sudo nixos-rebuild switch --flake .
-# (--impure is no longer needed: the deepseek-harness fork now fetches its
-# dependencies purely, and N100-NAS uses pkgs.stdenv.hostPlatform.system.)
+# (--impure is no longer needed: N100-NAS uses pkgs.stdenv.hostPlatform.system.)
 {
   inputs = {
     # nixos-unstable is the default nixpkgs for every host, including
     # grafton-router.
-    nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
+    nixpkgs.url = "github:NixOS/nixpkgs/cdaea047fcab9e534ffff5011e32872ec500665d";
     # Kanidm 1.12 is needed on grafton-router, but bumping the fleet-wide
     # nixpkgs pin would also change unrelated packages and options. Keep a
     # separate, reproducible pin for this one package set.
     kanidm_nixpkgs = {
       url = "github:NixOS/nixpkgs/cdaea047fcab9e534ffff5011e32872ec500665d";
     };
+    # Colin remains on Kanidm 1.11.2. This pin predates that release being
+    # marked insecure; do not add a permittedInsecurePackages exception.
+    kanidm_1_11_nixpkgs = {
+      url = "github:NixOS/nixpkgs/09063bd1f2b36fd9fd793c36dfade7bd40a93dfc";
+    };
     nixos-hardware = {
       # url = "git+file:///home/cjdell/Projects/nixos-hardware";
       url = "github:cjdell/nixos-hardware/master";
+      inputs.nixpkgs.follows = "nixpkgs";
     };
     # Asahi Linux support for hosts/macbookair-nixos (M1, aarch64-linux): the
     # Asahi kernel, peripheral firmware and `hardware.asahi` options. Follows
@@ -46,13 +51,14 @@
     };
     # microvm host module (grafton-router's virtual-machines/ use it).
     microvm = {
-      url = "github:microvm-nix/microvm.nix";
+      url = "github:microvm-nix/microvm.nix/2439516f8a0021296b2ffc10d5cd67f984263ae8";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     # frigate-whisper: VAD + whisper.cpp transcription of Frigate camera audio.
     # Local path input (the hosted copy is still referenced from grafton-router).
     frigate-whisper = {
       url = "path:/home/cjdell/Projects/frigate-whisper";
+      inputs.nixpkgs.follows = "nixpkgs";
     };
     # frigate-monitor: static scene-change detection for Frigate cameras.
     frigate-monitor = {
@@ -101,26 +107,14 @@
     # pin (gc-rust-node/flake.lock), and zen3 just references the built drv.
     gc-rust-node = {
       url = "git+file:///home/cjdell/Projects/gc-business/gc-rust-node";
-    };
-    # The DeepSeek Harness fork (trusted-authority-surface branch) serving the
-    # forked Web GUI as a service (common/dsh-web-service.nix). The GitHub
-    # input is self-sufficient: the fork fetches its dependency closure with
-    # `fetchPnpmDeps` (a fixed-output store) and builds fully in the Nix
-    # sandbox, so no machine-local checkout or `node_modules` is needed and
-    # the flake evaluates purely. The fork pins its own nixpkgs (does NOT
-    # follow this flake's) and builds the whole pnpm workspace into one
-    # self-contained package. After editing/committing the fork, push the
-    # branch and refresh with:
-    #   nix flake lock --update-input deepseek-harness
-    deepseek-harness = {
-      url = "github:cjdell/deepseek-harness/trusted-authority-surface";
+      inputs.nixpkgs.follows = "nixpkgs";
     };
     sops-nix = {
       url = "github:Mic92/sops-nix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     home-manager = {
-      url = "github:nix-community/home-manager/master";
+      url = "github:nix-community/home-manager/b6cc56a63aff4bbf35f9b147820d3ff55a4acdce";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     plasma-manager = {
@@ -212,7 +206,10 @@
     };
     # Bleeding-edge Zed: source build tracking zed main (via zed.overlays.default),
     # replaces nixpkgs' zed-editor package which ships the prebuilt release channel.
-    zed.url = "github:zed-industries/zed";
+    zed = {
+      url = "github:zed-industries/zed";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
@@ -220,6 +217,7 @@
       self,
       nixpkgs,
       kanidm_nixpkgs,
+      kanidm_1_11_nixpkgs,
       nixos-hardware,
       nixos-apple-silicon,
       nixos-utils,
@@ -229,7 +227,6 @@
       gc-rust-node,
       crane,
       home-assistant-rust,
-      deepseek-harness,
       sops-nix,
       home-manager,
       plasma-manager,
@@ -252,6 +249,13 @@
       # own pinned nixpkgs and is a single derivation shared by every host.
       zed-editor-overlay = _final: _prev: {
         # zed-editor = zed.packages.${system}.default;
+      };
+
+      # nixos-utils' health SPA pins wasm-bindgen 0.2.129; the current
+      # nixpkgs default CLI is 0.2.130 and rejects that schema. Use the
+      # versioned CLI while it exists, and retain the default on older pins.
+      wasm-bindgen-cli-overlay = _final: prev: {
+        wasm-bindgen-cli = prev.wasm-bindgen-cli_0_2_129 or prev.wasm-bindgen-cli;
       };
 
       # ddcci-driver (out-of-tree DDC/CI module) fails to compile against Linux
@@ -516,6 +520,7 @@
           # prebuilt release binary that nixpkgs' zed-editor packages.
           overlays = [
             zed-editor-overlay
+            wasm-bindgen-cli-overlay
             ddcci-driver-overlay
             broadcom-sta-overlay
             smartctl-exporter-overlay
@@ -527,8 +532,10 @@
       # pkgs used by the legacy machines below.
       pkgs = mkPkgs nixpkgs;
 
-      # Separate package set used only by hosts that need a newer Kanidm.
-      kanidmPkgs = inputs.kanidm_nixpkgs.legacyPackages.${system};
+      # Separate package sets used only by hosts that need a specific Kanidm
+      # release. Keep colin's 1.11.2 package on its last safe pin.
+      kanidmPkgs = mkPkgsFor system inputs.kanidm_nixpkgs;
+      kanidmOldPkgs = mkPkgsFor system inputs.kanidm_1_11_nixpkgs;
 
       # Upstream llama.cpp's flake packages build the FULL test suite by
       # default: .devops/nix/package.nix never sets LLAMA_BUILD_TESTS, so cmake's
@@ -630,7 +637,7 @@
           ++ (import (./hosts + "/${host}") inputs);
           specialArgs = {
             inherit inputs;
-            inherit llamaCppPkgs kanidmPkgs;
+            inherit llamaCppPkgs kanidmPkgs kanidmOldPkgs;
             llamaServerPackage = llama-cpp-prism.packages.${system'}.vulkan;
           };
         };

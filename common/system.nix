@@ -38,11 +38,6 @@ in
     # colin).
     ./build-client.nix
 
-    # The forked DeepSeek Harness Web GUI as an always-on LAN service —
-    # declared authorities are the operator's own surface (see
-    # common/dsh-web-service.nix and docs/dsh-fork/). Off by default; enable
-    # services.dshWebHarness on the host that should serve it.
-    ./dsh-web-service.nix
   ];
 
   # Every host gets the fleet CLI set unless it says otherwise (see the option

@@ -150,8 +150,7 @@ sudo nixos-rebuild switch --flake .
   `docs/pi5-netboot.md`, `docs/sd-server.md`, `docs/strata.md`,
   `docs/looped-flash-next.md`, `docs/qwen4-35b.md`,
   `docs/mistral5-nano-radiance.md`, `docs/deepseek-v41.md`, `docs/lfm3.md`,
-  `docs/recallium.md`, `docs/opencode-supervisor.md`, `docs/dsh-harness.md`,
-  `docs/ik-llama-cuda-build.md`.
+  `docs/recallium.md`, `docs/opencode-supervisor.md`, `docs/ik-llama-cuda-build.md`.
 - llama-log-viewer: `crates/llama-log-viewer/README.md`.
 - grafton-router: `docs/meter-relay.md`, `docs/hass-rs.md`,
   `docs/thread-border-router.md`, `docs/leighhack-tailscale.md`.

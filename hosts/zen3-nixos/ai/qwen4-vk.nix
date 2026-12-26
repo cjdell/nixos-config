@@ -70,6 +70,7 @@ in
     documentation = [ "https://github.com/harsha-gouru/qwen4-vk" ];
 
     after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
     # No wantedBy: the R9700 is a lease (./gpu-mode.nix). Only `gpu-mode`-aware
     # manual starts bring it up; `gpu-mode sd|game|off` stops it via
     # ai.strataEngineUnits (mkAfter below).

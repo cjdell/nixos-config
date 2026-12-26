@@ -10,7 +10,7 @@ let
   mkSSOVirtualHost = import ../../../utils/nginx-sso-helper.nix;
   inherit (import ../../../utils/convert.nix { inherit lib; }) convertToEnvFile;
   # Per-system package set (frigate-whisper's flake packages are nested by system)
-  fw = inputs.frigate-whisper.packages.${pkgs.hostPlatform.system}.default;
+  fw = inputs.frigate-whisper.packages.${pkgs.stdenv.hostPlatform.system}.default;
 in
 {
   # ============================================================================

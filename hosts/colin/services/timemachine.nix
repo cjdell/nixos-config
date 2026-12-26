@@ -67,8 +67,11 @@ in
   services.avahi.enable = true;
   # NixOS defaults both publishing switches to off; static service files are
   # ignored until user-service publishing is explicitly enabled.
-  services.avahi.publish.enable = true;
-  services.avahi.publish.userServices = true;
+  services.avahi.settings.publish = {
+    disable-publishing = false;
+    disable-user-service-publishing = false;
+    publish-addresses = true;
+  };
   environment.etc."avahi/services/time-machine.service".text = ''
     <?xml version="1.0" standalone='no'?><!--*-nxml-*-->
     <!DOCTYPE service-group SYSTEM "avahi-service.dtd">

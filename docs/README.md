@@ -49,8 +49,6 @@ file lists everything.
 - gtt-vram.md — GTT VRAM notes
 - rx580-usefulness.md — RX 580 usefulness notes
 - r9700-smu-hangs.md — R9700 SMU hangs
-- dsh-harness.md — DeepSeek Harness web GUI
-- dsh-fork/ — DeepSeek Harness fork notes
 
 ## Services & infra
 - hass-rs.md — hass-rs shadow hub
