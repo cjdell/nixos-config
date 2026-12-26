@@ -49,7 +49,9 @@ let
   # entirely — that is the knob for "no radio attached", not a wrong guess:
   # matching a different CP210x would hand OTBR someone else's serial line.
   # If the stick is ever swapped for another, update this string.
-  rcpSerial = "d01311ed57c9eb1198a28b4f1d69213e";
+  # Permanently disabled: an empty serial removes the udev rule, container,
+  # and every OTBR helper unit from the generated configuration.
+  rcpSerial = "";
   rcpDev = "/dev/otbr-rcp";
 
   # Kernel-managed udev symlink for this exact stick (verified name on
