@@ -22,8 +22,9 @@
 # agentic tasks 1.7-1.8x faster in wall clock from the token savings;
 # held-out PPL 5.2793 vs 5.2966 for the plain breadchonk IQ2R-XL.
 #
-# TEXT-ONLY: mm-max-patches must stay 0 — the 3.11 GiB Pixtral tower does not
-# fit alongside this pack on small machines. This lane has no vision.
+# VISION: the lane serves with mm-max-patches: 4096 and
+# vision-tower-placement: ram, keeping the 3.11 GiB Pixtral tower in pinned
+# host memory. Do not set mm-max-patches to 0 (that serves text only).
 #
 # Every file is pinned by repo revision + upstream size + LFS SHA-256, so a
 # moved HEAD or a truncated download cannot pass as a model file. Model data

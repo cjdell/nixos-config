@@ -32,11 +32,11 @@
 # the A/B against ./radiance-nano.nix (scripts/bench-radiance.sh, same
 # prompts) is for.
 #
-# TEXT-ONLY: mm-max-patches: 0 keeps the 3.11 GiB Pixtral tower out — the
-# pack's author measured with it off on small machines and it does not fit
-# alongside this build there. DEVIATION from ./radiance-nano.nix, which
-# carries the full BF16 vision tower in RAM: this lane has NO vision. If
-# multimodal ever matters here, that is a reason to keep the Radiance lane.
+# VISION: mm-max-patches: 4096 caps each encoder pass at 4096 patches, and
+# vision-tower-placement: ram keeps the 3.11 GiB Pixtral tower in pinned
+# host memory rather than spending the card's nearly-full VRAM on it. The
+# pack's author measured with the tower off on small machines; this 32 GiB
+# R9700 lane keeps it in RAM beside the expert pool.
 #
 # THE PLACEMENT: expert_tiered like the current lane, but the host pool is
 # 16 GiB, not the recipe's 22.5: the recipe's number is sized for a 16 GiB
@@ -109,15 +109,16 @@ let
         breadchonk-nano:
           model: /models/${pack}
           tp: 1
-          # Tiered: the text-only load (33.93 GiB) exceeds the ~28 GiB weights
+          # Tiered: the text load (33.93 GiB) exceeds the ~28 GiB weights
           # pool; the spill goes to the pinned host pool below.
           placement: expert_tiered
           host-pool-mib: 16384
           kv-cache-dtype: fp8
           state-cache-dtype: f32
           embedding-placement: ram
-          # Text-only: the Pixtral tower stays out (see header).
-          mm-max-patches: 0
+          # Vision input; keep the Pixtral tower in pinned host RAM.
+          mm-max-patches: 4096
+          vision-tower-placement: ram
           # The recipe's adaptive draft block, verbatim.
           num-speculative-tokens: 3
           draft-window: fixed

@@ -60,6 +60,8 @@ type ModelsResponse = {
     // live `-c` value — used as the context fallback.
     max_model_len?: number
     architecture?: { input_modalities?: string[]; output_modalities?: string[] }
+    // Radiance reports image support here instead of architecture.
+    capabilities?: { image?: boolean }
     status?: { value?: string }
   }>
 }
@@ -342,9 +344,11 @@ export default Plugin.define({
                 : {}),
             ...(Array.isArray(entry.architecture?.input_modalities)
               ? { input: entry.architecture?.input_modalities }
-              : s.input
-                ? { input: s.input }
-                : {}),
+              : entry.capabilities?.image === true
+                ? { input: ["text", "image"] }
+                : s.input
+                  ? { input: s.input }
+                  : {}),
             ...(Array.isArray(entry.architecture?.output_modalities)
               ? { output: entry.architecture?.output_modalities }
               : s.output
@@ -361,7 +365,9 @@ export default Plugin.define({
             (old, i) =>
               old.id === entries[i].id &&
               old.nCtx === entries[i].nCtx &&
-              old.loaded === entries[i].loaded,
+              old.loaded === entries[i].loaded &&
+              JSON.stringify(old.input) === JSON.stringify(entries[i].input) &&
+              JSON.stringify(old.output) === JSON.stringify(entries[i].output),
           )
         if (!same) {
           detected.set(s.providerID, entries)
