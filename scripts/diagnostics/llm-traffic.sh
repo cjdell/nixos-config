@@ -8,9 +8,9 @@
 # truth for "who asked".
 #
 # usage:
-#   ./scripts/llm-traffic.sh            # last 30 min, grouped summary
-#   ./scripts/llm-traffic.sh -n 120     # last 120 min
-#   ./scripts/llm-traffic.sh -f         # follow live (one line per request)
+#   ./scripts/diagnostics/llm-traffic.sh            # last 30 min, grouped summary
+#   ./scripts/diagnostics/llm-traffic.sh -n 120     # last 120 min
+#   ./scripts/diagnostics/llm-traffic.sh -f         # follow live (one line per request)
 #
 # Notes:
 #   * nginx logs IP + User-Agent + path, NOT max_tokens. The 2000-token calls

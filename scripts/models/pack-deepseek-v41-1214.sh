@@ -12,9 +12,9 @@
 # Idempotent: an existing ds4.txt is left alone unless --force.
 #
 # Usage:
-#   scripts/pack-deepseek-v41-1214.sh
-#   scripts/pack-deepseek-v41-1214.sh --force
-#   scripts/pack-deepseek-v41-1214.sh --dry-run
+#   scripts/models/pack-deepseek-v41-1214.sh
+#   scripts/models/pack-deepseek-v41-1214.sh --force
+#   scripts/models/pack-deepseek-v41-1214.sh --dry-run
 set -euo pipefail
 
 MODELS=/models-nvme/deepseek-v41-1214
@@ -50,7 +50,7 @@ for f in "$MODELS"/Maya-XS/*.gguf; do
   [ -f "$f" ] && shards+=("Maya-XS/${f##*/}")
 done
 if [ "${#shards[@]}" = 0 ]; then
-  echo "no Maya-XS/*.gguf in $MODELS — run: scripts/fetch-deepseek-v41-1214.sh" >&2
+  echo "no Maya-XS/*.gguf in $MODELS — run: scripts/models/fetch-deepseek-v41-1214.sh" >&2
   exit 1
 fi
 echo "shards  ${shards[*]}"

@@ -5,9 +5,9 @@
 # oids from unsloth/Qwen4-35B-A3B-GGUF at the pinned revision below.
 #
 # Usage:
-#   scripts/fetch-qwen4-alderlake.sh          # download/resume and verify
-#   scripts/fetch-qwen4-alderlake.sh --check  # verify only, no network
-#   scripts/fetch-qwen4-alderlake.sh --list   # print the pinned files
+#   scripts/models/fetch-qwen4-alderlake.sh          # download/resume and verify
+#   scripts/models/fetch-qwen4-alderlake.sh --check  # verify only, no network
+#   scripts/models/fetch-qwen4-alderlake.sh --list   # print the pinned files
 set -euo pipefail
 
 REV=3260a77d6f04ad2a5b227b1915b6a1d148140fad

@@ -44,7 +44,7 @@ PINNED=(
 # The mmproj must stay OUT of the pack: pictures need Maya's vision_pack.py
 # folder, not llama.cpp's mmproj, and pack_gguf indexes every *.gguf it is not
 # told about. The vision tower comes from /models-nvme/vision/ (built by
-# scripts/vision-pack-deepseek-v41.sh), NOT from this mmproj.
+# scripts/models/vision-pack-deepseek-v41.sh), NOT from this mmproj.
 #
 # --without is NOT the way to do that (learned live: it means "this shard of the
 # split holds only its Engram tables, take them from --engram" and refuses to run

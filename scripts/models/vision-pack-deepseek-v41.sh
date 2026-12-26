@@ -24,11 +24,11 @@
 # --force.
 #
 # Usage:
-#   scripts/vision-pack-deepseek-v41.sh              # download + pack
-#   scripts/vision-pack-deepseek-v41.sh --force      # re-download + re-pack
-#   scripts/vision-pack-deepseek-v41.sh --download   # download only
-#   scripts/vision-pack-deepseek-v41.sh --pack-only  # vision_pack.py on existing files
-#   scripts/vision-pack-deepseek-v41.sh --reindex    # re-run pack_gguf.py --force
+#   scripts/models/vision-pack-deepseek-v41.sh              # download + pack
+#   scripts/models/vision-pack-deepseek-v41.sh --force      # re-download + re-pack
+#   scripts/models/vision-pack-deepseek-v41.sh --download   # download only
+#   scripts/models/vision-pack-deepseek-v41.sh --pack-only  # vision_pack.py on existing files
+#   scripts/models/vision-pack-deepseek-v41.sh --reindex    # re-run pack_gguf.py --force
 set -euo pipefail
 
 MODELS=/models-nvme/deepseek-v41
@@ -155,7 +155,7 @@ fi
 echo
 echo "re-indexing the pack to include the vision tower ..."
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
-"$SCRIPT_DIR/pack-deepseek-v41.sh" --force
+"$SCRIPT_DIR/../pack-deepseek-v41.sh" --force
 
 echo
 echo "Now verify the engine sees the vision tensors:"

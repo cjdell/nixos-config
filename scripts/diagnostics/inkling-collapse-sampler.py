@@ -18,7 +18,7 @@ Triggers (all deduped per kind, DEDUP_S between dumps):
   stalled      generating with the same prompt_tokens/generated for ~60 s.
 
 Usage:
-  inkling-collapse-sampler.py [--out DIR] [--interval S] [--self-test]
+  scripts/diagnostics/inkling-collapse-sampler.py [--out DIR] [--interval S] [--self-test]
 Run it as root (journal + the nginx access log are root-readable).
 """
 

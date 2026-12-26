@@ -9,18 +9,18 @@
 #   vision/   — BF16 vision tower (972 MB, shared across quants)
 #
 # After fetching, build the pack:
-#   scripts/pack-deepseek-v41-1214.sh
+#   scripts/models/pack-deepseek-v41-1214.sh
 #
 # Disk: ~283 GB needed on /models-nvme (WD_BLACK 931 GB root).
 # The 116.8 GB of expert shards are what the engine page-caches into RAM;
 # the 161.3 GB Engram tables stream from NVMe during decode.
 #
 # Usage:
-#   scripts/fetch-deepseek-v41-1214.sh              # fetch all
-#   scripts/fetch-deepseek-v41-1214.sh --weights    # shards only
-#   scripts/fetch-deepseek-v41-1214.sh --dspark     # drafter only
-#   scripts/fetch-deepseek-v41-1214.sh --vision     # vision tower only
-#   scripts/fetch-deepseek-v41-1214.sh --check      # verify existing files
+#   scripts/models/fetch-deepseek-v41-1214.sh              # fetch all
+#   scripts/models/fetch-deepseek-v41-1214.sh --weights    # shards only
+#   scripts/models/fetch-deepseek-v41-1214.sh --dspark     # drafter only
+#   scripts/models/fetch-deepseek-v41-1214.sh --vision     # vision tower only
+#   scripts/models/fetch-deepseek-v41-1214.sh --check      # verify existing files
 set -euo pipefail
 
 REPO=peasantsmith/DeepSeek-V4.1-Flash-1214-Maya-GGUF
@@ -131,5 +131,5 @@ fi
 echo
 if [ "$CHECK_ONLY" = 0 ]; then
   echo "Download complete. Next: build the pack."
-  echo "  scripts/pack-deepseek-v41-1214.sh"
+  echo "  scripts/models/pack-deepseek-v41-1214.sh"
 fi
