@@ -60,9 +60,16 @@ in
   # journalctl -u postgres-cert
   systemd.services.postgres-cert = {
     script = ''
-      mkdir -p ~postgres
-      chown -R postgres:postgres ~postgres
-      cd ~postgres
+      data_dir=${config.services.postgresql.dataDir}
+      mkdir -p "$data_dir"
+      # The data directory contains the whole database. Repair a restored tree
+      # only when its owner is wrong; do not walk it on every service start.
+      if [ "$(stat -c %U "$data_dir")" != "postgres" ]; then
+        chown -R postgres:postgres "$data_dir"
+      else
+        chown postgres:postgres "$data_dir"
+      fi
+      cd "$data_dir"
       if [ -f PG_VERSION ]; then
         if [ ! -f server.crt ]; then
           ${pkgs.sudo}/bin/sudo -u postgres ${pkgs.openssl}/bin/openssl req -new -x509 -days 3650 -nodes -text -out server.crt -keyout server.key -subj "/CN=N100-NAS.grafton.lan"

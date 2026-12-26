@@ -48,13 +48,22 @@ in
   };
 
   system.activationScripts.frigate = ''
-    # Create config and storage directories
-    mkdir -p /electronerds/ds-cameras/storage
-    mkdir -p /electronerds/ds-cameras/config
+    uid=${toString FRIGATE_UID}
+    gid=users
+    base=/electronerds/ds-cameras
 
-    # Ensure correct permissions
-    chown -R ${toString FRIGATE_UID}:users  /electronerds/ds-cameras
-    chmod -R g+rw                           /electronerds/ds-cameras
+    # Create config and storage directories
+    mkdir -p "$base/storage" "$base/config"
+
+    # Repair a restored tree recursively only when its owner is wrong. Normal
+    # activations must not walk recordings and other large media trees.
+    if [ "$(stat -c %u "$base")" != "$uid" ]; then
+      chown -R "$uid:$gid" "$base"
+      chmod -R g+rw "$base"
+    else
+      chown "$uid:$gid" "$base" "$base/config" "$base/storage"
+      chmod g+rwX "$base" "$base/config" "$base/storage"
+    fi
   '';
 
   services.nginx.virtualHosts."cameras.${constants.BASE_DOMAIN}" = mkSSOVirtualHost {

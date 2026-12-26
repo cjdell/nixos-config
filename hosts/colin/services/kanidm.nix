@@ -171,8 +171,15 @@ in
 
   system.activationScripts.kanidm = ''
     mkdir -p /srv/kanidm
-    chown -R kanidm:kanidm /srv/kanidm
-    chmod -R g+rwX /srv/kanidm
+    # Repair a restored tree only when its owner is wrong; normal activations
+    # must not recursively rewrite the database.
+    if [ "$(stat -c %U /srv/kanidm)" != "kanidm" ]; then
+      chown -R kanidm:kanidm /srv/kanidm
+      chmod -R g+rwX /srv/kanidm
+    else
+      chown kanidm:kanidm /srv/kanidm
+      chmod g+rwX /srv/kanidm
+    fi
   '';
 
   services.nginx.virtualHosts."${KANIDM_DOMAIN}" = {
