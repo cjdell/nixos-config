@@ -84,6 +84,17 @@ let
       proxy_buffering off;
     '';
   };
+
+  # The public MCP vhost is mounted at `/`. Keeping `/mcp` in proxy_pass
+  # there would make `/foo` become `/mcpfoo`; rewrite explicitly instead and
+  # leave proxy_pass without a URI so nginx cannot normalize it ambiguously.
+  recalliumMcpPublicLocation = recalliumMcpLocation // {
+    proxyPass = "http://127.0.0.1:8001";
+    extraConfig = recalliumMcpLocation.extraConfig + ''
+      rewrite ^/$ /mcp break;
+      rewrite ^/(.*)$ /mcp/$1 break;
+    '';
+  };
 in
 {
   # Self-heal the Recallium MCP endpoint. The app's MCP server intermittently
@@ -361,7 +372,7 @@ in
       "recallium-mcp.ai.chrisdell.info" = {
         useACMEHost = "ai.chrisdell.info";
         forceSSL = true;
-        locations."/" = recalliumMcpLocation;
+        locations."/" = recalliumMcpPublicLocation;
       };
     };
   };

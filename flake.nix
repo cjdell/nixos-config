@@ -481,6 +481,18 @@
         });
       };
 
+      # Clang supports NSConstantString but not GNUstep's configure probe for
+      # GCC's -fconstant-string-class option. Preseed that probe and select the
+      # class explicitly so gnustep-base and its Objective-C consumers build.
+      gnustep-base-overlay = final: prev: {
+        gnustep-base = prev.gnustep-base.overrideAttrs (old: {
+          configureFlags = (old.configureFlags or [ ]) ++
+            [ "gs_cv_objc_compiler_supports_constant_string_class=yes" ];
+          NIX_CFLAGS_COMPILE = (old.NIX_CFLAGS_COMPILE or "") +
+            " -fno-blocks -fconstant-string-class=NSConstantString";
+        });
+      };
+
       # broadcom-sta's package name embeds BOTH its release (…-271-63) and the
       # kernel it builds against (-7.2.9), so a hardcoded
       # permittedInsecurePackages entry goes stale on every nixpkgs/kernel bump
@@ -530,6 +542,7 @@
             ddcci-driver-overlay
             broadcom-sta-overlay
             smartctl-exporter-overlay
+            gnustep-base-overlay
           ];
         };
 

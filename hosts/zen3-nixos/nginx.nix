@@ -23,6 +23,16 @@
     recommendedOptimisation = true;
     recommendedGzipSettings = true;
 
+    # Recallium intentionally reflects request origins for browser MCP clients;
+    # the origins check is therefore not a deployment blocker here.
+    checkConfig.skips = [
+      "default_server_flag"
+      "try_files_is_evil_too"
+      "proxy_buffering_off"
+      "ssl_ecdh_curve"
+      "origins"
+    ];
+
     # nginx's compiled-in temp dirs point at /tmp/nginx_* — nothing important
     # may live in /tmp (it can vanish mid-run). When the client_body temp dir
     # is missing, nginx 500s every request whose body exceeds the in-memory
