@@ -200,6 +200,11 @@ utilization is above 80%.
 
 ## Workflow conventions
 
+- **Prefer declarative changes.** All suggested configuration changes should be
+  expressed declaratively in the appropriate NixOS/Home Manager modules whenever
+  possible; use imperative commands or manual setup only when declarative
+  configuration is not possible.
+
 Publish and deploy completed work by default; verify each touched checkout is
 content-identical to `origin/main` and clean. Do not destroy pre-existing
 submodule dirt. Avoid heavy builds unless required, set timeouts on network
