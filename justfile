@@ -71,19 +71,19 @@ local-max-jobs := `grep -q '^max-jobs = 0' /etc/nix/nix.conf 2>/dev/null && echo
 
 # Switch the current host (canonical rebuild)
 rebuild:
-    sudo nixos-rebuild switch --flake . {{ local-max-jobs }}
+    ./scripts/nix-rebuild.sh switch --flake . {{ local-max-jobs }}
 
 # Build the current host into the boot generation (reboot to activate)
 reboot:
-    sudo nixos-rebuild boot --flake . {{ local-max-jobs }}
+    ./scripts/nix-rebuild.sh boot --flake . {{ local-max-jobs }}
 
 # Rebuild any host:  just rebuild-host N100-NAS
 rebuild-host host:
-    sudo nixos-rebuild switch --flake .#{{ host }} {{ local-max-jobs }}
+    ./scripts/nix-rebuild.sh switch --flake .#{{ host }} {{ local-max-jobs }}
 
 # Boot-build any host:  just reboot-host N100-NAS
 reboot-host host:
-    sudo nixos-rebuild boot --flake .#{{ host }} {{ local-max-jobs }}
+    ./scripts/nix-rebuild.sh boot --flake .#{{ host }} {{ local-max-jobs }}
 
 # On autoRollback hosts (N100-NAS, grafton-router) the machine rolls itself back
 # and reboots within ~5 minutes unless the new generation is confirmed.
