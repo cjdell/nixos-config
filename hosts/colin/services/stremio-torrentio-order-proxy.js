@@ -347,6 +347,7 @@ function fetchTorrentio(requestPath, configured = false) {
       const chunks = [];
       let size = 0;
       response.on('data', (chunk) => {
+        chunks.push(chunk);
         size += chunk.length;
         if (size > MAX_UPSTREAM_RESPONSE_BYTES) {
           response.destroy(new Error('Torrentio upstream response too large'));
