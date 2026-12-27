@@ -60,7 +60,9 @@ in
         enabled = true;
         issuerUrl = "https://kanidm.${constants.BASE_DOMAIN}/oauth2/openid/immich";
         profileSigningAlgorithm = "none";
-        roleClaim = "groups";
+        # Kanidm's groups claim contains SPNs, not Immich's literal admin/user
+        # roles. Leave role mapping unset so the linked existing admin is preserved.
+        roleClaim = "immich_role";
         scope = "openid email profile groups";
         signingAlgorithm = "ES256";
         storageLabelClaim = "preferred_username";

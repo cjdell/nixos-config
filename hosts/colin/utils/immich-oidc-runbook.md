@@ -2,14 +2,16 @@
 
 ## Status and scope
 
-This is a configuration/runbook change only. No rebuild, switch, confirmation,
-or live database mutation was performed for this change. The default stage is
-`link`; interactive linking and a fresh OIDC login are still required before
-cutover.
+The existing admin was linked through Immich's authenticated OAuth-link API and
+a fresh OIDC login was verified on 2026-12-27. The admin remains `isAdmin=true`
+with `oauthId` set to the built-in Kanidm subject. The admin password was reset
+for the authenticated link; the new password is stored only in the root-only
+`/root/immich-admin-credentials.json`, and a pre-change database backup is at
+`/root/immich-pre-oauth-link-20261227.dump`.
 
-The existing uncommitted Kanidm, sops, media, VPN, Jellyfin, and ThirtyFile work
-is intentionally left untouched. In particular, this runbook does not add a
-Kanidm person, change the built-in admin, or add custom claim maps.
+The default stage remains `link`: password login is still enabled and no cutover
+has been performed. This runbook does not add a Kanidm person, change the
+built-in admin, or add custom claim maps.
 
 ## Configuration stages
 
@@ -22,7 +24,9 @@ and sets `IMMICH_CONFIG_FILE`; this is not a partial environment overlay.
 - client ID `immich`, issuer
   `https://kanidm.electronerds.com/oauth2/openid/immich`
 - `client_secret_post`, ES256, and standard `groups` /
-  `preferred_username` claims
+  `preferred_username` claims. `roleClaim` is `immich_role`: Kanidm's `groups`
+  values are SPNs, not Immich's literal `admin`/`user` roles, so they must not be
+  used for role mapping
 - `clientSecret._secret` names only the existing sops file path. The NixOS
   module loads that file through a runtime credential. Do not replace this with
   a placeholder or a literal value.
@@ -145,10 +149,11 @@ After cutover, repeat the feature, PKCE, and user queries. Also verify that the
 rendered photos nginx configuration contains no nginx-sso auth locations and
 that a fresh native OIDC login still works with password login disabled.
 
-## Remaining verification
+## Verification completed
 
-Interactive linking and a fresh OIDC login have **not** been completed in this
-session. The running Kanidm returned 404 for the not-yet-deployed Immich client,
-and the public discovery request timed out. The live Immich database still has
-only `admin@electronerds.com` with no linked `oauthId`. No successful migration
-is claimed until the steps above are completed and verified by the operator.
+- The authenticated link returned the existing `admin@electronerds.com` user with
+  `oauthId=00000000-0000-0000-0000-000000000000`.
+- A fresh native OIDC login returned HTTP 201 for the same admin with
+  `isAdmin=true`; auto-registration remains disabled.
+- The database contains exactly one user, and the linked admin remains
+  `isAdmin=true`.
