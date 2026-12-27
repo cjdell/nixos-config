@@ -261,11 +261,26 @@ const imageMime = (value: unknown): string => String(value ?? "").split(";", 1)[
 
 /** Return why an inline image cannot be used, or undefined when it should pass through. */
 const imageSourceProblem = (mimeValue: unknown, source: any): string | undefined => {
-  const mime = imageMime(mimeValue ?? source?.mediaType)
+  const url = source?.type === "url" ? String(source.url ?? "") : ""
+  const comma = url.indexOf(",")
+  const header = comma < 0 ? "" : url.slice(5, comma)
+  const urlMime = /^data:/i.test(url) && comma >= 0 ? header.split(";", 1)[0] : ""
+  const declared = imageMime(mimeValue ?? source?.mediaType)
+  // An asset without a declared type gets application/octet-stream; a data URL
+  // can still tell us that this is an image.
+  const mime = declared === "application/octet-stream" && urlMime ? imageMime(urlMime) : declared || imageMime(urlMime)
   if (!mime.startsWith("image/")) return undefined
   if (!IMAGE_MIMES.has(mime)) return "unsupported image type"
-  // URL and provider-reference sources have no local payload to validate here.
-  if (source?.type === "url" || source?.type === "ref") return undefined
+  // These lanes require inline media. A provider-side reference cannot be
+  // replayed by OpenCode's OpenAI-compatible adapter, so omit it rather than
+  // aborting every later turn; URL sources may still carry inline data URLs.
+  if (source?.type === "ref") return "provider image reference cannot be replayed"
+  if (source?.type === "url") {
+    if (!url) return "invalid or empty image payload"
+    if (!/^data:/i.test(url)) return "remote image URL cannot be replayed"
+    if (comma < 0 || !/(?:^|;)base64(?:;|$)/i.test(header)) return "invalid or empty image payload"
+    return imageSourceProblem(mime, { type: "base64", data: url.slice(comma + 1), mediaType: mime })
+  }
   if (!source || (source.type !== "base64" && source.type !== "bytes")) return "invalid or empty image payload"
 
   let bytes: Buffer | undefined
@@ -294,8 +309,9 @@ const fileImageProblem = (item: any): string | undefined => {
   if (!mime.startsWith("image/")) return undefined
   if (!IMAGE_MIMES.has(mime)) return "unsupported image type"
   if (typeof item.uri !== "string" || item.uri.length === 0) return "invalid or empty image payload"
-  // Remote and file URLs are not inline payloads; leave them for the provider/tool to handle.
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(item.uri) && !/^data:/i.test(item.uri)) return undefined
+  // These lanes accept inline data URLs only; remote and file URLs cannot be
+  // replayed by the provider and would otherwise reject the whole request.
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(item.uri) && !/^data:/i.test(item.uri)) return "remote image URL cannot be replayed"
 
   let data: string
   if (/^data:/i.test(item.uri)) {
