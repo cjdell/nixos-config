@@ -87,8 +87,15 @@
   # with a fallback (white square) cursor and missing window-decoration icons.
   # Point GTK/GNOME at the installed Adwaita theme instead and neutralise the
   # stale KDE GTK files.
-  {
+  ({ pkgs, ... }: {
     home-manager.users.cjdell = {
+      programs.gnome-shell = {
+        enable = true;
+        extensions = [
+          { package = pkgs.gnomeExtensions.appindicator; }
+        ];
+      };
+
       gtk = {
         enable = true;
         theme.name = "Adwaita";
@@ -135,5 +142,5 @@
         };
       };
     };
-  }
+  })
 ]
