@@ -1,6 +1,10 @@
 # Create a virtual host protected by Colin's local nginx-sso/Kanidm login.
 let
   constants = import ../constants.nix;
+  swJs = builtins.toFile "sw.js" ''
+    self.addEventListener("install", function(e) { e.waitUntil(self.skipWaiting()); });
+    self.addEventListener("activate", function(e) { e.waitUntil(self.clients.claim()); });
+  '';
   mkSSOVirtualHost =
     {
       proxyPass,
@@ -48,10 +52,13 @@ let
       };
 
       # Avoid an app service worker bypassing the auth locations on update.
-      locations."/sw.js" = {
+      # Serve the file directly instead of using return: return bypasses the
+      # server's allow/deny gates in gixy's security checks.
+      locations."= /sw.js" = {
+        alias = swJs;
         extraConfig = ''
-          return 200 'self.addEventListener("install", function(e) { e.waitUntil(self.skipWaiting()); }); self.addEventListener("activate", function(e) { e.waitUntil(self.clients.claim()); });';
-          add_header Content-Type application/javascript;
+          types { }
+          default_type application/javascript;
           add_header Cache-Control no-cache;
         '';
       };
@@ -75,10 +82,9 @@ let
 
       locations."@error401" = {
         extraConfig = ''
-          set $redirect_uri $scheme://$http_host$request_uri;
-          if ($request_uri ~* "\.(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2|ttf|eot)$") {
-            set $redirect_uri $scheme://$http_host/;
-          }
+          # http.nix maps static-asset requests to the site root without an
+          # if-in-location, which gixy correctly rejects.
+          set $redirect_uri $sso_redirect_uri;
           return 302 https://nginx-sso.${constants.BASE_DOMAIN}/login?go=$redirect_uri;
         '';
       };

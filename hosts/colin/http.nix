@@ -114,6 +114,13 @@ in
     enable = true;
 
     commonHttpConfig = ''
+      # Keep the SSO error redirect in the HTTP context. This preserves the
+      # static-asset special case without an if-in-location directive.
+      map $request_uri $sso_redirect_uri {
+        ~*\.(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2|ttf|eot)$ $scheme://$http_host/;
+        default $scheme://$http_host$request_uri;
+      }
+
       # ThirtyFile single-user mode rejects every Sec-Fetch-Site value except
       # same-origin/none. Opening it from the launcher, or returning from
       # nginx-sso.electronerds.com, uses a sibling hostname on the same
@@ -162,7 +169,8 @@ in
           "= /ip" = {
             return = "200 \"$remote_addr\\n\"";
             extraConfig = ''
-              add_header Content-Type text/plain;
+              types { }
+              default_type text/plain;
               add_header Cache-Control "no-store";
             '';
           };
@@ -177,7 +185,8 @@ in
         locations."/" = {
           return = "200 'Hello'";
           extraConfig = ''
-            add_header Content-Type text/plain;
+            types { }
+            default_type text/plain;
           '';
         };
       };
