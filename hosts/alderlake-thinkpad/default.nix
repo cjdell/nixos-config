@@ -67,6 +67,9 @@
 
       # Epic/GOG/Amazon launcher; uses the Steam runtime + Proton enabled below.
       heroic
+
+      # VR streaming to the Quest; SteamVR is provided by programs.steam below.
+      alvr
     ];
 
     programs.steam.enable = true;
