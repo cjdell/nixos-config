@@ -12,7 +12,7 @@
     ];
 
     services.udev.packages = [
-      pkgs.platformio-core
+      # pkgs.platformio-core
       pkgs.openocd
     ];
 
