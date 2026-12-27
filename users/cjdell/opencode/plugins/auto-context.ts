@@ -204,11 +204,13 @@ const decodeBase64 = (value: string): Buffer | undefined => {
   const compact = value.replace(/\s/g, "")
   if (!compact || !/^[A-Za-z0-9+/\-_]*={0,2}$/.test(compact)) return undefined
   const normalized = compact.replace(/-/g, "+").replace(/_/g, "/")
-  if (normalized.length % 4 !== 0) return undefined
-  const bytes = Buffer.from(normalized, "base64")
+  if (normalized.length % 4 === 1) return undefined
+  const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=")
+  const bytes = Buffer.from(padded, "base64")
   if (bytes.length === 0) return undefined
   // Buffer decoding is permissive; require a canonical round trip so malformed
-  // payloads are omitted instead of being sent to the provider.
+  // payloads are omitted instead of being sent to the provider. Accept unpadded
+  // base64 too, since providers and data URLs commonly omit the padding.
   if (bytes.toString("base64").replace(/=+$/, "") !== normalized.replace(/=+$/, "")) return undefined
   return bytes
 }
@@ -255,15 +257,16 @@ const imageDimensions = (mime: string, bytes: Buffer): { width: number; height: 
   return undefined
 }
 
+const imageMime = (value: unknown): string => String(value ?? "").split(";", 1)[0].trim().toLowerCase()
+
 /** Return why an inline image cannot be used, or undefined when it should pass through. */
-const imageProblem = (part: any): string | undefined => {
-  if (part?.type !== "media") return undefined
-  const media = part.media
-  const source = media?.source
-  if (!source || (source.type !== "base64" && source.type !== "bytes")) return undefined
-  const mime = String(media.mediaType ?? source.mediaType ?? "").toLowerCase()
+const imageSourceProblem = (mimeValue: unknown, source: any): string | undefined => {
+  const mime = imageMime(mimeValue ?? source?.mediaType)
   if (!mime.startsWith("image/")) return undefined
   if (!IMAGE_MIMES.has(mime)) return "unsupported image type"
+  // URL and provider-reference sources have no local payload to validate here.
+  if (source?.type === "url" || source?.type === "ref") return undefined
+  if (!source || (source.type !== "base64" && source.type !== "bytes")) return "invalid or empty image payload"
 
   let bytes: Buffer | undefined
   if (source.type === "base64") {
@@ -280,15 +283,53 @@ const imageProblem = (part: any): string | undefined => {
   return undefined
 }
 
+const imageProblem = (part: any): string | undefined =>
+  part?.type === "media" ? imageSourceProblem(part.media?.mediaType, part.media?.source) : undefined
+
+// The read tool returns images as file items in a tool result's content array, rather than as
+// top-level media parts. Validate their data URLs (and bare base64) with the same checks.
+const fileImageProblem = (item: any): string | undefined => {
+  if (item?.type !== "file") return undefined
+  const mime = imageMime(item.mime)
+  if (!mime.startsWith("image/")) return undefined
+  if (!IMAGE_MIMES.has(mime)) return "unsupported image type"
+  if (typeof item.uri !== "string" || item.uri.length === 0) return "invalid or empty image payload"
+  // Remote and file URLs are not inline payloads; leave them for the provider/tool to handle.
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(item.uri) && !/^data:/i.test(item.uri)) return undefined
+
+  let data: string
+  if (/^data:/i.test(item.uri)) {
+    const comma = item.uri.indexOf(",")
+    const header = comma < 0 ? "" : item.uri.slice(5, comma)
+    if (comma < 0 || !/(?:^|;)base64(?:;|$)/i.test(header)) return "invalid or empty image payload"
+    data = item.uri.slice(comma + 1)
+  } else {
+    data = item.uri
+  }
+  return imageSourceProblem(mime, { type: "base64", data, mediaType: mime })
+}
+
 const omitBadImages = (messages: any[], sessionID: string): number => {
   let omitted = 0
+  const note = (problem: string) => {
+    omitted++
+    return { type: "text", text: `[Image attachment omitted: ${problem}.]` }
+  }
   for (const message of messages) {
     if (!Array.isArray(message?.content)) continue
     message.content = message.content.map((part: any) => {
       const problem = imageProblem(part)
-      if (problem === undefined) return part
-      omitted++
-      return { type: "text", text: `[Image attachment omitted: ${problem}.]` }
+      if (problem !== undefined) return note(problem)
+      if (part?.type === "tool-result" && part.result?.type === "content" && Array.isArray(part.result.value)) {
+        part.result = {
+          ...part.result,
+          value: part.result.value.map((item: any) => {
+            const problem = fileImageProblem(item)
+            return problem === undefined ? item : note(problem)
+          }),
+        }
+      }
+      return part
     })
   }
   if (omitted > 0) console.warn(`auto-context: omitted ${omitted} unusable image(s) for session ${sessionID}`)
