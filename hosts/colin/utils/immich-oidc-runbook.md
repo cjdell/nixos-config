@@ -9,9 +9,10 @@ for the authenticated link; the new password is stored only in the root-only
 `/root/immich-admin-credentials.json`, and a pre-change database backup is at
 `/root/immich-pre-oauth-link-20261227.dump`.
 
-The default stage remains `link`: password login is still enabled and no cutover
-has been performed. This runbook does not add a Kanidm person, change the
-built-in admin, or add custom claim maps.
+The stage is now `cutover`: OAuth auto-launch is enabled and password login is
+disabled. The cutover was deployed and confirmed on colin on 2026-12-27, and a
+fresh native OIDC login was verified with password login disabled. This runbook
+does not add a Kanidm person, change the built-in admin, or add custom claim maps.
 
 ## Configuration stages
 
@@ -37,8 +38,8 @@ The stage flag has these effects:
 
 | Stage | OAuth | Password login | Photos nginx |
 | --- | --- | --- | --- |
-| `link` (default) | enabled, auto-registration off | still enabled as fallback | direct proxy; no nginx-sso auth layer |
-| `cutover` | enabled, auto-registration off, auto-launch on | disabled | direct proxy; no nginx-sso auth layer |
+| `link` | enabled, auto-registration off | still enabled as fallback | direct proxy; no nginx-sso auth layer |
+| `cutover` (current) | enabled, auto-registration off, auto-launch on | disabled | direct proxy; no nginx-sso auth layer |
 
 Both stages use the direct photos proxy. There is no `auth_request`,
 `/sso-auth`, or `@error401` nginx-sso location. The link endpoint still requires
@@ -157,3 +158,6 @@ that a fresh native OIDC login still works with password login disabled.
   `isAdmin=true`; auto-registration remains disabled.
 - The database contains exactly one user, and the linked admin remains
   `isAdmin=true`.
+- After cutover, the live feature flags report `oauthAutoLaunch=true` and
+  `passwordLogin=false`; a fresh native OIDC login returned HTTP 201 for the same
+  admin with `isAdmin=true`.

@@ -13,7 +13,7 @@ let
   # link the built-in Kanidm account without being locked out. Stage 2 is only
   # for use after the link and a fresh OIDC login have been verified (see
   # ../utils/immich-oidc-runbook.md).
-  oidcStage = "link";
+  oidcStage = "cutover";
   oidcCutover = oidcStage == "cutover";
   photosProxyLocation = {
     proxyPass = "http://127.0.0.1:2283";
