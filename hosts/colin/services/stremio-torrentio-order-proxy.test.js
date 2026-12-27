@@ -29,12 +29,12 @@ function cacheMetadata({ pieceLength, pieceCount, files }) {
   ]);
 }
 
-test('torrent ordering always puts the highest seeder counts first', () => {
+test('torrent ordering puts the highest seeder counts first when streams are equal', () => {
   const streams = [
-    stream('Compatible x264/AAC | torrentio|1080p | 👤 20'),
-    stream('HEVC/TrueHD | torrentio|1080p | 👤 1,200'),
-    stream('Unknown | torrentio|720p | 👤 500'),
-    stream('Compatible x264/AAC | torrentio|1080p | 👤 50'),
+    stream('First | torrentio|1080p | 👤 20'),
+    stream('Second | torrentio|1080p | 👤 1,200'),
+    stream('Third | torrentio|720p | 👤 500'),
+    stream('Fourth | torrentio|1080p | 👤 50'),
   ];
 
   assert.deepEqual(
@@ -61,6 +61,95 @@ test('seeder metadata handles comma-separated counts and missing values', () => 
   assert.equal(streamMetadata(stream('No seeder count')).seeders, 0);
 });
 
+test('codec metadata recognises Fire TV-compatible streams and direct links', () => {
+  const compatible = streamMetadata({
+    title: 'Example | torrentio|1080p | 👤 10',
+    url: 'https://media.example/movie.mp4',
+    behaviorHints: {
+      bingeGroup: 'torrentio|1080p|BluRay|x264',
+      filename: 'Example.1080p.x264.AAC.mp4',
+      videoCodec: 'H.264',
+      audioCodec: 'AAC',
+      hdrType: 'SDR',
+    },
+  });
+  assert.equal(compatible.videoCodec, 'h264');
+  assert.equal(compatible.audioCodec, 'aac');
+  assert.equal(compatible.compatibility, 2);
+  assert.equal(compatible.direct, true);
+
+  const incompatible = streamMetadata({
+    title: 'Example | torrentio|1080p HDR | 👤 10',
+    infoHash: 'a'.repeat(40),
+    behaviorHints: {
+      bingeGroup: 'torrentio|1080p|BluRay|hevc|10bit|HDR',
+      filename: 'Example.1080p.HEVC.10bit.AAC.mkv',
+    },
+  });
+  assert.equal(incompatible.videoCodec, 'hevc/av1');
+  assert.equal(incompatible.hdr, 'hdr');
+  assert.equal(incompatible.compatibility, 0);
+  assert.equal(incompatible.direct, false);
+});
+
+test('direct and fully cached streams are preferred over cold torrents', (t) => {
+  const cacheRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'polyfin-cache-'));
+  t.after(() => fs.rmSync(cacheRoot, { recursive: true, force: true }));
+
+  const cached = 'a'.repeat(40);
+  const cold = 'b'.repeat(40);
+  fs.mkdirSync(path.join(cacheRoot, cached), { recursive: true });
+  fs.writeFileSync(path.join(cacheRoot, cached, 'bitfield'), Buffer.from([0xff]));
+
+  const compatibleHints = {
+    bingeGroup: 'torrentio|1080p|x264',
+    filename: 'Example.1080p.x264.AAC.mp4',
+  };
+  const streams = [
+    { title: 'Cold compatible', infoHash: cold, behaviorHints: compatibleHints },
+    { title: 'Cached compatible', infoHash: cached, behaviorHints: compatibleHints },
+    { title: 'Direct compatible', url: 'https://media.example/movie.mp4', behaviorHints: compatibleHints },
+  ];
+
+  assert.deepEqual(
+    rankStreams(streams, cacheRoot).map((item) => item.title),
+    ['Direct compatible', 'Cached compatible', 'Cold compatible'],
+  );
+});
+
+test('a fully cached torrent avoids a cold compatible torrent', (t) => {
+  const cacheRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'polyfin-cache-'));
+  t.after(() => fs.rmSync(cacheRoot, { recursive: true, force: true }));
+
+  const cached = 'a'.repeat(40);
+  const cold = 'b'.repeat(40);
+  fs.mkdirSync(path.join(cacheRoot, cached), { recursive: true });
+  fs.writeFileSync(path.join(cacheRoot, cached, 'bitfield'), Buffer.from([0xff]));
+
+  const streams = [
+    {
+      title: 'Cold compatible',
+      infoHash: cold,
+      behaviorHints: { bingeGroup: 'torrentio|1080p|x264', filename: 'Example.x264.AAC.mp4' },
+    },
+    {
+      title: 'Cached HEVC',
+      infoHash: cached,
+      behaviorHints: { bingeGroup: 'torrentio|1080p|hevc', filename: 'Example.HEVC.mkv' },
+    },
+  ];
+
+  assert.deepEqual(
+    rankStreams(streams, cacheRoot).map((item) => item.title),
+    ['Cached HEVC', 'Cold compatible'],
+  );
+});
+
+test('malformed stream entries and non-array input fail closed', () => {
+  assert.deepEqual(rankStreams(null), []);
+  assert.doesNotThrow(() => rankStreams([null, { title: 'Valid | torrentio|720p' }]));
+});
+
 test('stream and asset paths use the configured upstream routes', () => {
   assert.equal(
     upstreamPath('stream/movie/tt0000001.json', true),
@@ -68,6 +157,8 @@ test('stream and asset paths use the configured upstream routes', () => {
   );
   assert.equal(upstreamPath('images/logo_v1.png'), '/images/logo_v1.png');
   assert.throws(() => upstreamPath('../etc/passwd'), /invalid Torrentio path/);
+  assert.throws(() => upstreamPath('images/%2e%2e/secret'), /invalid Torrentio path/);
+  assert.throws(() => upstreamPath('images/%2fsecret'), /invalid Torrentio path/);
 });
 
 test('persistent cache progress outranks seeders and quality', (t) => {
@@ -89,6 +180,7 @@ test('persistent cache progress outranks seeders and quality', (t) => {
   assert.equal(cacheProgress(moreCached, cacheRoot), 2 / 8);
   assert.equal(cacheProgress(uncached, cacheRoot), 0);
   assert.equal(cacheProgress('../not-an-info-hash', cacheRoot), 0);
+  assert.equal(cacheProgress(lessCached, null), 0);
 
   const streams = [
     {

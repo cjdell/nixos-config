@@ -17,7 +17,7 @@ let
   # 1080p/720p/480p streams and hide bandwidth-heavy or ambiguous entries.
   TORRENTIO_QUALITY_FILTER = "4k,brremux,other,unknown,cam,scr";
   # Native config segments are separated by '|'. The ordering helper applies
-  # its seed-count ranking after Torrentio returns the filtered streams.
+  # readiness, codec and seed-count ranking after Torrentio returns the filtered streams.
   TORRENTIO_STREAM_CONFIG = "qualityfilter=${TORRENTIO_QUALITY_FILTER}|sort=seeders|minseeders=5";
 
   # Colin's private LAN/fleet/VPN ranges and tailnet; no public address is trusted.
@@ -115,8 +115,8 @@ let
       }
 
       # The in-namespace ordering helper fetches Torrentio and re-ranks the
-      # filtered JSON by seeder count. Manifest and image assets stay on the
-      # existing paths.
+      # filtered JSON by readiness, codec, cache progress and seeder count.
+      # Manifest and image assets stay on the existing paths.
       location /torrentio/stream/ {
         proxy_pass http://127.0.0.1:${toString TORRENTIO_ORDER_PROXY_PORT};
         proxy_http_version 1.1;

@@ -13,15 +13,27 @@ const UPSTREAM_CONFIG = process.env.TORRENTIO_STREAM_CONFIG ||
   'qualityfilter=4k,brremux,other,unknown,cam,scr|sort=seeders|minseeders=5';
 const UI_ORIGIN = process.env.STREMIO_UI_ORIGIN ||
   'https://stremio.electronerds.com';
+// Bounded reads keep a malformed cache entry or upstream response from
+// exhausting the container. Normal torrent metadata and stream responses are
+// far below these limits; oversized entries simply use the safe fallback.
+const MAX_CACHE_METADATA_BYTES = 16 * 1024 * 1024;
+const MAX_CACHE_BITFIELD_BYTES = 64 * 1024 * 1024;
+const MAX_UPSTREAM_RESPONSE_BYTES = 32 * 1024 * 1024;
+const MAX_BENCODE_DEPTH = 64;
+
 // Torrentio supplies the quality and minimum-seeder filters. This second pass
-// only changes the order: persistent Stremio cache progress comes first, then
-// seeder count, quality and original position. The bitfield is Stremio's
-// verified-piece cache, so it remains useful after playback stops and across
-// container restarts; the in-memory /stats.json endpoint does not.
+// only changes the order: direct links and fully cached torrents come first,
+// followed by H.264/AAC-compatible streams, persistent cache progress, seeders,
+// quality and original position. The bitfield is Stremio's verified-piece cache,
+// so it remains useful after playback stops and across container restarts; the
+// in-memory /stats.json endpoint does not.
 // Stremio persists the torrent metadata beside its bitfield in the cache
 // directory's "cache" file. Decode just enough bencode to use it without
 // starting a torrent or asking the in-memory stats endpoint for progress.
 function parseBencode(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length > MAX_CACHE_METADATA_BYTES) {
+    throw new Error('invalid bencode buffer');
+  }
   let offset = 0;
 
   function readString() {
@@ -43,7 +55,9 @@ function parseBencode(buffer) {
   }
 
   function readValue(depth = 0) {
-    if (depth > 64 || offset >= buffer.length) throw new Error('invalid bencode value');
+    if (depth > MAX_BENCODE_DEPTH || offset >= buffer.length) {
+      throw new Error('invalid bencode value');
+    }
     const marker = buffer[offset];
     if (marker === 105) { // i
       const end = buffer.indexOf(101, offset + 1);
@@ -84,10 +98,26 @@ function parseBencode(buffer) {
   return value;
 }
 
+function readCacheFile(directory, name, maxBytes) {
+  try {
+    const filename = path.join(directory, name);
+    const stat = fs.statSync(filename);
+    if (!stat.isFile() || stat.size > maxBytes) return null;
+    const contents = fs.readFileSync(filename);
+    // The file may have grown between stat and read; never trust that race.
+    return contents.length <= maxBytes ? contents : null;
+  } catch {
+    return null;
+  }
+}
+
 function readTorrentMetadata(directory) {
+  const cache = readCacheFile(directory, 'cache', MAX_CACHE_METADATA_BYTES);
+  if (!cache) return null;
+
   let root;
   try {
-    root = parseBencode(fs.readFileSync(path.join(directory, 'cache')));
+    root = parseBencode(cache);
   } catch {
     return null;
   }
@@ -100,8 +130,9 @@ function readTorrentMetadata(directory) {
   if (!Number.isSafeInteger(pieceLength) || pieceLength <= 0 || !Buffer.isBuffer(pieces)) {
     return null;
   }
+  if (pieces.length === 0 || pieces.length % 20 !== 0) return null;
   const pieceCount = pieces.length / 20;
-  if (!Number.isSafeInteger(pieceCount) || pieceCount <= 0) return null;
+  if (!Number.isSafeInteger(pieceCount)) return null;
 
   const files = [];
   let totalLength = 0;
@@ -109,7 +140,8 @@ function readTorrentMetadata(directory) {
   if (Array.isArray(listedFiles) && listedFiles.length) {
     for (const listed of listedFiles) {
       const length = listed instanceof Map ? listed.get('length') : null;
-      if (!Number.isSafeInteger(length) || length < 0 || !Number.isSafeInteger(totalLength + length)) {
+      if (!Number.isSafeInteger(length) || length < 0 ||
+          !Number.isSafeInteger(totalLength + length)) {
         return null;
       }
       files.push({ offset: totalLength, length });
@@ -126,16 +158,13 @@ function readTorrentMetadata(directory) {
 }
 
 function cacheProgress(infoHash, cacheRoot = CACHE_ROOT, fileIdx) {
-  if (!/^[0-9a-f]{40}$/i.test(String(infoHash || ''))) return 0;
+  if (typeof infoHash !== 'string' || !/^[0-9a-f]{40}$/i.test(infoHash)) return 0;
+  if (typeof cacheRoot !== 'string' || !cacheRoot) return 0;
 
+  // The info hash is restricted to hex above, so this cannot escape cacheRoot.
   const directory = path.join(cacheRoot, infoHash.toLowerCase());
-  let bitfield;
-  try {
-    bitfield = fs.readFileSync(path.join(directory, 'bitfield'));
-  } catch {
-    return 0;
-  }
-  if (!bitfield.length) return 0;
+  const bitfield = readCacheFile(directory, 'bitfield', MAX_CACHE_BITFIELD_BYTES);
+  if (!bitfield || !bitfield.length) return 0;
 
   const metadata = readTorrentMetadata(directory);
   if (!metadata) {
@@ -169,38 +198,87 @@ function cacheProgress(infoHash, cacheRoot = CACHE_ROOT, fileIdx) {
 }
 
 function streamMetadata(stream) {
-  const title = String(stream.title || '');
-  const hints = stream.behaviorHints || {};
+  const source = stream && typeof stream === 'object' ? stream : {};
+  const title = String(source.title || '');
+  const hints = source.behaviorHints && typeof source.behaviorHints === 'object'
+    ? source.behaviorHints
+    : {};
   const description = [title, hints.filename || '', hints.bingeGroup || '']
     .join('\n')
     .toLowerCase();
 
   const seedersMatch = title.match(/👤\s*([\d,]+)/);
-  const seeders = seedersMatch
+  const parsedSeeders = seedersMatch
     ? Number(seedersMatch[1].replace(/,/g, ''))
     : 0;
+  const seeders = Number.isSafeInteger(parsedSeeders) ? parsedSeeders : 0;
   const qualityMatch = description.match(/torrentio\|(1080p|720p|480p)\b/);
   const quality = qualityMatch
     ? { '1080p': 3, '720p': 2, '480p': 1 }[qualityMatch[1]]
     : 0;
 
-  return { seeders, quality };
+  // Torrentio usually puts the codec in bingeGroup or the filename rather than
+  // in structured behaviorHints. Prefer H.264/AAC for Fire TV, while leaving
+  // HEVC, AV1, HDR and other audio sources available as transcoding fallbacks.
+  const hintedVideo = String(hints.videoCodec || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const videoCodec = ['h264', 'x264', 'avc'].includes(hintedVideo) ? 'h264' :
+    ['hevc', 'h265', 'x265', 'av1'].includes(hintedVideo) ? 'hevc/av1' :
+      hintedVideo ||
+      (/\b(?:x265|h[ ._-]*265|hevc|av1)\b/.test(description) ? 'hevc/av1' :
+        /\b(?:x264|h[ ._-]*264|avc)\b/.test(description) ? 'h264' : 'unknown');
+  const hintedAudio = String(hints.audioCodec || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const audioCodec = hintedAudio.startsWith('aac') ? 'aac' :
+    hintedAudio && hintedAudio !== 'unknown' ? 'other' :
+      (/\baac(?:\d|[^a-z0-9]|$)/.test(description) ? 'aac' :
+        /\b(?:truehd|atmos|dts|opus)\b/.test(description) ? 'other' : 'unknown');
+  const hintedHdr = String(hints.hdrType || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const hdr = hintedHdr ? (['sdr', 'none', 'unknown'].includes(hintedHdr) ? 'unknown' : 'hdr') :
+    (/\b(?:hdr|hdr10|dolby vision|dovi|10[ ._-]*bit)\b/.test(description) ? 'hdr' : 'unknown');
+  const compatibility = videoCodec === 'h264' && hdr === 'unknown'
+    ? (audioCodec === 'aac' ? 2 : audioCodec === 'unknown' ? 1 : 0)
+    : 0;
+  const torrent = typeof source.infoHash === 'string' &&
+    /^[0-9a-f]{40}$/i.test(source.infoHash);
+
+  return {
+    seeders,
+    quality,
+    videoCodec,
+    audioCodec,
+    hdr,
+    compatibility,
+    torrent,
+    direct: !torrent && typeof source.url === 'string' && source.url.length > 0,
+  };
 }
 
 function rankStreams(streams, cacheRoot = CACHE_ROOT) {
+  if (!Array.isArray(streams)) return [];
   return streams
-    .map((stream, index) => ({
-      stream,
-      index,
-      metadata: {
-        ...streamMetadata(stream),
-        cacheProgress: cacheProgress(stream.infoHash, cacheRoot, stream.fileIdx),
-      },
-    }))
+    .map((stream, index) => {
+      const metadata = streamMetadata(stream);
+      const progress = cacheProgress(stream && stream.infoHash, cacheRoot, stream && stream.fileIdx);
+      return {
+        stream,
+        index,
+        metadata: {
+          ...metadata,
+          cacheProgress: progress,
+          // A direct link needs no torrent start. A fully cached torrent needs
+          // no cold swarm analysis; partially cached torrents retain their
+          // existing cache-first ordering below the ready group.
+          ready: metadata.direct || (metadata.torrent && progress === 1),
+          sortProgress: metadata.direct ? 1 : progress,
+        },
+      };
+    })
     .sort((a, b) => {
       const left = a.metadata;
       const right = b.metadata;
-      return right.cacheProgress - left.cacheProgress ||
+      return Number(right.ready) - Number(left.ready) ||
+        right.sortProgress - left.sortProgress ||
+        right.compatibility - left.compatibility ||
+        Number(right.direct) - Number(left.direct) ||
         right.seeders - left.seeders ||
         right.quality - left.quality ||
         a.index - b.index;
@@ -216,17 +294,49 @@ function responseHeaders(extra = {}) {
   };
 }
 
-function upstreamPath(path, configured = false) {
-  const clean = path.startsWith('/') ? path.slice(1) : path;
-  if (clean.split('/').includes('..')) throw new Error('invalid Torrentio path');
-  return configured ? `/${UPSTREAM_CONFIG}/${clean}` : `/${clean}`;
+function upstreamPath(requestPath, configured = false) {
+  if (typeof requestPath !== 'string' || !requestPath) {
+    throw new Error('invalid Torrentio path');
+  }
+  const clean = requestPath.startsWith('/') ? requestPath.slice(1) : requestPath;
+  if (!clean || clean.includes('\\') || clean.includes('#') || /[\0-\x1f\x7f]/.test(clean)) {
+    throw new Error('invalid Torrentio path');
+  }
+
+  const queryAt = clean.indexOf('?');
+  const pathname = queryAt < 0 ? clean : clean.slice(0, queryAt);
+  const segments = pathname.split('/');
+  for (const segment of segments) {
+    if (!segment || segment === '.' || segment === '..') {
+      throw new Error('invalid Torrentio path');
+    }
+    let decoded;
+    try {
+      decoded = decodeURIComponent(segment);
+    } catch {
+      throw new Error('invalid Torrentio path');
+    }
+    if (decoded === '.' || decoded === '..' || decoded.includes('/') ||
+        decoded.includes('\\') || decoded.includes('?') || decoded.includes('#') ||
+        /[\0-\x1f\x7f]/.test(decoded)) {
+      throw new Error('invalid Torrentio path');
+    }
+  }
+  return `/${configured ? `${UPSTREAM_CONFIG}/` : ''}${clean}`;
 }
 
-function fetchTorrentio(path, configured = false) {
+function fetchTorrentio(requestPath, configured = false) {
   return new Promise((resolve, reject) => {
+    let settled = false;
+    const fail = (error) => {
+      if (!settled) {
+        settled = true;
+        reject(error);
+      }
+    };
     const request = https.request({
       hostname: UPSTREAM_HOST,
-      path: upstreamPath(path, configured),
+      path: upstreamPath(requestPath, configured),
       method: 'GET',
       headers: {
         Origin: 'https://torrentio.strem.fun',
@@ -235,18 +345,30 @@ function fetchTorrentio(path, configured = false) {
       timeout: 60000,
     }, (response) => {
       const chunks = [];
-      response.on('data', (chunk) => chunks.push(chunk));
-      response.on('end', () => resolve({
-        status: response.statusCode || 502,
-        contentType: response.headers['content-type'] || 'application/json',
-        body: Buffer.concat(chunks),
-      }));
-      response.on('error', reject);
+      let size = 0;
+      response.on('data', (chunk) => {
+        size += chunk.length;
+        if (size > MAX_UPSTREAM_RESPONSE_BYTES) {
+          response.destroy(new Error('Torrentio upstream response too large'));
+          fail(new Error('Torrentio upstream response too large'));
+        }
+      });
+      response.on('end', () => {
+        if (settled) return;
+        settled = true;
+        resolve({
+          status: response.statusCode || 502,
+          contentType: response.headers['content-type'] || 'application/json',
+          body: Buffer.concat(chunks),
+        });
+      });
+      response.on('aborted', () => fail(new Error('Torrentio upstream response aborted')));
+      response.on('error', fail);
     });
     request.on('timeout', () => {
       request.destroy(new Error('Torrentio upstream timed out'));
     });
-    request.on('error', reject);
+    request.on('error', fail);
     request.end();
   });
 }
@@ -259,7 +381,8 @@ async function handleRequest(req, res) {
     return;
   }
 
-  const match = req.url.match(/^\/torrentio\/(.+)$/);
+  const requestUrl = typeof req.url === 'string' ? req.url : '';
+  const match = requestUrl.match(/^\/torrentio\/(.+)$/);
   if (!match) {
     res.writeHead(404, cors);
     res.end('Not found');
@@ -324,10 +447,12 @@ async function handleRequest(req, res) {
     res.end(req.method === 'HEAD' ? undefined : body);
   } catch (error) {
     console.error(`[torrentio-order] ${error.message}`);
+    const invalidPath = error.message === 'invalid Torrentio path';
     if (!res.headersSent) {
-      res.writeHead(504, responseHeaders({ 'Content-Type': 'text/plain' }));
+      res.writeHead(invalidPath ? 400 : 504,
+        responseHeaders({ 'Content-Type': 'text/plain' }));
     }
-    res.end('Torrentio upstream unavailable');
+    res.end(invalidPath ? 'Invalid Torrentio path' : 'Torrentio upstream unavailable');
   }
 }
 
