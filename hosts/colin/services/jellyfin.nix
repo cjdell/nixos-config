@@ -62,6 +62,8 @@ let
           <value>
             <PluginConfiguration>
               <OidEndpoint>https://${KANIDM_DOMAIN}/oauth2/openid/jellyfin</OidEndpoint>
+              <!-- nginx terminates TLS; Jellyfin otherwise builds http callback URLs. -->
+              <SchemeOverride>https</SchemeOverride>
               <OidClientId>jellyfin</OidClientId>
               <OidSecret />
               <OidSecretFile>/run/jellyfin/oidc-client-secret</OidSecretFile>
