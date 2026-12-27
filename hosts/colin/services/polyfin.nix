@@ -29,8 +29,15 @@ let
     "udp://tracker.qu.ax:6969/announce"
     "udp://exodus.desync.com:6969/announce"
   ];
+  # Prefer well-seeded releases through Polyfin's native ordering. Keep Colin's
+  # tracker list and storage paths; only the settings reconciliation is shared
+  # with the dbthr33 implementation.
+  POLYFIN_VERSION_ORDER = [ "seeders" ];
   sqlQuote = value: "'" + lib.replaceStrings [ "'" ] [ "''" ] value + "'";
   torrentTrackersArray = lib.concatMapStringsSep ", " (tracker: sqlQuote tracker) TORRENT_TRACKERS;
+  polyfinVersionOrderArray = lib.concatMapStringsSep ", " (
+    criterion: sqlQuote criterion
+  ) POLYFIN_VERSION_ORDER;
   polyfinTrackersScript = pkgs.writeScript "polyfin-trackers.sh" ''
     #!${pkgs.runtimeShell}
     set -eu
@@ -86,15 +93,21 @@ let
     # Update only a differing singleton row. The CTE returns a machine-readable
     # result so the shell can restart Polyfin only after an actual change.
     result=$(polyfin_psql -Atqc "
-      WITH desired(trackers) AS (
-        SELECT ARRAY[${torrentTrackersArray}]::text[]
+      WITH desired(trackers, version_order, detailed_log) AS (
+        SELECT ARRAY[${torrentTrackersArray}]::text[],
+               ARRAY[${polyfinVersionOrderArray}]::text[],
+               false
       ),
       changed AS (
         UPDATE settings AS s
-        SET torrent_trackers = desired.trackers
+        SET torrent_trackers = desired.trackers,
+            version_order = desired.version_order,
+            detailed_log = desired.detailed_log
         FROM desired
         WHERE s.singleton
-          AND s.torrent_trackers IS DISTINCT FROM desired.trackers
+          AND (s.torrent_trackers IS DISTINCT FROM desired.trackers
+               OR s.version_order IS DISTINCT FROM desired.version_order
+               OR s.detailed_log IS DISTINCT FROM desired.detailed_log)
         RETURNING s.torrent_trackers
       )
       SELECT CASE
@@ -234,13 +247,13 @@ in
     partOf = [ "podman-stremio.service" ];
   };
 
-  # Apply the declared global trackers through Polyfin's own settings table.
-  # This is deliberately not a Torrentio proxy change: Polyfin's administrative
-  # tracker setting has different DHT/private-torrent behavior from stream
-  # sources. The service is started by multi-user.target after a switch or boot;
-  # it does not need an activation-script hook.
+  # Apply the declared tracker, ordering and logging settings through Polyfin's
+  # own settings table. This is deliberately not a Torrentio proxy change:
+  # Polyfin's administrative settings have different DHT/private-torrent
+  # behavior from stream sources. Keep the existing unit name so activation does
+  # not leave a duplicate tracker-only unit behind.
   systemd.services.polyfin-trackers = {
-    description = "Reconcile Polyfin global torrent trackers";
+    description = "Reconcile Polyfin torrent settings";
     wantedBy = [ "multi-user.target" ];
     after = [ "podman-polyfin.service" ];
     serviceConfig = {
