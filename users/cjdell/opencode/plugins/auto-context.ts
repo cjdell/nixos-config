@@ -195,6 +195,106 @@ const resolveKey = (s: ServerConfig): string => {
   return ""
 }
 
+// Radiance's Pixtral tower rejects images beyond one encoder pass. Direct API
+// probes put the square boundary between 896 and 900 pixels for this lane.
+const IMAGE_LIMIT = 896
+const IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"])
+
+const decodeBase64 = (value: string): Buffer | undefined => {
+  const compact = value.replace(/\s/g, "")
+  if (!compact || !/^[A-Za-z0-9+/\-_]*={0,2}$/.test(compact)) return undefined
+  const normalized = compact.replace(/-/g, "+").replace(/_/g, "/")
+  if (normalized.length % 4 !== 0) return undefined
+  const bytes = Buffer.from(normalized, "base64")
+  if (bytes.length === 0) return undefined
+  // Buffer decoding is permissive; require a canonical round trip so malformed
+  // payloads are omitted instead of being sent to the provider.
+  if (bytes.toString("base64").replace(/=+$/, "") !== normalized.replace(/=+$/, "")) return undefined
+  return bytes
+}
+
+const imageDimensions = (mime: string, bytes: Buffer): { width: number; height: number } | undefined => {
+  if (mime === "image/png" && bytes.length >= 24 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
+    return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) }
+  }
+  if (mime === "image/gif" && bytes.length >= 10 && /^GIF8[79]a$/.test(bytes.toString("ascii", 0, 6))) {
+    return { width: bytes.readUInt16LE(6), height: bytes.readUInt16LE(8) }
+  }
+  if (mime === "image/jpeg" && bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
+    const sof = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf])
+    for (let offset = 2; offset + 3 < bytes.length; ) {
+      if (bytes[offset] !== 0xff) return undefined
+      while (bytes[offset] === 0xff) offset++
+      const marker = bytes[offset++]
+      if (marker === 0xd8 || marker === 0xd9 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue
+      if (offset + 2 > bytes.length) return undefined
+      const length = bytes.readUInt16BE(offset)
+      if (length < 2 || offset + length > bytes.length) return undefined
+      if (sof.has(marker)) {
+        if (length < 7) return undefined
+        return { width: bytes.readUInt16BE(offset + 5), height: bytes.readUInt16BE(offset + 3) }
+      }
+      if (marker === 0xda) return undefined
+      offset += length
+    }
+    return undefined
+  }
+  if (mime === "image/webp" && bytes.length >= 20 && bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP") {
+    const chunk = bytes.toString("ascii", 12, 16)
+    if (chunk === "VP8X" && bytes.length >= 30) {
+      return { width: 1 + bytes.readUIntLE(24, 3), height: 1 + bytes.readUIntLE(27, 3) }
+    }
+    if (chunk === "VP8 " && bytes.length >= 30) {
+      return { width: bytes.readUInt16LE(26) & 0x3fff, height: bytes.readUInt16LE(28) & 0x3fff }
+    }
+    if (chunk === "VP8L" && bytes.length >= 25 && bytes[20] === 0x2f) {
+      const bits = (bytes[21] | (bytes[22] << 8) | (bytes[23] << 16) | (bytes[24] << 24)) >>> 0
+      return { width: (bits & 0x3fff) + 1, height: ((bits >>> 14) & 0x3fff) + 1 }
+    }
+  }
+  return undefined
+}
+
+/** Return why an inline image cannot be used, or undefined when it should pass through. */
+const imageProblem = (part: any): string | undefined => {
+  if (part?.type !== "media") return undefined
+  const media = part.media
+  const source = media?.source
+  if (!source || (source.type !== "base64" && source.type !== "bytes")) return undefined
+  const mime = String(media.mediaType ?? source.mediaType ?? "").toLowerCase()
+  if (!mime.startsWith("image/")) return undefined
+  if (!IMAGE_MIMES.has(mime)) return "unsupported image type"
+
+  let bytes: Buffer | undefined
+  if (source.type === "base64") {
+    if (typeof source.data !== "string") return "invalid or empty image payload"
+    bytes = decodeBase64(source.data)
+  } else if (source.data instanceof Uint8Array) {
+    bytes = Buffer.from(source.data)
+  }
+  if (!bytes || bytes.length === 0) return "invalid or empty image payload"
+
+  const dimensions = imageDimensions(mime, bytes)
+  if (!dimensions || dimensions.width <= 0 || dimensions.height <= 0) return "invalid image encoding"
+  if (dimensions.width > IMAGE_LIMIT || dimensions.height > IMAGE_LIMIT) return `image exceeds ${IMAGE_LIMIT}-pixel limit`
+  return undefined
+}
+
+const omitBadImages = (messages: any[], sessionID: string): number => {
+  let omitted = 0
+  for (const message of messages) {
+    if (!Array.isArray(message?.content)) continue
+    message.content = message.content.map((part: any) => {
+      const problem = imageProblem(part)
+      if (problem === undefined) return part
+      omitted++
+      return { type: "text", text: `[Image attachment omitted: ${problem}.]` }
+    })
+  }
+  if (omitted > 0) console.warn(`auto-context: omitted ${omitted} unusable image(s) for session ${sessionID}`)
+  return omitted
+}
+
 export default Plugin.define({
   id: "auto-context",
   async setup(ctx) {
@@ -411,6 +511,22 @@ export default Plugin.define({
       if (current?.providerID === def.providerID && current.modelID === target.id) return
       editor.default.set(def.providerID, target.id)
     })
+
+    // Fail soft on bad or oversized historical images. OpenCode's media limits
+    // handle new attachments; this also covers images saved before the limit
+    // existed. Replace only the bad media part, leaving text and valid images
+    // untouched, and apply the same filtering to compaction requests.
+    for (const kind of ["context", "compaction"] as const) {
+      await ctx.session.hook(
+        kind,
+        (event) => {
+          if (event.model.providerID !== "strata") return
+          if (event.model.id !== "breadchonk-nano" && event.model.id !== "r9700-current") return
+          omitBadImages(event.messages, event.sessionID)
+        },
+        { providerID: "strata" },
+      )
+    }
 
     // Lease-managed providers: claim the card on the first request that names
     // them. Title generations do not wake a lane — they should not cost a

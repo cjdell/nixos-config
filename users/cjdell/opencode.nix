@@ -87,6 +87,16 @@ in
           };
         };
 
+        # Radiance's Pixtral tower accepts square images through 896 pixels and
+        # rejects larger ones with HTTP 400. Normalize new attachments/read-tool
+        # images to that boundary; the plugin also replaces bad historical
+        # payloads with a note instead of aborting the model request.
+        media.image = {
+          auto_resize = true;
+          max_width = 896;
+          max_height = 896;
+        };
+
         agent = {
           # The hidden `title` agent fires a second request per new session
           # against the same single-slot Strata engine — disabled outright.
