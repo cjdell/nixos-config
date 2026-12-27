@@ -70,6 +70,7 @@
 
       # VR streaming to the Quest; SteamVR is provided by programs.steam below.
       alvr
+      android-tools
     ];
 
     programs.steam.enable = true;
