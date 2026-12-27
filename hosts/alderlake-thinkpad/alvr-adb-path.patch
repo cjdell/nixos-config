@@ -1,0 +1,20 @@
+diff --git a/alvr/adb/src/commands.rs b/alvr/adb/src/commands.rs
+index 394132d..0add4a7 100644
+--- a/alvr/adb/src/commands.rs
++++ b/alvr/adb/src/commands.rs
+@@ -260,6 +260,15 @@ pub fn list_installed_packages(adb_path: &str, device_serial: &str) -> Result<Ha
+ 
+ /// Returns the path of a local (i.e. installed by ALVR) or OS version of `adb` if found, `None` otherwise.
+ pub fn get_adb_path(layout: &afs::Layout) -> Option<String> {
++    // Prefer a user-writable ADB when Steam's sandbox has a minimal PATH.
++    if let Some(path) = std::env::var("HOME")
++        .ok()
++        .map(|home| std::path::PathBuf::from(home).join(".local/bin/adb"))
++        .filter(|path| path.try_exists().unwrap_or(false))
++    {
++        return Some(path.to_string_lossy().to_string());
++    }
++
+     let exe_name = afs::exec_fname("adb").to_owned();
+     let adb_path = get_command(&exe_name, &[])
+         .output()

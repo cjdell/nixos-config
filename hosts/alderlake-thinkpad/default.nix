@@ -69,7 +69,10 @@
       heroic
 
       # VR streaming to the Quest; SteamVR is provided by programs.steam below.
-      alvr
+      # Steam's sandbox has a minimal PATH, so use the user-profile ADB explicitly.
+      (pkgs.alvr.overrideAttrs (old: {
+        patches = (old.patches or [ ]) ++ [ ./alvr-adb-path.patch ];
+      }))
       android-tools
     ];
 
@@ -139,6 +142,9 @@
         ".config/gtk-4.0/colors.css" = {
           text = "";
           force = true;
+        };
+        ".local/bin/adb" = {
+          source = pkgs.android-tools + "/bin/adb";
         };
       };
     };
