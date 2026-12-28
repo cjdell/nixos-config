@@ -5,6 +5,7 @@ Per-topic backstory. `AGENTS.md` is the index of the load-bearing docs; this fil
 ## Hosts & fleet
 
 - hosts.md — per-host backstory (what each runs, deploy notes, gotchas)
+- alderlake-alvr.md — alderlake-thinkpad ALVR status and remaining quality/frame-rate issues
 - zen3-nixos.md — zen3-nixos AI stack
 - zen3-gotchas.md — zen3-nixos known gotchas
 - zen3-random-crashes.md — zen3-nixos crash history
