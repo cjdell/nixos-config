@@ -6,9 +6,11 @@
   hostname,
   domain,
   zone,
+  name ? "r53-ddns-${zone}",
+  ...
 }:
 let
-  serviceName = "r53-ddns-${zone}";
+  serviceName = name;
 in
 {
   systemd.timers."${serviceName}" = {

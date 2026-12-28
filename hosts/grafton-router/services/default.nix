@@ -24,6 +24,7 @@
     ./jack.nix
     ./jellyfin.nix
     ./kanidm.nix
+    ./llm-proxy.nix
     ./meter-relay.nix
     ./mosquitto.nix
     ./otbr.nix

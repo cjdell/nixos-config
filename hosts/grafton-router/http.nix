@@ -19,6 +19,13 @@ let
     zone = "Z02538421F5QYV4YUE5Q";
   };
 
+  # The public LLM alias is a separate Route 53 record. The existing dynamic-
+  # DNS service is keyed by zone, so give this one a distinct systemd name.
+  llmRoute53ZoneConfig = cdRoute53ZoneConfig // {
+    hostname = "llm";
+    name = "r53-ddns-llm-chrisdell";
+  };
+
   jsbRoute53ZoneConfig = {
     hostname = "server";
     domain = "jacksballard.com";
@@ -28,6 +35,7 @@ in
 {
   imports = [
     (route53DynamicDnsService cdRoute53ZoneConfig)
+    (route53DynamicDnsService llmRoute53ZoneConfig)
     (route53DynamicDnsService jsbRoute53ZoneConfig)
   ];
 
