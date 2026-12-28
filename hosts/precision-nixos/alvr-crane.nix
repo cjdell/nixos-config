@@ -98,6 +98,7 @@ craneLib.buildPackage (
       ./alvr-shared-ipc-path.patch
       ./alvr-pose-fallback.patch
       ./alvr-vrcompositor-process-name.patch
+      ./alvr-vrcompositor-wrapper-nvidia.patch
       ./alvr-vrserver-only.patch
     ];
 

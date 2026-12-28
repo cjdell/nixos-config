@@ -12,6 +12,12 @@
 
   programs.steam.enable = true;
 
+  # SteamVR's launch scripts use #!/bin/bash. NixOS does not provide that
+  # path by default, so SteamVR cannot start even when launched by Steam.
+  systemd.tmpfiles.rules = [
+    "L+ /bin/bash - - - - ${pkgs.bash}/bin/bash"
+  ];
+
   home-manager.users.cjdell.home.file.".local/bin/adb" = {
     source = pkgs.android-tools + "/bin/adb";
     force = true;
