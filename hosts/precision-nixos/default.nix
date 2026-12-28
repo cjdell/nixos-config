@@ -11,5 +11,6 @@
   ../../common/podman.nix
   ../../common/wine.nix
   ./hardware-configuration.nix
+  ../../common/nvidia-580-latest.nix
   ./alvr.nix
 ]

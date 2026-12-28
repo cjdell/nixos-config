@@ -26,6 +26,7 @@
 [
   ./folding-heater.nix
   ./hardware-configuration.nix
+  ../../common/nvidia-580-latest.nix
 
   # sops: the shared fleet key at /var/lib/sops-nix/key.txt decrypts
   # secrets/fah.yaml (the FAH account token, ./folding-heater.nix) and
