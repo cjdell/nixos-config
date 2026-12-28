@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ALVR local diagnostic
+Date: Mon, 28 Dec 2026 09:10:00 +0000
+Subject: [PATCH] linux: map Vulkan frames for VAAPI encoding
+
+Use FFmpeg's Vulkan-to-VAAPI mapping path by default on Intel. The VA surface
+import path remains available through ALVR_VAAPI_IMPORT_SURFACE; the DRM plane
+layout fix covers that opt-in path.
+---
+ .../cpp/platform/linux/EncodePipelineVAAPI.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/alvr/server_openvr/cpp/platform/linux/EncodePipelineVAAPI.cpp b/alvr/server_openvr/cpp/platform/linux/EncodePipelineVAAPI.cpp
+index 7e0a0e4..8f2f3a1 100644
+--- a/alvr/server_openvr/cpp/platform/linux/EncodePipelineVAAPI.cpp
++++ b/alvr/server_openvr/cpp/platform/linux/EncodePipelineVAAPI.cpp
+@@ -298,9 +298,9 @@ alvr::EncodePipelineVAAPI::EncodePipelineVAAPI(
+     encoder_frame = av_frame_alloc();
+-    if (vk_ctx.intel || getenv("ALVR_VAAPI_IMPORT_SURFACE")) {
++    if (getenv("ALVR_VAAPI_IMPORT_SURFACE")) {
+         Info("Importing VA surface");
+         DrmImage drm;
+         mapped_frame = import_frame(hw_frames_ref, drm);
+         r->ImportOutput(drm);
+     } else {
+         mapped_frame = map_frame(hw_frames_ref, drm_ctx, input_frame);
+     }

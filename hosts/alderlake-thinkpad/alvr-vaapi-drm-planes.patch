@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ALVR local fix
+Date: Mon, 28 Dec 2026 02:20:00 +0000
+Subject: [PATCH] linux: use each DRM plane's stride and offset
+
+The VAAPI surface importer was copying every plane layout into plane zero.
+NV12 surfaces have separate luma and chroma layouts, so the Vulkan import
+was given incorrect chroma geometry and produced heavily corrupted encoded
+frames even when the captured source frame was sharp.
+---
+ .../cpp/platform/linux/EncodePipelineVAAPI.cpp | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/alvr/server_openvr/cpp/platform/linux/EncodePipelineVAAPI.cpp b/alvr/server_openvr/cpp/platform/linux/EncodePipelineVAAPI.cpp
+index 7e0a0e4..8f2f3a1 100644
+--- a/alvr/server_openvr/cpp/platform/linux/EncodePipelineVAAPI.cpp
++++ b/alvr/server_openvr/cpp/platform/linux/EncodePipelineVAAPI.cpp
+@@ -124,8 +124,8 @@ map_frame(AVBufferRef* hw_frames_ref, AVBufferRef* drm_device_ctx, alvr::VkFrame&
+     drm.modifier = desc->objects[0].format_modifier;
+     drm.planes = desc->layers[0].nb_planes;
+     for (uint32_t i = 0; i < drm.planes; ++i) {
+-        drm.strides[0] = desc->layers[0].planes[i].pitch;
+-        drm.offsets[0] = desc->layers[0].planes[i].offset;
++        drm.strides[i] = desc->layers[0].planes[i].pitch;
++        drm.offsets[i] = desc->layers[0].planes[i].offset;
+     }
+ 
+     return va_frame;

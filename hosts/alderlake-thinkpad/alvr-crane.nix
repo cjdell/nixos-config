@@ -96,6 +96,11 @@ craneLib.buildPackage (
       ./alvr-cargo-target-dir.patch
       ./alvr-drm-shim-path.patch
       ./alvr-shared-ipc-path.patch
+      ./alvr-vaapi-drm-planes.patch
+      ./alvr-vaapi-map-frame.patch
+      ./alvr-vaapi-intel-linear.patch
+      ./alvr-pose-fallback.patch
+      ./alvr-vrcompositor-process-name.patch
       ./alvr-vrserver-only.patch
     ];
 
