@@ -32,7 +32,10 @@
 # the A/B against ./radiance-nano.nix (scripts/bench-radiance.sh, same
 # prompts) is for.
 #
-# VISION: mm-max-patches: 4096 caps each encoder pass at 4096 patches, and
+# VISION: the pack's Pixtral processor resizes to its 1540-pixel longest
+# edge. At patch 14 that is a 110x110 grid = 12,100 raw patches in one
+# encoder pass, so mm-max-patches must allow that native image (the old 4096
+# cap was the client-side 896-pixel workaround and rejected it).
 # vision-tower-placement: ram keeps the 3.11 GiB Pixtral tower in pinned
 # host memory rather than spending the card's nearly-full VRAM on it. The
 # pack's author measured with the tower off on small machines; this 32 GiB
@@ -132,8 +135,9 @@ let
           kv-cache-dtype: fp8
           state-cache-dtype: f32
           embedding-placement: ram
-          # Vision input; keep the Pixtral tower in pinned host RAM.
-          mm-max-patches: 4096
+          # Native Pixtral maximum: 1540 / 14 = 110 patches a side, 12,100
+          # raw patches in one pass. Keep the tower in pinned host RAM.
+          mm-max-patches: 12100
           vision-tower-placement: ram
           # The recipe's adaptive draft block, verbatim.
           num-speculative-tokens: 3

@@ -22,7 +22,8 @@
 # agentic tasks 1.7-1.8x faster in wall clock from the token savings;
 # held-out PPL 5.2793 vs 5.2966 for the plain breadchonk IQ2R-XL.
 #
-# VISION: the lane serves with mm-max-patches: 4096 and
+# VISION: the lane serves with mm-max-patches: 12100, the native 1540-pixel
+# Pixtral maximum (110x110 raw patches at patch 14), and
 # vision-tower-placement: ram, keeping the 3.11 GiB Pixtral tower in pinned
 # host memory. Do not set mm-max-patches to 0 (that serves text only).
 #
