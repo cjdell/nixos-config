@@ -105,6 +105,8 @@ sudo nixos-rebuild switch --flake .
 - `--impure` is not needed; the flake evaluates in pure mode.
 - Deploy locally when you are already on the target host; otherwise use SSH with a timeout and name the host in your reply.
 
+- **Never put a timeout on a Nix/NixOS build or rebuild.** Let it run in the background until it completes; timeouts are for network calls, not builds. A build timeout kills a valid build and discards its progress.
+
 - zen3-nixos is the fleet build server. A client without an authorized root key silently falls back to local builds; check `sudo cat /etc/nix/machines`.
 
 - Always run `sudo nixos-confirm` on autoRollback hosts.

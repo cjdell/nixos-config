@@ -10,7 +10,7 @@
 
   + a full pinned-RAM expert pool (CPU computes misses in parallel with the GPU, n-gram table on SSD), and a community run hit 25 tok/s on a 1080 11GB. The defensible claim was narrower and *local*: this box's 5.75 GiB usable VRAM sits ~6 GiB below that published floor (its 32 GiB RAM is exactly at the minimum), so the single-card lane stays out of reach — while the same search surfaced the actual sub-12 GB path (multi-PC split-layer pooling, e.g. `fragtion/StrataPool` running a 5060 **8 GB** laptop in a pool). Searching first converts "impossible" into "below the published floor, here's the supported route" — which is the difference between a wrong dismissal and an actionable answer.
 
-- **Set timeouts on everything that talks to the network** (`timeout N cmd`); bare `ssh`/`curl`/`ping` to a flaky or dead host will stall the session. Never `pgrep -f`/`pkill -f` with a pattern that matches your own shell's command line (it self-matches and loops).
+- **Set timeouts on everything that talks to the network** (`timeout N cmd`); bare `ssh`/`curl`/`ping` to a flaky or dead host will stall the session. Never `pgrep -f`/`pkill -f` with a pattern that matches your own shell's command line (it self-matches and loops). **Never put a timeout on a Nix/NixOS build or rebuild**; let long builds run in the background until they complete.
 
 - **Poll for long-running work with a bounded loop, never one long `sleep`.** A single `sleep 300` blocks the turn (and gets aborted) with no progress visibility. Run the job in the background with output to a log, then loop a short sleep with a status line each iteration, e.g.:
 
