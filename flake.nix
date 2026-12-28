@@ -486,10 +486,11 @@
       # class explicitly so gnustep-base and its Objective-C consumers build.
       gnustep-base-overlay = final: prev: {
         gnustep-base = prev.gnustep-base.overrideAttrs (old: {
-          configureFlags = (old.configureFlags or [ ]) ++
-            [ "gs_cv_objc_compiler_supports_constant_string_class=yes" ];
-          NIX_CFLAGS_COMPILE = (old.NIX_CFLAGS_COMPILE or "") +
-            " -fno-blocks -fconstant-string-class=NSConstantString";
+          configureFlags = (old.configureFlags or [ ]) ++ [
+            "gs_cv_objc_compiler_supports_constant_string_class=yes"
+          ];
+          NIX_CFLAGS_COMPILE =
+            (old.NIX_CFLAGS_COMPILE or "") + " -fno-blocks -fconstant-string-class=NSConstantString";
         });
       };
 
@@ -891,21 +892,6 @@
           # 25.11 rebuild would run Immich 2.6.1 against a VectorChord database.
           # Rolling back a live mistake is by generation:
           # `sudo nixos-rebuild switch --rollback` / system-good.
-
-          precision-nixos = nixpkgs.lib.nixosSystem {
-            inherit system pkgs;
-            modules = [
-              ./common/desktop.nix
-              ./common/nfs.nix
-              ./common/podman.nix
-              ./common/system.nix
-              ./common/wine.nix
-              ./users/cjdell/nix.nix
-              ./machines/precision
-              nixos-hardware.nixosModules.dell-precision-5520
-              commonModules
-            ];
-          };
 
           haswellmatx-nixos = nixpkgs.lib.nixosSystem {
             inherit system pkgs;
