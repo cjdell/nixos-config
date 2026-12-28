@@ -1,33 +1,20 @@
 # Circadian Lighting breaks on Home Assistant 2026.10.0 (`_is_sleep`/`_is_disabled` unguarded `states.get`)
 
-Report-ready write-up for an upstream issue against
-[`claytonjn/hass-circadian_lighting`](https://github.com/claytonjn/hass-circadian_lighting).
-Everything below was observed on a live install; the local workaround is a small
-patch to `custom_components/circadian_lighting/switch.py`.
+Report-ready write-up for an upstream issue against [`claytonjn/hass-circadian_lighting`](https://github.com/claytonjn/hass-circadian_lighting). Everything below was observed on a live install; the local workaround is a small patch to `custom_components/circadian_lighting/switch.py`.
 
 ## Summary
 
-On HA 2026.10.0, every `switch` entity created by the `circadian_lighting`
-platform fails to register if its configured `sleep_entity` (or `disable_entity`)
-is not yet present in the state machine at entity-add time. `_is_sleep()` and
-`_is_disabled()` call `self.hass.states.get(entity_id).state` without checking
-that `states.get()` actually returned a state, so an unavailable/not-yet-loaded
-helper raises `AttributeError` during `extra_state_attributes`, which aborts
-entity registration. Because the platform's state-change listeners are not
-released on that abort, the dead listener then keeps raising a second
-`AttributeError` on every tracked light change.
+On HA 2026.10.0, every `switch` entity created by the `circadian_lighting` platform fails to register if its configured `sleep_entity` (or `disable_entity`) is not yet present in the state machine at entity-add time. `_is_sleep()` and `_is_disabled()` call `self.hass.states.get(entity_id).state` without checking that `states.get()` actually returned a state, so an unavailable/not-yet-loaded helper raises `AttributeError` during `extra_state_attributes`, which aborts entity registration. Because the platform's state-change listeners are not released on that abort, the dead listener then keeps raising a second `AttributeError` on every tracked light change.
 
-Affected version: **2.1.6** (upstream `master` is byte-identical, so there is no
-fixed release to upgrade to).
+Affected version: **2.1.6** (upstream `master` is byte-identical, so there is no fixed release to upgrade to).
 
 ## Environment
 
-- Home Assistant **2026.10.0** (container image `linuxserver/homeassistant:latest`,
-  Python 3.14)
-- Integration: `circadian_lighting` 2.1.6 (HACS), domain
-  `custom_components/circadian_lighting`
-- Configuration uses UI helpers (`input_boolean.sleep`, `input_boolean.octopus_go`)
-  as `sleep_entity` / `disable_entity`
+- Home Assistant **2026.10.0** (container image `linuxserver/homeassistant:latest`, Python 3.14)
+
+- Integration: `circadian_lighting` 2.1.6 (HACS), domain `custom_components/circadian_lighting`
+
+- Configuration uses UI helpers (`input_boolean.sleep`, `input_boolean.octopus_go`) as `sleep_entity` / `disable_entity`
 
 ## Symptoms
 
@@ -73,9 +60,7 @@ Traceback (most recent call last):
 AttributeError: 'NoneType' object has no attribute 'state'
 ```
 
-(`states.get(...)` returned `None` because `input_boolean.sleep` had not been
-loaded/restored yet — the `self._sleep_entity is not None` check is about the
-*configured* entity id, not the *current state*.)
+(`states.get(...)` returned `None` because `input_boolean.sleep` had not been loaded/restored yet — the `self._sleep_entity is not None` check is about the *configured* entity id, not the *current state*.)
 
 ### Error 2 — afterwards, on every tracked light change
 
@@ -94,40 +79,25 @@ Traceback (most recent call last):
 AttributeError: 'NoneType' object has no attribute 'states'
 ```
 
-Here the `NoneType` is `self.hass` (see next section) — the entity was aborted
-but its listeners were never removed.
+Here the `NoneType` is `self.hass` (see next section) — the entity was aborted but its listeners were never removed.
 
 ## Root cause
 
 Two independent defects in `switch.py` combine:
 
-1. **No guard for a missing state (or a missing `hass`).** `_is_sleep()` and
-   `_is_disabled()` only check the entity id is configured, then dereference
-   `self.hass.states.get(...).state`. A configured-but-not-yet-loaded helper
-   (common for UI helpers, whose integration can load after the `switch`
-   platform) yields `None`.
+1. **No guard for a missing state (or a missing `hass`).** `_is_sleep()` and `_is_disabled()` only check the entity id is configured, then dereference `self.hass.states.get(...).state`. A configured-but-not-yet-loaded helper (common for UI helpers, whose integration can load after the `switch` platform) yields `None`.
 
-2. **Listeners registered in `async_added_to_hass` are not tied to the entity
-   lifecycle.** The three `async_track_state_change_event(...)` calls are not
-   wrapped in `async_on_remove(...)`. When `add_to_platform_finish()` raises,
-   HA calls `Entity.add_to_platform_abort()`, which sets `self.hass = None`
-   (see HA `homeassistant/helpers/entity.py`). The un-released listeners keep
-   firing with `self.hass is None`, hence the second traceback on every light
-   change and log spam.
+2. **Listeners registered in `async_added_to_hass` are not tied to the entity lifecycle.** The three `async_track_state_change_event(...)` calls are not wrapped in `async_on_remove(...)`. When `add_to_platform_finish()` raises, HA calls `Entity.add_to_platform_abort()`, which sets `self.hass = None` (see HA `homeassistant/helpers/entity.py`). The un-released listeners keep firing with `self.hass is None`, hence the second traceback on every light change and log spam.
 
 ## Reproduction
 
 1. Define a UI helper `input_boolean.sleep`.
 2. Configure a `circadian_lighting` switch with `sleep_entity: input_boolean.sleep`.
-3. Restart HA. The switch fails to be added with Error 1; turning any tracked
-   light on then produces Error 2.
+3. Restart HA. The switch fails to be added with Error 1; turning any tracked light on then produces Error 2.
 
 ## Local fix (workaround)
 
-Applied to
-`/srv/homeassistant/config/custom_components/circadian_lighting/switch.py`
-(source matches upstream 2.1.6 / current `master`; the diff is against
-upstream).
+Applied to `/srv/homeassistant/config/custom_components/circadian_lighting/switch.py` (source matches upstream 2.1.6 / current `master`; the diff is against upstream).
 
 ### 1. Guard the sleep/disable checks
 
@@ -191,22 +161,18 @@ upstream).
 +            )
 ```
 
-Both changes together are the minimal robust fix; part 1 alone makes the
-entities register, part 2 stops the listener leak.
+Both changes together are the minimal robust fix; part 1 alone makes the entities register, part 2 stops the listener leak.
 
 ## Notes for the maintainer
 
-- The guard should arguably also handle `self.hass is None` defensively, but
-  with part 2 applied the abort path no longer leaves live listeners.
-- `extra_state_attributes` calling `_color_temperature()` means a missing sleep
-  state is fatal at add time; making the attribute calculation tolerant of an
-  unloaded helper is the key invariant.
+- The guard should arguably also handle `self.hass is None` defensively, but with part 2 applied the abort path no longer leaves live listeners.
+
+- `extra_state_attributes` calling `_color_temperature()` means a missing sleep state is fatal at add time; making the attribute calculation tolerant of an unloaded helper is the key invariant.
+
 - Upstream `master` == tag 2.1.6, so this affects the latest code.
 
 ## Follow-up on the local host
 
-- This file lives outside the Nix config (`/srv/homeassistant/config`), so a
-  HACS update of the component will overwrite the patch.
-- The patch only takes effect on the next HA start (or a YAML reload of the
-  switch platform); the already-aborted entities are not re-added by the running
-  process.
+- This file lives outside the Nix config (`/srv/homeassistant/config`), so a HACS update of the component will overwrite the patch.
+
+- The patch only takes effect on the next HA start (or a YAML reload of the switch platform); the already-aborted entities are not re-added by the running process.

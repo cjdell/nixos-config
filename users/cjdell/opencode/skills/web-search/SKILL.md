@@ -12,6 +12,7 @@ description: USE FOR web search. Returns ranked results with snippets, URLs, thu
 ## Quick Start (cURL)
 
 ### Basic Search
+
 ```bash
 curl -s "https://api.search.brave.com/res/v1/web/search?q=python+web+frameworks" \
   -H "Accept: application/json" \
@@ -19,6 +20,7 @@ curl -s "https://api.search.brave.com/res/v1/web/search?q=python+web+frameworks"
 ```
 
 ### With Parameters
+
 ```bash
 curl -s "https://api.search.brave.com/res/v1/web/search" \
   -H "Accept: application/json" \
@@ -44,6 +46,7 @@ POST https://api.search.brave.com/res/v1/web/search
 **Authentication**: `X-Subscription-Token: <API_KEY>` header
 
 **Optional Headers**:
+
 - `Accept-Encoding: gzip` — Enable gzip compression
 
 ## When to Use Web Search

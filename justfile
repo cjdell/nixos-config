@@ -213,6 +213,14 @@ reboot-all:
 format:
     ./format.sh
 
+# Lint every tracked markdown file: one line per paragraph, no hard wraps, no glued blocks.
+# Pure evaluation — no derivation is realised, so this is safe anywhere the flake evaluates.
+check-md:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    echo "    $(git ls-files '*.md' | wc -l) markdown files linted (one exempt: docs/recovery-2026-12-06-session.md, a verbatim transcript)"
+    nix eval --impure --raw -f common/check-markdown.nix
+
 # --- footage cleanup -------------------------------------------------------
 # Video cleanup toolkit (VapourSynth + video2x + FFmpeg), see footage/README.md.
 # Pass through to footage-clean, e.g.: just footage --test 12 file.mp4

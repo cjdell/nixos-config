@@ -58,6 +58,7 @@ bx "your search query"
 ## Response Shapes
 
 **`bx "query"`** (context — default, recommended)
+
 ```json
 {
   "grounding": {
@@ -72,16 +73,19 @@ bx "your search query"
 ```
 
 **`bx answers "query" --no-stream`** (single JSON response)
+
 ```json
 {"choices": [{"message": {"content": "Full answer text..."}}]}
 ```
 
 **`bx answers "query"`** (streaming — default, one JSON chunk per line)
+
 ```json
 {"choices": [{"delta": {"content": "chunk"}}]}
 ```
 
 **`bx web "query"`** (full search results)
+
 ```json
 {
   "web": { "results": [{"title": "...", "url": "...", "description": "..."}] },
@@ -166,11 +170,13 @@ Use `@/path/to/file` to reuse a goggle across queries.
 ## Agent Workflow Examples
 
 **Debugging an error:**
+
 ```bash
 bx "Python TypeError cannot unpack non-iterable NoneType" --max-tokens 4096
 ```
 
 **Corrective RAG loop:**
+
 ```bash
 # 1. Broad search
 bx "axum middleware authentication" --max-tokens 4096
@@ -181,17 +187,20 @@ bx answers "how to implement JWT auth middleware in axum" --enable-research
 ```
 
 **Checking for breaking changes before upgrading:**
+
 ```bash
 bx "Next.js 15 breaking changes migration guide" --max-tokens 8192
 bx news "Next.js 15 release" --freshness pm
 ```
 
 **Non-streaming answers for programmatic use:**
+
 ```bash
 bx answers "compare SQLx and Diesel for Rust" --no-stream
 ```
 
 **Answers via stdin (OpenAI-compatible JSON body):**
+
 ```bash
 echo '{"messages":[{"role":"user","content":"what are the OWASP top 10 vulnerabilities for web APIs"}]}' | bx answers -
 ```

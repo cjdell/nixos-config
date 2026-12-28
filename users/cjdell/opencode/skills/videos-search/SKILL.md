@@ -12,6 +12,7 @@ description: USE FOR video search. Returns videos with title, URL, thumbnail, du
 ## Quick Start (cURL)
 
 ### Basic Search
+
 ```bash
 curl -s "https://api.search.brave.com/res/v1/videos/search?q=python+tutorial" \
   -H "Accept: application/json" \
@@ -19,6 +20,7 @@ curl -s "https://api.search.brave.com/res/v1/videos/search?q=python+tutorial" \
 ```
 
 ### With Parameters
+
 ```bash
 curl -s "https://api.search.brave.com/res/v1/videos/search" \
   -H "Accept: application/json" \
@@ -159,6 +161,7 @@ POST https://api.search.brave.com/res/v1/videos/search
 ## Search Operators
 
 Use search operators to refine results:
+
 - `site:youtube.com` - Limit to specific site
 - `"exact phrase"` - Match exact phrase
 - `-exclude` - Exclude term

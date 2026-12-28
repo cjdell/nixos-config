@@ -12,6 +12,7 @@ description: USE FOR query autocomplete/suggestions. Fast (<100ms). Returns sugg
 ## Quick Start (cURL)
 
 ### Basic Suggestions
+
 ```bash
 curl -s "https://api.search.brave.com/res/v1/suggest/search?q=how+to+" \
   -H "Accept: application/json" \
@@ -19,6 +20,7 @@ curl -s "https://api.search.brave.com/res/v1/suggest/search?q=how+to+" \
 ```
 
 ### With All Parameters
+
 ```bash
 curl -s "https://api.search.brave.com/res/v1/suggest/search" \
   -H "Accept: application/json" \
@@ -40,6 +42,7 @@ GET https://api.search.brave.com/res/v1/suggest/search
 **Authentication**: `X-Subscription-Token: <API_KEY>` header
 
 **Optional Headers**:
+
 - `Accept-Encoding: gzip` — Enable response compression
 
 ## Parameters
@@ -68,6 +71,7 @@ GET https://api.search.brave.com/res/v1/suggest/search
 Fields with `null` values are excluded from the response. Non-rich results contain only the `query` field.
 
 ### Rich Response Example (`rich=true`)
+
 ```json
 {
   "type": "suggest",

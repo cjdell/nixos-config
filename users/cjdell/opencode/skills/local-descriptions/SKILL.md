@@ -11,12 +11,12 @@ description: USE FOR getting AI-generated POI text descriptions. Requires POI ID
 >
 > **Two-step flow**: This endpoint requires POI IDs from a prior search.
 >
-> 1. Get POI IDs from `local-place-search`, or from `web-search` with `result_filter=locations` (`locations.results[].id`)
-> 2. Pass those IDs to this endpoint to get AI-generated descriptions
+> 1. Get POI IDs from `local-place-search`, or from `web-search` with `result_filter=locations` (`locations.results[].id`) 2. Pass those IDs to this endpoint to get AI-generated descriptions
 
 ## Quick Start (cURL)
 
 ### Get POI Description
+
 ```bash
 curl -s "https://api.search.brave.com/res/v1/local/descriptions?ids=loc4CQWMJWLD4VBEBZ62XQLJTGK6YCJEEJDNAAAAAAA%3D" \
   -H "Accept: application/json" \
@@ -25,6 +25,7 @@ curl -s "https://api.search.brave.com/res/v1/local/descriptions?ids=loc4CQWMJWLD
 ```
 
 ### Multiple POIs
+
 ```bash
 curl -s "https://api.search.brave.com/res/v1/local/descriptions" \
   -H "Accept: application/json" \

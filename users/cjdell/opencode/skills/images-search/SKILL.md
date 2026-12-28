@@ -12,6 +12,7 @@ description: USE FOR image search. Returns images with title, source URL, thumbn
 ## Quick Start (cURL)
 
 ### Basic Search
+
 ```bash
 curl -s "https://api.search.brave.com/res/v1/images/search?q=mountain+landscape" \
   -H "Accept: application/json" \
@@ -19,6 +20,7 @@ curl -s "https://api.search.brave.com/res/v1/images/search?q=mountain+landscape"
 ```
 
 ### With Parameters
+
 ```bash
 curl -s "https://api.search.brave.com/res/v1/images/search" \
   -H "Accept: application/json" \

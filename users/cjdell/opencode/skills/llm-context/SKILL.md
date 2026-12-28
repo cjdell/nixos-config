@@ -33,11 +33,13 @@ POST https://api.search.brave.com/res/v1/llm/context
 **Authentication**: `X-Subscription-Token: <API_KEY>` header
 
 **Optional Headers**:
+
 - `Accept-Encoding: gzip` — Enable gzip compression
 
 ## Quick Start
 
 ### GET Request
+
 ```bash
 curl -s "https://api.search.brave.com/res/v1/llm/context?q=tallest+mountains+in+the+world" \
   -H "Accept: application/json" \
@@ -45,6 +47,7 @@ curl -s "https://api.search.brave.com/res/v1/llm/context?q=tallest+mountains+in+
 ```
 
 ### POST Request (JSON body)
+
 ```bash
 curl -s --compressed -X POST "https://api.search.brave.com/res/v1/llm/context" \
   -H "Accept: application/json" \
@@ -55,6 +58,7 @@ curl -s --compressed -X POST "https://api.search.brave.com/res/v1/llm/context" \
 ```
 
 ### With Goggles (Inline)
+
 ```bash
 curl -s "https://api.search.brave.com/res/v1/llm/context" \
   -H "Accept: application/json" \
@@ -88,7 +92,6 @@ $site=rust-lang.org'
 | `maximum_number_of_snippets` | int | No | `50` | Max snippets across all URLs (1-256) |
 | `maximum_number_of_tokens_per_url` | int | No | `4096` | Max tokens per individual URL (512-8192) |
 | `maximum_number_of_snippets_per_url` | int | No | `50` | Max snippets per individual URL (1-100) |
-
 
 ### Filtering & Local Parameters
 
@@ -147,6 +150,7 @@ For most use cases, omit `enable_local` and let the API auto-detect from locatio
 > **Priority**: `X-Loc-Lat` + `X-Loc-Long` take precedence. When provided, text-based headers (City, State, Country, Postal-Code) are not used for location resolution. Provide text-based headers **only** when you don't have coordinates.
 
 ### Example: With Coordinates
+
 ```bash
 curl -s "https://api.search.brave.com/res/v1/llm/context" \
   -H "Accept: application/json" \
@@ -158,6 +162,7 @@ curl -s "https://api.search.brave.com/res/v1/llm/context" \
 ```
 
 ### Example: With Place Name
+
 ```bash
 curl -s "https://api.search.brave.com/res/v1/llm/context" \
   -H "Accept: application/json" \

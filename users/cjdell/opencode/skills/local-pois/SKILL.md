@@ -11,12 +11,12 @@ description: USE FOR getting local business/POI details. Requires POI IDs from l
 >
 > **Two-step flow**: This endpoint requires POI IDs from a prior search.
 >
-> 1. Get POI IDs from `local-place-search`, or from `web-search` with `result_filter=locations` (`locations.results[].id`)
-> 2. Pass those IDs to this endpoint to get full business details
+> 1. Get POI IDs from `local-place-search`, or from `web-search` with `result_filter=locations` (`locations.results[].id`) 2. Pass those IDs to this endpoint to get full business details
 
 ## Quick Start (cURL)
 
 ### Get POI Details
+
 ```bash
 curl -s "https://api.search.brave.com/res/v1/local/pois" \
   -H "Accept: application/json" \
@@ -27,6 +27,7 @@ curl -s "https://api.search.brave.com/res/v1/local/pois" \
 ```
 
 ### Multiple POIs with Location Headers
+
 ```bash
 curl -s "https://api.search.brave.com/res/v1/local/pois" \
   -H "Accept: application/json" \

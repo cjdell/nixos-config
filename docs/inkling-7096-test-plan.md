@@ -2,62 +2,28 @@
 
 **Status:** **run 2026-11-25 11:26–12:19 GMT**, results posted as
 <https://github.com/Niko1221/Strata/issues/7096#issuecomment-7162254328>. Headline:
-the three requested runs all completed (stock serve/default chunk, build's 7.2.x
-libraries, and a ~4K replacement at chunk 2048); `--chunk 2048` did **not**
-reproduce the wedge in five synthetic replacement runs; and the "first chunk took
-190 s" claim was wrong — that number is queue wait, see § R0/retraction below.
-Written 2026-11-25 ~11:15 GMT, after the maintainer's reply
-(2026-11-25T10:03Z) to <https://github.com/Niko1221/Strata/issues/7096>.
-Run this in a maintenance window when nothing needs the R9700 — it owns the card
-exclusively, and this box's main lane (`strata.service`, `gpu-mode llm`) must be
-stopped for the duration (also stop `strata-swap.service`, or the :8080 shim can
-start a swap lane into the middle of a run). Budget **~1 h** (4 engine starts +
-cold reads).
+the three requested runs all completed (stock serve/default chunk, build's 7.2.x libraries, and a ~4K replacement at chunk 2048); `--chunk 2048` did **not** reproduce the wedge in five synthetic replacement runs; and the "first chunk took 190 s" claim was wrong — that number is queue wait, see § R0/retraction below. Written 2026-11-25 ~11:15 GMT, after the maintainer's reply (2026-11-25T10:03Z) to <https://github.com/Niko1221/Strata/issues/7096>. Run this in a maintenance window when nothing needs the R9700 — it owns the card exclusively, and this box's main lane (`strata.service`, `gpu-mode llm`) must be stopped for the duration (also stop `strata-swap.service`, or the :8080 shim can start a swap lane into the middle of a run). Budget **~1 h** (4 engine starts + cold reads).
 
-Read first: `docs/inkling-depth-wedge-2026-11-24.md` (the wedge itself) and the
-issue thread. The maintainer's asks, verbatim:
+Read first: `docs/inkling-depth-wedge-2026-11-24.md` (the wedge itself) and the issue thread. The maintainer's asks, verbatim:
 
 1. Same 82K prompt at the **default chunk** (no `--chunk`) with the **stock serve layer**.
-2. Same prompt with the **ROCm libraries the build was made for** (nixpkgs 7.2.x),
-   not the 10.0.0 runtime prepended via `lib_dirs`.
-3. A **~4K prompt at `--chunk 2048`** while a large context is resident — does the
-   first chunk take minutes on its own?
+2. Same prompt with the **ROCm libraries the build was made for** (nixpkgs 7.2.x), not the 10.0.0 runtime prepended via `lib_dirs`.
 
-Plus, for every run: engine stderr start→wedge (`[ink-hip]` lines), the output of
-`STRATA_INK_PROF=1`, and raw `PP` lines (see § why). They also offered to take the
-collapse dumps; scrubbed set kept at `/var/lib/inkling/collapse-scrubbed-20261125.tar.gz`
-(168 KB, 20 files, no model text / no IPs — re-verify before publishing anything).
+3. A **~4K prompt at `--chunk 2048`** while a large context is resident — does the first chunk take minutes on its own?
+
+Plus, for every run: engine stderr start→wedge (`[ink-hip]` lines), the output of `STRATA_INK_PROF=1`, and raw `PP` lines (see § why). They also offered to take the collapse dumps; scrubbed set kept at `/var/lib/inkling/collapse-scrubbed-20261125.tar.gz` (168 KB, 20 files, no model text / no IPs — re-verify before publishing anything).
 
 ## What we owe beyond the three runs (draft-comment facts already in hand)
 
-- **The 79K-in-10 s progress cannot be our patched serve layer.** The
-  `[strata] reading the prompt: X of Y tokens, T s so far` line is printed by
-  STOCK code (`share/strata/serve/server.py:5835` at 0.2.21); `X` is
-  `self.engine.progress[0]`, set verbatim from the engine's `PP` lines at
-  `server.py:1565` and `:2725` — comment at `:788`: "(read, total) prompt tokens
-  while a prompt is read, **from PP lines**". None of our five diffs touch the
-  parser or the print. BUT: we never recorded the raw `PP` lines — serve consumes
-  them, and `/var/lib/inkling/inkling.log` only keeps the narrated lines
-  (`grep -c PP` → 0). The re-runs must echo them: `PP <pos> <total> <ms since
-  prompt start> <mean tok/s>` — fields 3–4 are the engine's own timers and will
-  show whether the engine *believed* it read at 7,900 t/s.
-- **`--chunk 2048` provenance**: ours, knowingly (the config comment has always
-  said the default is 512; we chose 2048 for measured prefill speed: 1,348 vs
-  874 t/s at 8K, 1,219 vs 738 at 32K). Concede, then make the real claim: a valid
-  flag value must not wedge forever silently — init should refuse/clamp, and the
-  no-progress watchdog (#29, Flash-Next serve) doesn't cover this path.
-- **Soak since filing**: 512 (explicit) served ~52 min of real agent traffic
-  after the first 82K replace read (turns 28–83K, 38–43 t/s decode, `done:` every
-  turn, zero wedges, zero new collapse dumps), then `gpu-mode llm` took the card
-  back at 00:44 cleanly. Quote it — it upgrades "one observation" to ~1 h.
+- **The 79K-in-10 s progress cannot be our patched serve layer.** The `[strata] reading the prompt: X of Y tokens, T s so far` line is printed by STOCK code (`share/strata/serve/server.py:5835` at 0.2.21); `X` is `self.engine.progress[0]`, set verbatim from the engine's `PP` lines at `server.py:1565` and `:2725` — comment at `:788`: "(read, total) prompt tokens while a prompt is read, **from PP lines**". None of our five diffs touch the parser or the print. BUT: we never recorded the raw `PP` lines — serve consumes them, and `/var/lib/inkling/inkling.log` only keeps the narrated lines (`grep -c PP` → 0). The re-runs must echo them: `PP <pos> <total> <ms since prompt start> <mean tok/s>` — fields 3–4 are the engine's own timers and will show whether the engine *believed* it read at 7,900 t/s.
+
+- **`--chunk 2048` provenance**: ours, knowingly (the config comment has always said the default is 512; we chose 2048 for measured prefill speed: 1,348 vs 874 t/s at 8K, 1,219 vs 738 at 32K). Concede, then make the real claim: a valid flag value must not wedge forever silently — init should refuse/clamp, and the no-progress watchdog (#29, Flash-Next serve) doesn't cover this path.
+
+- **Soak since filing**: 512 (explicit) served ~52 min of real agent traffic after the first 82K replace read (turns 28–83K, 38–43 t/s decode, `done:` every turn, zero wedges, zero new collapse dumps), then `gpu-mode llm` took the card back at 00:44 cleanly. Quote it — it upgrades "one observation" to ~1 h.
 
 ## The matrix
 
-`R0` is run first: if the harness cannot wedge at 2048 tonight, STOP and report
-the non-reproduction (that is itself an answer for the issue). Every run = fresh
-engine start → **A** prompt ~83K salt `A7096` completes (this makes the resident
-context) → **B** prompt arrives with prefix match 0 (forces the replace path) →
-observe.
+`R0` is run first: if the harness cannot wedge at 2048 tonight, STOP and report the non-reproduction (that is itself an answer for the issue). Every run = fresh engine start → **A** prompt ~83K salt `A7096` completes (this makes the resident context) → **B** prompt arrives with prefix match 0 (forces the replace path) → observe.
 
 | run | chunk | serve layer | engine libs | B prompt | question it answers |
 | --- | --- | --- | --- | --- | --- |
@@ -66,8 +32,7 @@ observe.
 | T2 | 2048 | patched | **none** (build's 7.2.x) | 82K `B7096` | is our ROCm-10 prepend the hidden variable? |
 | T1 | *absent* (default) | **stock** | rocm10 prepend | 82K `B7096` | their ask 1; doubles as the "your patches didn't do it" control |
 
-Order: R0 → T3 → T2 → T1. Every run is a **fresh engine start** (a wedged engine
-is unrecoverable, and serve holds it), so ~4 starts ≈ 1 h total.
+Order: R0 → T3 → T2 → T1. Every run is a **fresh engine start** (a wedged engine is unrecoverable, and serve holds it), so ~4 starts ≈ 1 h total.
 
 ## Prep (once)
 
@@ -93,8 +58,7 @@ for p in ("share-stock-pp/serve/server.py", "share-patched-pp/serve/server.py"):
 EOF
 ```
 
-Per-run config (same JSON, three knobs: `args` chunk, `lib_dirs`, `log`; PROF env
-for all runs):
+Per-run config (same JSON, three knobs: `args` chunk, `lib_dirs`, `log`; PROF env for all runs):
 
 ```sh
 cfg() {  # cfg <tag> <chunk:2048|512|none> <libs:rocm10|build>   -> writes $D/cfg-<tag>.json
@@ -118,9 +82,7 @@ EOF
 # cfg R0 2048 rocm10 ; cfg T3 2048 rocm10 ; cfg T2 2048 build ; cfg T1 none rocm10
 ```
 
-Start/stop for one run (manual serve — deliberately NOT the unit, so a rebuild
-can't touch the test bed and every artifact lands in `$D`). `SHARE` switches the
-serve layer per run; `RUN` the tag:
+Start/stop for one run (manual serve — deliberately NOT the unit, so a rebuild can't touch the test bed and every artifact lands in `$D`). `SHARE` switches the serve layer per run; `RUN` the tag:
 
 ```sh
 RUN=R0; SHARE=$D/share-patched-pp; cfg R0 2048 rocm10        # T1: SHARE=$D/share-stock-pp
@@ -133,8 +95,7 @@ until timeout 3 curl -s http://127.0.0.1:8094/v1/status | grep -qE '"loaded": ?t
 grep "SWA KV ring" engine-$RUN.log                            # confirm the ring before exercising
 ```
 
-Exercise (patched serve exposes `/metrics`; **stock serve does not** — there,
-watch the `reading the prompt:` lines in `serve-RX.log` instead):
+Exercise (patched serve exposes `/metrics`; **stock serve does not** — there, watch the `reading the prompt:` lines in `serve-RX.log` instead):
 
 ```sh
 # (no python3 on PATH on this box: prefix with `nix shell nixpkgs#python3 --command` if your shell lacks it)
@@ -143,8 +104,7 @@ python3 ~/nixos-config/scripts/inkling-depth-check.py 82000 --salt B7096        
 # T3 replaces the second line with:  ... 4000 --salt C7096
 ```
 
-Capture on stall (no first token after 300 s, or `read` advancing past `prompt` in
-a way that implies skipping):
+Capture on stall (no first token after 300 s, or `read` advancing past `prompt` in a way that implies skipping):
 
 ```sh
 B=$D/cap-R0-$(date +%H%M%S); mkdir -p $B
@@ -169,13 +129,7 @@ kill -INT $P; sleep 30; kill -KILL $P $E 2>/dev/null        # then verify orphan
 
 ## Results (2026-11-25, as run)
 
-Engine 0.2.21 / strata-inkling 0.1.67, SQ-20, `--max-context 163840 --kv fp8
---vision … --dspark … --draft off`, one slot, GPU idle, fresh engine per run,
-manual `serve.server` on :8094 with `STRATA_DEBUG=1`, `STRATA_INK_PROF=1`,
-`STRATA_INK_PARK=1`. Serve trees: `share-stock-pp` (stock 0.2.21 tree + a 2-line
-raw-PP echo) and `share-patched-pp` (our five diffs + the same echo). Artifacts:
-`/tmp/opencode/7096/` (`serve-RX.log` with `[pp-raw]` lines, `engine-RX.log`
-with `[ink-hip]` lines, `probe-RX-A/B.out`, `cap-RX-*`).
+Engine 0.2.21 / strata-inkling 0.1.67, SQ-20, `--max-context 163840 --kv fp8 --vision … --dspark … --draft off`, one slot, GPU idle, fresh engine per run, manual `serve.server` on :8094 with `STRATA_DEBUG=1`, `STRATA_INK_PROF=1`, `STRATA_INK_PARK=1`. Serve trees: `share-stock-pp` (stock 0.2.21 tree + a 2-line raw-PP echo) and `share-patched-pp` (our five diffs + the same echo). Artifacts: `/tmp/opencode/7096/` (`serve-RX.log` with `[pp-raw]` lines, `engine-RX.log` with `[ink-hip]` lines, `probe-RX-A/B.out`, `cap-RX-*`).
 
 | run | A (resident) | B | A read | B read | B out | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -183,59 +137,33 @@ with `[ink-hip]` lines, `probe-RX-A/B.out`, `cap-RX-*`).
 | T2 build RUNPATH 7.2.x (0 `rocm10` in maps) | 82,087 | 81,064 | 94.6 s | 92.8 s (874 tok/s) | 28 tok, needle ok | completed |
 | T3 `--chunk 2048`, B ≈ 4K | 82,087 | 3,963 | 92.9 s | **3.11 s** (1,281 tok/s) | 28 tok, needle ok | completed |
 
-R0 (chunk 2048) replacement runs, each completed with `PP total == prompt len`:
-A 82,087→B 81,064 (91.2 s); A 85,090→B 81,064; A 78,061→B 81,064 (B longer than
-A); A 85,090→B 87,070 (over the context); A 81,071 + 2,500 generated (slot held
-83,570) →B 87,070 queued behind the generating turn. So chunk 2048 is
-necessary-but-not-sufficient in a synthetic harness; the real resident context
-was grown turn-by-turn with prefix reuse/checkpoints, which a fresh engine lacks.
+R0 (chunk 2048) replacement runs, each completed with `PP total == prompt len`: A 82,087→B 81,064 (91.2 s); A 85,090→B 81,064; A 78,061→B 81,064 (B longer than A); A 85,090→B 87,070 (over the context); A 81,071 + 2,500 generated (slot held 83,570) →B 87,070 queued behind the generating turn. So chunk 2048 is necessary-but-not-sufficient in a synthetic harness; the real resident context was grown turn-by-turn with prefix reuse/checkpoints, which a fresh engine lacks.
 
 ### Retraction: the 190 s "chunk-1 stall" was queue wait
 
-`_progress()` (stock 0.2.21 `server.py:5875-5886`) prints `el = now - started`,
-and `started` is `began` (`:2055`, `:2261`) — set when the request enters the
-batch path, **before** it is admitted while another turn is generating. A request
-queued behind a 2,500-token generation printed `93 s so far` one second after
-admission (its real read: `PP 81246 81246 39.6 25.2`). What remains unexplained
-is the *total* on that line: in the original capture the prompt was 81,865 tokens
-but progress went `(2,048, 81,042)` → `(81,042, 81,042)`, i.e. 823 short — the
-progress total comes from the engine's own `PP` (`:1565`, `:2771`), which none of
-our diffs touch. Two readings, both open: the engine clamped `n_past`, or another
-pass wrote the shared `engine.progress` (seen live: a queued request's view
-showing the wrap-up pass's 81,246/81,246).
+`_progress()` (stock 0.2.21 `server.py:5875-5886`) prints `el = now - started`, and `started` is `began` (`:2055`, `:2261`) — set when the request enters the batch path, **before** it is admitted while another turn is generating. A request queued behind a 2,500-token generation printed `93 s so far` one second after admission (its real read: `PP 81246 81246 39.6 25.2`). What remains unexplained is the *total* on that line: in the original capture the prompt was 81,865 tokens but progress went `(2,048, 81,042)` → `(81,042, 81,042)`, i.e. 823 short — the progress total comes from the engine's own `PP` (`:1565`, `:2771`), which none of our diffs touch. Two readings, both open: the engine clamped `n_past`, or another pass wrote the shared `engine.progress` (seen live: a queued request's view showing the wrap-up pass's 81,246/81,246).
 
 ### Reading the numbers
 
-- `PP <pos> <total> <ms since prompt start> <mean tok/s>` — mean, not a window,
-  so it declines with depth (1,349 tok/s at 2K → 866 at 87K on chunk 2048).
-- The engine emits a trailing `PP <n+6> <n+6> ~40 ms ~25 tok/s` after a response,
-  and the request table's `prompt_ms` ends up holding that 40 ms — trust the PP
-  lines, not `/metrics prompt_ms`.
-- Two concurrent requests on the one-slot config (our own harness slip in the
-  first T2 attempt) still collapse decode to 0.1–3.5 tok/s though they finish —
-  the known two-active class, not part of these results.
+- `PP <pos> <total> <ms since prompt start> <mean tok/s>` — mean, not a window, so it declines with depth (1,349 tok/s at 2K → 866 at 87K on chunk 2048).
+
+- The engine emits a trailing `PP <n+6> <n+6> ~40 ms ~25 tok/s` after a response, and the request table's `prompt_ms` ends up holding that 40 ms — trust the PP lines, not `/metrics prompt_ms`.
+
+- Two concurrent requests on the one-slot config (our own harness slip in the first T2 attempt) still collapse decode to 0.1–3.5 tok/s though they finish — the known two-active class, not part of these results.
 
 Reading the outcome (each branch is still worth posting):
 
-- **R0 wedges, T2 does not** → our ROCm-10 prepend is load-bearing for the bug.
-  Say so loudly — it's also evidence for #6420's class, and we'd re-test the
-  prepend's own rationale (the #879 audit was on Flash-Next, not Inkling).
-- **R0 wedges, T3 also stalls its first chunk on a 4K prompt** → the stall is in
-  *replacing* a large resident context, chunk size and new-prompt size secondary.
-- **R0 wedges, T3's 4K read is normal-speed** → the stall needs a large *new*
-  prompt too; narrows to the multi-chunk replace path.
-- **R0 does NOT wedge** → non-reproduction, post that (with the exact harness),
-  plus T1's confirmation that stock-serve/default-chunk is fine. Do not chase.
+- **R0 wedges, T2 does not** → our ROCm-10 prepend is load-bearing for the bug. Say so loudly — it's also evidence for #6420's class, and we'd re-test the prepend's own rationale (the #879 audit was on Flash-Next, not Inkling).
+
+- **R0 wedges, T3 also stalls its first chunk on a 4K prompt** → the stall is in *replacing* a large resident context, chunk size and new-prompt size secondary.
+
+- **R0 wedges, T3's 4K read is normal-speed** → the stall needs a large *new* prompt too; narrows to the multi-chunk replace path.
+
+- **R0 does NOT wedge** → non-reproduction, post that (with the exact harness), plus T1's confirmation that stock-serve/default-chunk is fine. Do not chase.
 
 ## The reply comment afterwards (one comment, after all runs)
 
-Contains: the three results table; raw `PP` excerpts (before/at/after the skip);
-`STRATA_INK_PROF` excerpt; the code-path facts from §"What we owe" (stock line
-numbers quoted); the `--chunk 2048` concession + "valid flag must not wedge
-silently / no watchdog coverage" ask; the ~1 h soak data; whether the scrubbed
-dumps were re-attached (ask before re-gisting; they're at
-`/var/lib/inkling/collapse-scrubbed-20261125.tar.gz`, scrub verified 2026-11-25);
-and one question: confirm `PP <pos> <total> <ms> <mean-tok/s>` field order.
+Contains: the three results table; raw `PP` excerpts (before/at/after the skip); `STRATA_INK_PROF` excerpt; the code-path facts from §"What we owe" (stock line numbers quoted); the `--chunk 2048` concession + "valid flag must not wedge silently / no watchdog coverage" ask; the ~1 h soak data; whether the scrubbed dumps were re-attached (ask before re-gisting; they're at `/var/lib/inkling/collapse-scrubbed-20261125.tar.gz`, scrub verified 2026-11-25); and one question: confirm `PP <pos> <total> <ms> <mean-tok/s>` field order.
 
 ## Cleanup (non-negotiable — this is the production box)
 
@@ -247,6 +175,4 @@ pgrep -f '[b]in/strata-inkling --serve' || echo "no orphans"
 timeout 6 curl -s http://127.0.0.1:8094/v1/status | head -c 200
 ```
 
-Zen3 has autoRollback commented out — no `nixos-confirm`. This opencode session
-is served by `strata.service`: stopping it for the test window kills my model
-lane, so run the tests when you're done delegating to me, not mid-task.
+Zen3 has autoRollback commented out — no `nixos-confirm`. This opencode session is served by `strata.service`: stopping it for the test window kills my model lane, so run the tests when you're done delegating to me, not mid-task.

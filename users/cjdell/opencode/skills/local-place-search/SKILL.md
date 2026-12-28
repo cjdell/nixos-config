@@ -154,8 +154,7 @@ Each item in `results` is a `LocationResult`:
 
 ### Geographic Place Fields (`cities`, `countries`, `regions`, `neighborhoods`)
 
-All four buckets share one shape, differing only by the `type` identifier. The published spec names
-them `CityResult` / `CountryResult` / `RegionResult` / `NeighborhoodResult`.
+All four buckets share one shape, differing only by the `type` identifier. The published spec names them `CityResult` / `CountryResult` / `RegionResult` / `NeighborhoodResult`.
 
 | Field | Type | Description |
 |--|--|--|

@@ -43,10 +43,14 @@
 # card (where ~20 GiB of experts spill to RAM); on this 32 GiB card the
 # text-only load spills only ~6 GiB past the ~28 GiB weights pool, so 16 GiB
 # is headroom, not a requirement. Tune down after the first clean load if
-# /stats shows the pool underused. The recipe's max-model-len 327680 is NOT
-# taken: it needs Radiance PRs #1561/#1685 whose presence in the released
-# v2.13.0 image is unverified — 262144 is what this image provably serves
-# (the current lane runs it). Try raising to 327680 once, separately.
+# /stats shows the pool underused.
+#
+# MAX-MODEL-LEN: the recipe's 327680, tried on the released image
+# 2026-12-28. The recipe header says its 320K FP8 KV was measured on
+# "v2.13.0 (+ PRs #1561 & #1685)" — a local build; the released v2.13.0
+# image carries neither (the changelog's newest merged PR is #1638, so
+# #1685 postdates the tag). 262144 is what the image provably serves.
+# EXPERIMENT_RESULT placeholder.
 #
 # DRAFTING: the recipe's full adaptive block verbatim (coupling on, traversal
 # verify, adaptive depth 1-3 stop 0.45, suffix drafting) — num-speculative-
@@ -87,7 +91,7 @@ let
   image = "docker.io/stilldeadcode/radiance:2.13.0";
   modelDir = "/models-nvme/Breadchonk-Nano-Radiance";
   pack = "breadchonk-v3-37g-downboost-mtp.rad";
-  maxCtx = 262144;
+  maxCtx = 327680;
 
   configFile = pkgs.writeTextFile {
     name = "breadchonk-nano.yaml";

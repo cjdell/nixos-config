@@ -1,12 +1,8 @@
 # PCTV 320cx guest tooling (Win7 VM)
 
-C# sources for the diagnostic/capture tools used against the Pinnacle PCTV 320cx in the
-`win7` VM. They were previously only present as `.exe`/`.cs` inside the guest
-(`C:\Users\Chris`); this directory preserves the sources so the next session does not have
-to rebuild them from scratch.
+C# sources for the diagnostic/capture tools used against the Pinnacle PCTV 320cx in the `win7` VM. They were previously only present as `.exe`/`.cs` inside the guest (`C:\Users\Chris`); this directory preserves the sources so the next session does not have to rebuild them from scratch.
 
-All of these run **inside the Win7 guest**, built with the guest's own compiler — no SDKs,
-no downloads (the guest has **.NET 3.5 / `csc.exe` only**, no .NET 4):
+All of these run **inside the Win7 guest**, built with the guest's own compiler — no SDKs, no downloads (the guest has **.NET 3.5 / `csc.exe` only**, no .NET 4):
 
 ```sh
 # compile (64-bit; use Framework\v3.5\csc.exe for 32-bit)
@@ -19,8 +15,7 @@ C:\Windows\Microsoft.NET\Framework64\v3.5\csc.exe /nologo /platform:x64 \
 ./scripts/pctv-win7-ssh.sh 'C:\Users\Chris\tool.exe args'
 ```
 
-`pctvcom.cs` holds the shared COM/DirectShow interop; most other files compile together
-with it (`/main:` picks the entry point when several `Main`s are linked).
+`pctvcom.cs` holds the shared COM/DirectShow interop; most other files compile together with it (`/main:` picks the entry point when several `Main`s are linked).
 
 ## Tools
 
@@ -51,7 +46,4 @@ with it (`/main:` picks the entry point when several `Main`s are linked).
 
 ## Verdict
 
-See `docs/pctv-320cx.md` §5.5. Short version: the property page **can** be driven
-programmatically, but the analog capture still never streams (the driver issues no bulk-IN
-URBs and `Run()` fails), and the driver bugchecks the kernel (`0x0000000A`). Do **not**
-run repeated capture attempts on the live VM without expecting a crash/reboot.
+See `docs/pctv-320cx.md` §5.5. Short version: the property page **can** be driven programmatically, but the analog capture still never streams (the driver issues no bulk-IN URBs and `Run()` fails), and the driver bugchecks the kernel (`0x0000000A`). Do **not** run repeated capture attempts on the live VM without expecting a crash/reboot.

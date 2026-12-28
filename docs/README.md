@@ -1,9 +1,9 @@
 # docs/
 
-Per-topic backstory. `AGENTS.md` is the index of the load-bearing docs; this
-file lists everything.
+Per-topic backstory. `AGENTS.md` is the index of the load-bearing docs; this file lists everything.
 
 ## Hosts & fleet
+
 - hosts.md — per-host backstory (what each runs, deploy notes, gotchas)
 - zen3-nixos.md — zen3-nixos AI stack
 - zen3-gotchas.md — zen3-nixos known gotchas
@@ -19,6 +19,7 @@ file lists everything.
 - workflow-conventions.md — workflow conventions
 
 ## AI / inference
+
 - strata.md — Strata (Qwen3.8-Flash-Next) — canonical
 - strata-batching.md — Strata batching analysis
 - strata-degeneration.md — Strata degeneration investigation
@@ -51,6 +52,7 @@ file lists everything.
 - r9700-smu-hangs.md — R9700 SMU hangs
 
 ## Services & infra
+
 - hass-rs.md — hass-rs shadow hub
 - meter-relay.md — meter-relay-rs
 - klipper-3d-printer.md — 3d-printer-server (Klipper)
@@ -61,5 +63,6 @@ file lists everything.
 - gen8-drive.md — GEN8-NAS's failing SAS drive, and why Prometheus never alerted on it
 
 ## PCTV / reverse engineering
+
 - pctv-320cx.md — PCTV 320cx
 - pctv-analog-capture.md — PCTV analog capture

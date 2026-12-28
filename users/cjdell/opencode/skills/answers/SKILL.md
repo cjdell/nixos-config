@@ -18,12 +18,14 @@ description: "USE FOR AI-grounded answers via OpenAI-compatible /chat/completion
 | Thorough multi-search deep research | **`answers`** (research mode) | Iterative deep research, synthesized cited answer |
 
 **This endpoint** (`/res/v1/chat/completions`) supports two modes:
+
 - **Single-search** (default): Fast AI-grounded answer from a single search. Supports `enable_citations`.
 - **Research** (`enable_research=true`): Multi-iteration deep research with progress events and synthesized cited answer.
 
 ## Quick Start (cURL)
 
 ### Blocking (Single-Search)
+
 ```bash
 curl -X POST "https://api.search.brave.com/res/v1/chat/completions" \
   -H "Content-Type: application/json" \
@@ -35,6 +37,7 @@ curl -X POST "https://api.search.brave.com/res/v1/chat/completions" \
 ```
 
 ### Streaming with Citations (Single-Search)
+
 ```bash
 curl -X POST "https://api.search.brave.com/res/v1/chat/completions" \
   -H "Content-Type: application/json" \
@@ -47,6 +50,7 @@ curl -X POST "https://api.search.brave.com/res/v1/chat/completions" \
 ```
 
 ### Research Mode
+
 ```bash
 curl -X POST "https://api.search.brave.com/res/v1/chat/completions" \
   -H "Content-Type: application/json" \
@@ -119,6 +123,7 @@ POST https://api.search.brave.com/res/v1/chat/completions
 ## OpenAI SDK Usage
 
 ### Blocking (Single-Search)
+
 ```python
 from openai import OpenAI
 
@@ -136,6 +141,7 @@ print(response.choices[0].message.content)
 ```
 
 ### Streaming with Citations (Single-Search)
+
 ```python
 from openai import OpenAI
 
@@ -157,6 +163,7 @@ for chunk in stream:
 ```
 
 ### Research Mode
+
 ```python
 from openai import AsyncOpenAI
 

@@ -1,4 +1,14 @@
 {
+    // Markdown in this tree is stored as one line per paragraph: the wrap column belongs to the
+    // viewer, so wrap on screen and never write a wrap into the file.
+    // `common/check-markdown.nix` (run by `just check-md`) refuses re-wrapped prose, and
+    // .editorconfig carries the same instruction to every editor that reads it.
+    "[markdown]": {
+        "editor.wordWrap": "on",
+        "editor.rulers": [],
+        "editor.formatOnSave": false,
+        "editor.tabSize": 2
+    },
     "editor.rulers": [
         120
     ],

@@ -11,5 +11,4 @@ Operational and diagnostic helpers for the fleet.
 - `ops/` — host power and deployment helpers
 - `gpu-probe/`, `pctv-tools/`, `jellyfin-tvdb-fix/`, `lib/` — self-contained tool suites
 
-Scripts remaining at the root are referenced by host configs, docs, or other
-scripts. If you move one, update those references in the same commit.
+Scripts remaining at the root are referenced by host configs, docs, or other scripts. If you move one, update those references in the same commit.

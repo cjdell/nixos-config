@@ -12,6 +12,7 @@ description: USE FOR news search. Returns news articles with title, URL, descrip
 ## Quick Start (cURL)
 
 ### Basic Search
+
 ```bash
 curl -s "https://api.search.brave.com/res/v1/news/search?q=space+exploration" \
   -H "Accept: application/json" \
@@ -19,6 +20,7 @@ curl -s "https://api.search.brave.com/res/v1/news/search?q=space+exploration" \
 ```
 
 ### Recent News (Past 24 Hours)
+
 ```bash
 curl -s "https://api.search.brave.com/res/v1/news/search" \
   -H "Accept: application/json" \
@@ -31,6 +33,7 @@ curl -s "https://api.search.brave.com/res/v1/news/search" \
 ```
 
 ### Date Range Filter
+
 ```bash
 curl -s "https://api.search.brave.com/res/v1/news/search" \
   -H "Accept: application/json" \
@@ -170,6 +173,7 @@ Goggles let you **re-rank news results** — boost trusted outlets or suppress u
 ## Search Operators
 
 Use search operators to refine results:
+
 - `site:local-paper.com` - Limit to specific news site
 - `"exact phrase"` - Match exact phrase
 - `-exclude` - Exclude term
