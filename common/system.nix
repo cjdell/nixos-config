@@ -37,6 +37,7 @@ in
     # via `fleetBuildClient.enable = false` on hosts with no route to it —
     # colin).
     ./build-client.nix
+    ./empty-network-mounts.nix
 
   ];
 

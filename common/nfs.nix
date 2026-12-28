@@ -15,6 +15,7 @@
       "acdirmax=120" # Increase dir attribute cache time
       "noatime"
       "nodiratime"
+      "noauto"
       "x-systemd.after=network-online.target"
     ];
   };
@@ -35,6 +36,7 @@
       "acdirmax=120" # Increase dir attribute cache time
       "noatime"
       "nodiratime"
+      "noauto"
       "x-systemd.after=network-online.target"
     ];
   };
@@ -56,6 +58,7 @@
       "noatime"
       "nodiratime"
       "nconnect=8" # Added for multiple connections
+      "noauto"
       "x-systemd.after=network-online.target"
     ];
   };
