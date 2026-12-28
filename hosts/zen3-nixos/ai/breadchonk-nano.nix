@@ -49,8 +49,20 @@
 # 2026-12-28. The recipe header says its 320K FP8 KV was measured on
 # "v2.13.0 (+ PRs #1561 & #1685)" — a local build; the released v2.13.0
 # image carries neither (the changelog's newest merged PR is #1638, so
-# #1685 postdates the tag). 262144 is what the image provably serves.
-# EXPERIMENT_RESULT placeholder.
+# #1685 postdates the tag), and 262144 was what it provably served.
+#
+# THE EXPERIMENT, 2026-12-28: accepted, kept. The released image starts
+# clean at 327680 and re-carves the KV pool to 655,520 tokens / 4.04
+# GiB; its startup line claims the pool "backs 100% of the worst case (2
+# sequences all at 327680 tokens)", so the max-num-seqs: 2 deviation
+# below still fits two full-length sessions. A needle-in-haystack probe
+# at 293,455 prompt tokens (cold, 0 cached, ~61 s wall) retrieved both
+# needles, the second planted past the old 262144 line — so FP8 KV
+# writes/reads beyond the old ceiling work on the released image, and
+# #1561/#1685 were not the gate the recipe header implied. Live traffic
+# after the bump is healthy (prefix hit ~0.97, peaks ~140K ctx, zero
+# failures). Revert is one line (maxCtx = 262144) + rebuild if
+# production ever misbehaves past the old window.
 #
 # DRAFTING: the recipe's full adaptive block verbatim (coupling on, traversal
 # verify, adaptive depth 1-3 stop 0.45, suffix drafting) — num-speculative-
