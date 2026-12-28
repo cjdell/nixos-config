@@ -11,4 +11,5 @@
   ../../common/podman.nix
   ../../common/wine.nix
   ./hardware-configuration.nix
+  ./alvr.nix
 ]

@@ -1,0 +1,52 @@
+diff --git a/alvr/adb/src/commands.rs b/alvr/adb/src/commands.rs
+index 394132d..af20704 100644
+--- a/alvr/adb/src/commands.rs
++++ b/alvr/adb/src/commands.rs
+@@ -97,6 +97,9 @@ pub fn is_activity_resumed(
+     device_serial: &str,
+     activity_name: &str,
+ ) -> Result<bool> {
++    // Package-specific dumpsys output can report mResumed=false for a
++    // stopped activity even when it is the global resumed activity. Query
++    // the activity manager's resumed-activity record instead.
+     let output = get_command(
+         adb_path,
+         &[
+@@ -105,31 +108,18 @@ pub fn is_activity_resumed(
+             "shell",
+             "dumpsys",
+             "activity",
+-            activity_name,
++            "activities",
+         ],
+     )
+     .output()
+     .context(format!("Failed to get state of activity {activity_name}"))?;
++    if !output.status.success() {
++        anyhow::bail!("dumpsys activity activities failed");
++    }
+     let text = String::from_utf8_lossy(&output.stdout);
+-    if let Some(line) = text
++    Ok(text
+         .lines()
+-        .map(|l| l.trim())
+-        .find(|l| l.contains("mResumed"))
+-    {
+-        let (entry, _) = line
+-            .split_once(' ')
+-            .ok_or(anyhow!("Failed to split resumed state line"))?;
+-        let (_, value) = entry
+-            .split_once('=')
+-            .ok_or(anyhow!("Failed to split resumed state entry"))?;
+-        match value {
+-            "true" => Ok(true),
+-            "false" => Ok(false),
+-            _ => Err(anyhow!("Failed to parse resumed state value"))?,
+-        }
+-    } else {
+-        Err(anyhow!("Failed to find resumed state line"))
+-    }
++        .any(|line| line.contains("ResumedActivity") && line.contains(activity_name)))
+ }
+
+ ///////////////////

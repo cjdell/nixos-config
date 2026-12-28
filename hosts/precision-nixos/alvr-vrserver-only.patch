@@ -1,0 +1,21 @@
+diff --git a/alvr/server_openvr/src/lib.rs b/alvr/server_openvr/src/lib.rs
+--- a/alvr/server_openvr/src/lib.rs
++++ b/alvr/server_openvr/src/lib.rs
+@@ -417,4 +417,17 @@ pub unsafe extern "C" fn HmdDriverFactory(
+ ) -> *mut c_void {
++    // OpenVR clients, including the Steam client, can enumerate server
++    // drivers. Only vrserver may start ALVR's sockets and event loop.
++    let is_vrserver = std::env::current_exe()
++        .ok()
++        .and_then(|path| {
++            path.file_name()
++                .map(|name| name == std::ffi::OsStr::new("vrserver"))
++        })
++        .unwrap_or(false);
++    if !is_vrserver {
++        return ptr::null_mut();
++    }
++
+     let Ok(driver_dir) = alvr_server_io::get_driver_dir_from_registered() else {
+         return ptr::null_mut();
+     };

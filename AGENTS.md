@@ -123,7 +123,7 @@ sudo nixos-rebuild switch --flake .
 - llama-log-viewer: `crates/llama-log-viewer/README.md`.
 - grafton-router: `docs/meter-relay.md`, `docs/hass-rs.md`, `docs/thread-border-router.md`, `docs/leighhack-tailscale.md`.
 
-- Other hosts: `docs/hosts.md`, `docs/klipper-3d-printer.md`, `docs/pctv-320cx.md`, `docs/pctv-analog-capture.md`.
+- Other hosts: `docs/hosts.md`, `docs/precision-alvr.md`, `docs/klipper-3d-printer.md`, `docs/pctv-320cx.md`, `docs/pctv-analog-capture.md`.
 
 - Documentation index: `docs/README.md`.
 
