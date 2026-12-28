@@ -11,7 +11,7 @@
 
   ./tailscale.nix
 
-  ({ lib, pkgs, ... }: {
+  ({ lib, pkgs, inputs, ... }: {
     imports = [
       ./ai.nix
       ./hardware-configuration.nix
@@ -24,6 +24,10 @@
     # a fallback when zen3 is down.
 
     services.fprintd.enable = true;
+
+    # ALVR's VAAPI encoder needs the Intel Media driver in addition to Mesa's
+    # Vulkan drivers. The graphics module adds these to /run/opengl-driver.
+    hardware.graphics.extraPackages = [ pkgs.intel-media-driver ];
 
     # 16 GiB swapfile: evaluating this flake (~20 hosts + the zed package graph)
     # can exceed RAM and OOM the machine (see systemd-oomd kills in dmesg).
@@ -69,39 +73,11 @@
       heroic
 
       # VR streaming to the Quest; SteamVR is provided by programs.steam below.
-      # Steam's sandbox has a minimal PATH, so use the user-profile ADB explicitly.
-      (pkgs.alvr.overrideAttrs (old: {
-        patches = (old.patches or [ ]) ++ [
-          ./alvr-adb-path.patch
-          ./alvr-bindgen-0.72.1.patch
-          ./alvr-cargo-target-dir.patch
-          ./alvr-drm-shim-path.patch
-        ];
-        cargoHash = "sha256-p3dQ+W4udIRfzkiK7r/0N6n1GRAsmVh+7ez08ttiynQ=";
-        cargoDeps = pkgs.rustPlatform.fetchCargoVendor {
-          name = "alvr-20.14.1";
-          src = pkgs.alvr.src;
-          hash = "sha256-p3dQ+W4udIRfzkiK7r/0N6n1GRAsmVh+7ez08ttiynQ=";
-          patches = [ ./alvr-bindgen-0.72.1.patch ];
-        };
-        preBuild = (old.preBuild or "") + ''
-          # Keep postBuild's nested cargo invocations in the same target
-          # directory as the main cargoBuildHook invocation.
-          export CARGO_BUILD_TARGET=x86_64-unknown-linux-gnu
-
-          # libspa-sys 0.8.0 needs bindgen 0.72's clang_macro_fallback()
-          # workaround for the installed Clang/PipeWire headers. Disable the
-          # unused experimental feature so no additional crates are needed.
-          sed -i 's/self\.0\.call("SetSelection"/self.0.call::<()>("SetSelection"/' \
-            ../alvr-20.14.1-vendor/source-registry-0/ashpd-0.8.1/src/desktop/clipboard.rs
-          sed -i '/\[build-dependencies.bindgen\]/,/^\[/s/version = "0.69"/version = "0.72.1"/' \
-            ../alvr-20.14.1-vendor/source-registry-0/libspa-sys-0.8.0/Cargo.toml
-          sed -i '/^    "experimental",$/d' \
-            ../alvr-20.14.1-vendor/source-registry-0/libspa-sys-0.8.0/Cargo.toml
-          sed -i '/\.header("wrapper\.h")/a\        .clang_macro_fallback()' \
-            ../alvr-20.14.1-vendor/source-registry-0/libspa-sys-0.8.0/build.rs
-        '';
-      }))
+      # Crane splits dependency artifacts from the application build so an
+      # interrupted ALVR build can reuse completed Cargo artifacts.
+      (pkgs.callPackage ./alvr-crane.nix {
+        craneLib = inputs.crane.mkLib pkgs;
+      })
       android-tools
     ];
 
