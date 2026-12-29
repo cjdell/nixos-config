@@ -32,6 +32,7 @@
   boot.extraModulePackages = [ ];
 
   boot.kernelParams = [
+    "intel_iommu=on"
   ];
 
   hardware.graphics = {
