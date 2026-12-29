@@ -24,21 +24,30 @@
     ".local/bin/adb".source = pkgs.android-tools + "/bin/adb";
     ".local/bin/adb".force = true;
 
-    # The Quadro has only 4 GiB of VRAM. Steam's CEF client otherwise takes
-    # most of it and SteamVR cannot allocate its dashboard textures. Disable
-    # GPU acceleration only in the Steam client; SteamVR/games still use the
-    # NVIDIA driver. The outer steam-run also provides the FHS paths expected
-    # by pressure-vessel on NixOS.
+    # Keep the Steam client and SteamVR on the Quadro. This avoids the CEF /
+    # compositor cross-GPU texture failure while leaving games on the normal
+    # NVIDIA path. The outer steam-run provides the FHS paths expected by
+    # pressure-vessel on NixOS.
     ".local/share/applications/steam.desktop".source = pkgs.writeText "steam.desktop" ''
       [Desktop Entry]
       Name=Steam
       Comment=Application for managing and playing games on Steam
-      Exec=${pkgs."steam-run"}/bin/steam-run ${pkgs.steam}/bin/steam -cef-disable-gpu %U
+      Exec=env __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia __VK_LAYER_NV_optimus=NVIDIA_only ${pkgs."steam-run"}/bin/steam-run ${pkgs.steam}/bin/steam %U
       Icon=steam
       Terminal=false
       Type=Application
       Categories=Network;Game;
       MimeType=x-scheme-handler/steam;x-scheme-handler/steamlink;
     '';
+
+    ".config/alvr/session.json" = {
+      source = ./alvr-session.json;
+      force = true;
+    };
+
+    ".local/share/Steam/config/steamvr.vrsettings" = {
+      source = ./steamvr.vrsettings;
+      force = true;
+    };
   };
 }
