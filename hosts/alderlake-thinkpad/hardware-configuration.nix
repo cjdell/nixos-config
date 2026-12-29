@@ -31,9 +31,15 @@
   boot.kernelModules = [ "kvm-intel" ];
   boot.extraModulePackages = [ ];
 
+  # Run the Iris Xe (ADL-P GT2, 8086:46a6) on Intel's newer xe DRM driver
+  # instead of i915: exclude it from i915 and force-probe it onto xe. The
+  # previous entries targeted 4626, which is not this GPU's ID, so they never
+  # took effect. Revert to the i915 generation (or drop these params) if xe
+  # misbehaves — kernel 7.2 still treats xe on first-gen Xe platforms as
+  # experimental.
   boot.kernelParams = [
-    "i915.force_probe=!4626"
-    "xe.force_probe=4626"
+    "i915.force_probe=!46a6"
+    "xe.force_probe=46a6"
   ];
 
   fileSystems."/" = {
