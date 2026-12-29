@@ -25,6 +25,12 @@ Then act on the answer:
 
 - If the task names a host you are **not** on, reach it over SSH with a `timeout` (`ssh <host>.grafton.lan` on the LAN, `<host>.grafton.tailscale` on the tailnet) instead of running the command locally, and say which host each result came from.
 
+## Long tasks and context recovery
+
+- **Only for long tasks:** when a task starts to become long, start logging your actions in an untracked directory in the repo (for example `.agent-logs/`); do not create a log for short tasks.
+- Record the goal, actions taken, results, failed approaches, and current state as you go. Keep the log untracked and do not commit it.
+- After context compaction, read the log before acting so you can recall what you did and avoid repeating actions or approaches that have not worked.
+
 ## Repository overview
 
 A NixOS flake-based configuration managing many hosts. Key layout:

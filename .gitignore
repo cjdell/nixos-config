@@ -51,3 +51,7 @@ __pycache__/
 # Plaintext WireGuard profile supplied by the user; encrypted into
 # hosts/colin/secrets/wireguard.yaml (sops) and never committed.
 /wireguard.txt
+
+# Local agent task logs; keep the directory itself in git.
+/.agent-logs/*
+!/.agent-logs/.gitkeep
