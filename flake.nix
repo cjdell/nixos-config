@@ -663,6 +663,42 @@
         };
 
       mkHost = mkHostFor system;
+
+      alvrVendor = pkgs.rustPlatform.fetchCargoVendor {
+        name = "alvr-20.14.1";
+        src = pkgs.alvr.src;
+        hash = "sha256-p3dQ+W4udIRfzkiK7r/0N6n1GRAsmVh+7ez08ttiynQ=";
+        patches = [ ./hosts/precision-nixos/alvr-bindgen-0.72.1.patch ];
+      };
+
+      # ALVR's Vulkan layer is a Cargo cdylib with a C++ cc build script. Keep
+      # the same native inputs as the package, but do not realize the full
+      # NixOS configuration when iterating on the layer in a scratch checkout.
+      alvrDevShell = (mkPkgs nixpkgs).mkShell {
+        name = "alvr-dev";
+        packages = with pkgs; [
+          cargo
+          rustc
+          clippy
+          rustfmt
+          pkg-config
+          clang
+        ];
+        buildInputs = pkgs.alvr.buildInputs;
+        nativeBuildInputs = [
+          pkgs.rust-cbindgen
+          pkgs.pkg-config
+          pkgs.rustPlatform.bindgenHook
+          pkgs.autoAddDriverRunpath
+        ];
+        shellHook = ''
+          export ALVR_SRC=${pkgs.alvr.src}
+          export ALVR_VENDOR_DIR=${alvrVendor}
+          export ALVR_PATCH_DIR="$PWD/hosts/precision-nixos"
+          echo "ALVR dev shell — Rust, C++, pkg-config, bindgen, and ALVR native inputs."
+          echo "  scratch layer build: ./scripts/build-alvr-layer.sh"
+        '';
+      };
     in
     {
       # Build the Strata engine + serve wrapper on its own:
@@ -787,6 +823,10 @@
       packages.x86_64-linux.gpu-probe-traditional =
         (mkPkgs nixpkgs).callPackage ./scripts/gpu-probe/package.nix
           { withTraditional = true; };
+
+      # ALVR's layer-only development shell is available as `nix develop .#alvr`.
+      # Keep the default shell unchanged for the other hosts in this flake.
+      devShells.x86_64-linux.alvr = alvrDevShell;
 
       # A reusable dev shell for the meter-relay crate, so iterating does NOT
       # pay for a fresh `nix shell nixpkgs#cargo …` (with clippy, a big

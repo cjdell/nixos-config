@@ -95,6 +95,7 @@ craneLib.buildPackage (
       ./alvr-adb-resumed.patch
       ./alvr-cargo-target-dir.patch
       ./alvr-drm-shim-path.patch
+      ./alvr-headless-nvidia.patch
       ./alvr-shared-ipc-path.patch
       ./alvr-pose-fallback.patch
       ./alvr-vrcompositor-process-name.patch

@@ -1,0 +1,626 @@
+--- a/alvr/vulkan_layer/layer/device_api.cpp
++++ b/alvr/vulkan_layer/layer/device_api.cpp
+@@ -24,6 +24,7 @@
+         return VK_SUCCESS;
+     }
+     if (*pPropertyCount < 1) {
++        *pPropertyCount = 1;
+         return VK_INCOMPLETE;
+     }
+     pProperties[0].display = alvr_display_handle;
+@@ -33,6 +34,7 @@
+     pProperties[0].supportedTransforms = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+     pProperties[0].planeReorderPossible = VK_FALSE;
+     pProperties[0].persistentContent = VK_TRUE;
++    *pPropertyCount = 1;
+     return VK_SUCCESS;
+ }
+
+@@ -48,11 +50,13 @@
+         return VK_SUCCESS;
+     }
+     if (*pPropertyCount < 1) {
++        *pPropertyCount = 1;
+         return VK_INCOMPLETE;
+     }
+     pProperties[0].displayMode = alvr_display_mode_handle;
+     pProperties[0].parameters.visibleRegion = VkExtent2D{Settings::Instance().m_renderWidth, Settings::Instance().m_renderHeight};
+     pProperties[0].parameters.refreshRate = Settings::Instance().m_refreshRate * 1000;
++    *pPropertyCount = 1;
+     return VK_SUCCESS;
+ }
+
+@@ -63,13 +67,87 @@
+         return VK_SUCCESS;
+     }
+     if (*pPropertyCount < 1) {
++        *pPropertyCount = 1;
+         return VK_INCOMPLETE;
+     }
+     pProperties[0].currentDisplay = alvr_display_handle;
+     pProperties[0].currentStackIndex = 0;
++    *pPropertyCount = 1;
+     return VK_SUCCESS;
+ }
+
++VKAPI_ATTR VkResult VKAPI_CALL wsi_layer_vkGetPhysicalDeviceDisplayProperties2KHR(
++    VkPhysicalDevice device, uint32_t *pPropertyCount, VkDisplayProperties2KHR *pProperties) {
++    if (!pProperties) {
++        *pPropertyCount = 1;
++        return VK_SUCCESS;
++    }
++    if (*pPropertyCount < 1) {
++        return VK_INCOMPLETE;
++    }
++    return wsi_layer_vkGetPhysicalDeviceDisplayPropertiesKHR(
++        device, pPropertyCount, &pProperties[0].displayProperties);
++}
++
++VKAPI_ATTR VkResult VKAPI_CALL wsi_layer_vkGetDisplayModeProperties2KHR(
++    VkPhysicalDevice device, VkDisplayKHR display, uint32_t *pPropertyCount,
++    VkDisplayModeProperties2KHR *pProperties) {
++    if (display != alvr_display_handle) {
++        *pPropertyCount = 0;
++        return VK_ERROR_OUT_OF_HOST_MEMORY;
++    }
++    if (!pProperties) {
++        *pPropertyCount = 1;
++        return VK_SUCCESS;
++    }
++    if (*pPropertyCount < 1) {
++        return VK_INCOMPLETE;
++    }
++    return wsi_layer_vkGetDisplayModePropertiesKHR(
++        device, display, pPropertyCount, &pProperties[0].displayModeProperties);
++}
++
++VKAPI_ATTR VkResult VKAPI_CALL wsi_layer_vkGetPhysicalDeviceDisplayPlaneProperties2KHR(
++    VkPhysicalDevice device, uint32_t *pPropertyCount, VkDisplayPlaneProperties2KHR *pProperties) {
++    if (!pProperties) {
++        *pPropertyCount = 1;
++        return VK_SUCCESS;
++    }
++    if (*pPropertyCount < 1) {
++        return VK_INCOMPLETE;
++    }
++    return wsi_layer_vkGetPhysicalDeviceDisplayPlanePropertiesKHR(
++        device, pPropertyCount, &pProperties[0].displayPlaneProperties);
++}
++
++VKAPI_ATTR VkResult VKAPI_CALL wsi_layer_vkGetDisplayPlaneCapabilitiesKHR(
++    VkPhysicalDevice device, VkDisplayModeKHR mode, uint32_t planeIndex,
++    VkDisplayPlaneCapabilitiesKHR *pCapabilities) {
++    if (mode == alvr_display_mode_handle) {
++        if (planeIndex != 0) {
++            return VK_ERROR_VALIDATION_FAILED;
++        }
++        pCapabilities->supportedAlpha = VK_DISPLAY_PLANE_ALPHA_OPAQUE_BIT_KHR;
++        return VK_SUCCESS;
++    }
++    auto &instance = layer::instance_private_data::get(device);
++    return instance.disp.GetDisplayPlaneCapabilitiesKHR(device, mode, planeIndex, pCapabilities);
++}
++
++VKAPI_ATTR VkResult VKAPI_CALL wsi_layer_vkGetDisplayPlaneCapabilities2KHR(
++    VkPhysicalDevice device, const VkDisplayPlaneInfo2KHR *pDisplayPlaneInfo,
++    VkDisplayPlaneCapabilities2KHR *pCapabilities) {
++    if (pDisplayPlaneInfo->mode == alvr_display_mode_handle) {
++        if (pDisplayPlaneInfo->planeIndex != 0) {
++            return VK_ERROR_VALIDATION_FAILED;
++        }
++        pCapabilities->capabilities.supportedAlpha = VK_DISPLAY_PLANE_ALPHA_OPAQUE_BIT_KHR;
++        return VK_SUCCESS;
++    }
++    auto &instance = layer::instance_private_data::get(device);
++    return instance.disp.GetDisplayPlaneCapabilities2KHR(device, pDisplayPlaneInfo, pCapabilities);
++}
++
+ VKAPI_ATTR VkResult VKAPI_CALL wsi_layer_vkAcquireXlibDisplayEXT(VkPhysicalDevice device,
+                                                                  Display *dpy,
+                                                                  VkDisplayKHR display) {
+@@ -106,7 +184,12 @@
+         *pDisplayCount = 1;
+         return VK_SUCCESS;
+     }
++    if (*pDisplayCount < 1) {
++        *pDisplayCount = 1;
++        return VK_INCOMPLETE;
++    }
+     pDisplays[0] = alvr_display_handle;
++    *pDisplayCount = 1;
+     return VK_SUCCESS;
+ }
+
+@@ -114,14 +197,12 @@
+     VkInstance vkinstance, const VkDisplaySurfaceCreateInfoKHR * /*pCreateInfo*/,
+     const VkAllocationCallbacks *pAllocator, VkSurfaceKHR *pSurface) {
+     auto &instance = layer::instance_private_data::get(vkinstance);
+-    VkHeadlessSurfaceCreateInfoEXT createInfo = {};
+-    createInfo.sType = VK_STRUCTURE_TYPE_HEADLESS_SURFACE_CREATE_INFO_EXT;
+-    auto res =
+-        instance.disp.CreateHeadlessSurfaceEXT(vkinstance, &createInfo, pAllocator, pSurface);
+-    if (*pSurface == NULL)
+-        std::abort();
++    // The NVIDIA ICD does not implement VK_EXT_headless_surface. Keep the
++    // surface in ALVR's layer instead of calling a null ICD entrypoint.
++    auto *surface = new VkIcdSurfaceBase{VK_ICD_WSI_PLATFORM_HEADLESS};
++    *pSurface = reinterpret_cast<VkSurfaceKHR>(surface);
+     instance.add_surface(*pSurface);
+-    return res;
++    return VK_SUCCESS;
+ }
+
+ VKAPI_ATTR VkResult VKAPI_CALL wsi_layer_vkReleaseDisplayEXT(VkPhysicalDevice physicalDevice,
+@@ -186,6 +267,46 @@
+     return instance.disp.GetFenceStatus(device, fence);
+ }
+
++VKAPI_ATTR VkResult VKAPI_CALL wsi_layer_vkResetFences(VkDevice device, uint32_t fenceCount,
++                                                       const VkFence *pFences) {
++    auto &instance = layer::device_private_data::get(device);
++    auto alvr_fence = instance.display->peek_vsync_fence();
++    std::vector<VkFence> icd_fences;
++    icd_fences.reserve(fenceCount);
++    bool reset_alvr_fence = false;
++    for (uint32_t i = 0; i < fenceCount; ++i) {
++        if (pFences[i] == alvr_fence) {
++            reset_alvr_fence = true;
++        } else {
++            icd_fences.push_back(pFences[i]);
++        }
++    }
++    if (reset_alvr_fence) {
++        instance.display->reset_vsync();
++    }
++    if (icd_fences.empty()) {
++        return VK_SUCCESS;
++    }
++    return instance.disp.ResetFences(device, icd_fences.size(), icd_fences.data());
++}
++
++VKAPI_ATTR VkResult VKAPI_CALL wsi_layer_vkWaitForPresentKHR(
++    VkDevice device, VkSwapchainKHR swapchain, uint64_t presentId, uint64_t timeout) {
++    auto &device_data = layer::device_private_data::get(device);
++    if (!device_data.layer_owns_swapchain(swapchain)) {
++        return device_data.disp.WaitForPresentKHR(device, swapchain, presentId, timeout);
++    }
++
++    // NVIDIA's ICD expects its own swapchain object. ALVR owns this
++    // synthetic swapchain, so synchronize with its synthetic vsync instead.
++    (void)presentId;
++    // Wait for the next synthetic vsync, honoring the caller's timeout.
++    if (device_data.display->peek_vsync_fence() == VK_NULL_HANDLE) {
++        device_data.display->get_vsync_fence();
++    }
++    return device_data.display->wait_for_vsync(timeout) ? VK_SUCCESS : VK_TIMEOUT;
++}
++
+ VKAPI_ATTR VkResult VKAPI_CALL wsi_layer_vkCreateDisplayModeKHR(
+     VkPhysicalDevice                            physicalDevice,
+     VkDisplayKHR                                display,
+--- a/alvr/vulkan_layer/layer/device_api.hpp
++++ b/alvr/vulkan_layer/layer/device_api.hpp
+@@ -14,6 +14,24 @@
+ VKAPI_ATTR VkResult VKAPI_CALL wsi_layer_vkGetPhysicalDeviceDisplayPlanePropertiesKHR(
+     VkPhysicalDevice device, uint32_t *pPropertyCount, VkDisplayPlanePropertiesKHR *pProperties);
+
++VKAPI_ATTR VkResult VKAPI_CALL wsi_layer_vkGetPhysicalDeviceDisplayProperties2KHR(
++    VkPhysicalDevice device, uint32_t *pPropertyCount, VkDisplayProperties2KHR *pProperties);
++
++VKAPI_ATTR VkResult VKAPI_CALL wsi_layer_vkGetDisplayModeProperties2KHR(
++    VkPhysicalDevice device, VkDisplayKHR display, uint32_t *pPropertyCount,
++    VkDisplayModeProperties2KHR *pProperties);
++
++VKAPI_ATTR VkResult VKAPI_CALL wsi_layer_vkGetPhysicalDeviceDisplayPlaneProperties2KHR(
++    VkPhysicalDevice device, uint32_t *pPropertyCount, VkDisplayPlaneProperties2KHR *pProperties);
++
++VKAPI_ATTR VkResult VKAPI_CALL wsi_layer_vkGetDisplayPlaneCapabilitiesKHR(
++    VkPhysicalDevice device, VkDisplayModeKHR mode, uint32_t planeIndex,
++    VkDisplayPlaneCapabilitiesKHR *pCapabilities);
++
++VKAPI_ATTR VkResult VKAPI_CALL wsi_layer_vkGetDisplayPlaneCapabilities2KHR(
++    VkPhysicalDevice device, const VkDisplayPlaneInfo2KHR *pDisplayPlaneInfo,
++    VkDisplayPlaneCapabilities2KHR *pCapabilities);
++
+ VKAPI_ATTR VkResult VKAPI_CALL wsi_layer_vkAcquireXlibDisplayEXT(VkPhysicalDevice device,
+                                                                  Display *dpy,
+                                                                  VkDisplayKHR display);
+@@ -54,6 +72,12 @@
+
+ VKAPI_ATTR VkResult wsi_layer_vkGetFenceStatus(VkDevice device, VkFence fence);
+
++VKAPI_ATTR VkResult VKAPI_CALL wsi_layer_vkResetFences(VkDevice device, uint32_t fenceCount,
++                                                       const VkFence *pFences);
++
++VKAPI_ATTR VkResult VKAPI_CALL wsi_layer_vkWaitForPresentKHR(
++    VkDevice device, VkSwapchainKHR swapchain, uint64_t presentId, uint64_t timeout);
++
+ VKAPI_ATTR VkResult VKAPI_CALL wsi_layer_vkCreateDisplayModeKHR(
+     VkPhysicalDevice                            physicalDevice,
+     VkDisplayKHR                                display,
+--- a/alvr/vulkan_layer/layer/private_data.hpp
++++ b/alvr/vulkan_layer/layer/private_data.hpp
+@@ -55,12 +55,20 @@
+     REQUIRED(GetPhysicalDeviceImageFormatProperties)                                               \
+     REQUIRED(EnumerateDeviceExtensionProperties)                                                   \
+     OPTIONAL(GetPhysicalDeviceSurfaceCapabilitiesKHR)                                              \
++    OPTIONAL(GetPhysicalDeviceSurfaceCapabilities2KHR)                                             \
++    OPTIONAL(GetPhysicalDeviceSurfaceCapabilities2EXT)                                             \
+     OPTIONAL(GetPhysicalDeviceSurfaceFormatsKHR)                                                   \
++    OPTIONAL(GetPhysicalDeviceSurfaceFormats2KHR)                                                  \
+     OPTIONAL(GetPhysicalDeviceSurfacePresentModesKHR)                                              \
+     OPTIONAL(GetPhysicalDeviceSurfaceSupportKHR)                                                   \
+     OPTIONAL(GetPhysicalDeviceDisplayPropertiesKHR)                                                \
+-    OPTIONAL(GetDisplayModePropertiesKHR)                                                          \
++    OPTIONAL(GetPhysicalDeviceDisplayProperties2KHR)                                               \
+     OPTIONAL(GetPhysicalDeviceDisplayPlanePropertiesKHR)                                           \
++    OPTIONAL(GetPhysicalDeviceDisplayPlaneProperties2KHR)                                          \
++    OPTIONAL(GetDisplayModePropertiesKHR)                                                          \
++    OPTIONAL(GetDisplayModeProperties2KHR)                                                         \
++    OPTIONAL(GetDisplayPlaneCapabilitiesKHR)                                                       \
++    OPTIONAL(GetDisplayPlaneCapabilities2KHR)                                                      \
+     OPTIONAL(AcquireXlibDisplayEXT)                                                                \
+     OPTIONAL(GetDisplayPlaneSupportedDisplaysKHR)                                                  \
+     OPTIONAL(CreateDisplayPlaneSurfaceKHR)                                                         \
+@@ -90,6 +98,7 @@
+  */
+ #define DEVICE_ENTRYPOINTS_LIST(REQUIRED, OPTIONAL)                                                \
+     REQUIRED(GetDeviceProcAddr)                                                                    \
++    REQUIRED(DestroyDevice)                                                                        \
+     REQUIRED(GetDeviceQueue)                                                                       \
+     REQUIRED(QueueSubmit)                                                                          \
+     REQUIRED(QueueWaitIdle)                                                                        \
+@@ -115,6 +124,7 @@
+     OPTIONAL(GetSwapchainImagesKHR)                                                                \
+     OPTIONAL(AcquireNextImageKHR)                                                                  \
+     OPTIONAL(QueuePresentKHR)                                                                      \
++    OPTIONAL(WaitForPresentKHR)                                                                    \
+     OPTIONAL(GetSwapchainCounterEXT)                                                               \
+     OPTIONAL(RegisterDisplayEventEXT)                                                              \
+     OPTIONAL(GetFenceStatus)                                                                       \
+--- a/alvr/vulkan_layer/layer/surface_api.hpp
++++ b/alvr/vulkan_layer/layer/surface_api.hpp
+@@ -61,4 +61,16 @@
+                                                                    uint32_t queueFamilyIndex,
+                                                                    VkSurfaceKHR surface,
+                                                                    VkBool32 *pSupported);
++
++VKAPI_ATTR VkResult wsi_layer_vkGetPhysicalDeviceSurfaceCapabilities2KHR(
++    VkPhysicalDevice physicalDevice, const VkPhysicalDeviceSurfaceInfo2KHR *pSurfaceInfo,
++    VkSurfaceCapabilities2KHR *pSurfaceCapabilities);
++
++VKAPI_ATTR VkResult wsi_layer_vkGetPhysicalDeviceSurfaceCapabilities2EXT(
++    VkPhysicalDevice physicalDevice, VkSurfaceKHR surface,
++    VkSurfaceCapabilities2EXT *pSurfaceCapabilities);
++
++VKAPI_ATTR VkResult wsi_layer_vkGetPhysicalDeviceSurfaceFormats2KHR(
++    VkPhysicalDevice physicalDevice, const VkPhysicalDeviceSurfaceInfo2KHR *pSurfaceInfo,
++    uint32_t *pSurfaceFormatCount, VkSurfaceFormat2KHR *pSurfaceFormats);
+ }
+--- a/alvr/vulkan_layer/layer/surface_api.cpp
++++ b/alvr/vulkan_layer/layer/surface_api.cpp
+@@ -25,6 +25,7 @@
+ #include "surface_api.hpp"
+ #include "private_data.hpp"
+ #include <cassert>
++#include <vector>
+ #include <wsi/wsi_factory.hpp>
+
+ extern "C" {
+@@ -87,6 +88,67 @@
+                                                                  pPresentModeCount, pPresentModes);
+ }
+
++VKAPI_ATTR VkResult wsi_layer_vkGetPhysicalDeviceSurfaceCapabilities2KHR(
++    VkPhysicalDevice physicalDevice, const VkPhysicalDeviceSurfaceInfo2KHR *pSurfaceInfo,
++    VkSurfaceCapabilities2KHR *pSurfaceCapabilities) {
++    auto &instance = layer::instance_private_data::get(physicalDevice);
++    if (instance.should_layer_handle_surface(pSurfaceInfo->surface)) {
++        return wsi_layer_vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
++            physicalDevice, pSurfaceInfo->surface, &pSurfaceCapabilities->surfaceCapabilities);
++    }
++    return instance.disp.GetPhysicalDeviceSurfaceCapabilities2KHR(
++        physicalDevice, pSurfaceInfo, pSurfaceCapabilities);
++}
++
++VKAPI_ATTR VkResult wsi_layer_vkGetPhysicalDeviceSurfaceCapabilities2EXT(
++    VkPhysicalDevice physicalDevice, VkSurfaceKHR surface,
++    VkSurfaceCapabilities2EXT *pSurfaceCapabilities) {
++    auto &instance = layer::instance_private_data::get(physicalDevice);
++    if (instance.should_layer_handle_surface(surface)) {
++        VkSurfaceCapabilitiesKHR caps = {};
++        auto res = wsi_layer_vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
++            physicalDevice, surface, &caps);
++        pSurfaceCapabilities->minImageCount = caps.minImageCount;
++        pSurfaceCapabilities->maxImageCount = caps.maxImageCount;
++        pSurfaceCapabilities->currentExtent = caps.currentExtent;
++        pSurfaceCapabilities->minImageExtent = caps.minImageExtent;
++        pSurfaceCapabilities->maxImageExtent = caps.maxImageExtent;
++        pSurfaceCapabilities->maxImageArrayLayers = caps.maxImageArrayLayers;
++        pSurfaceCapabilities->supportedTransforms = caps.supportedTransforms;
++        pSurfaceCapabilities->currentTransform = caps.currentTransform;
++        pSurfaceCapabilities->supportedCompositeAlpha = caps.supportedCompositeAlpha;
++        pSurfaceCapabilities->supportedUsageFlags = caps.supportedUsageFlags;
++        pSurfaceCapabilities->supportedSurfaceCounters = 0;
++        return res;
++    }
++    return instance.disp.GetPhysicalDeviceSurfaceCapabilities2EXT(
++        physicalDevice, surface, pSurfaceCapabilities);
++}
++
++VKAPI_ATTR VkResult wsi_layer_vkGetPhysicalDeviceSurfaceFormats2KHR(
++    VkPhysicalDevice physicalDevice, const VkPhysicalDeviceSurfaceInfo2KHR *pSurfaceInfo,
++    uint32_t *pSurfaceFormatCount, VkSurfaceFormat2KHR *pSurfaceFormats) {
++    auto &instance = layer::instance_private_data::get(physicalDevice);
++    if (!instance.should_layer_handle_surface(pSurfaceInfo->surface)) {
++        return instance.disp.GetPhysicalDeviceSurfaceFormats2KHR(
++            physicalDevice, pSurfaceInfo, pSurfaceFormatCount, pSurfaceFormats);
++    }
++    if (pSurfaceFormats == nullptr) {
++        return wsi_layer_vkGetPhysicalDeviceSurfaceFormatsKHR(
++            physicalDevice, pSurfaceInfo->surface, pSurfaceFormatCount, nullptr);
++    }
++
++    uint32_t count = *pSurfaceFormatCount;
++    std::vector<VkSurfaceFormatKHR> formats(count);
++    auto res = wsi_layer_vkGetPhysicalDeviceSurfaceFormatsKHR(
++        physicalDevice, pSurfaceInfo->surface, &count, formats.data());
++    for (uint32_t i = 0; i < count; ++i) {
++        pSurfaceFormats[i].surfaceFormat = formats[i];
++    }
++    *pSurfaceFormatCount = count;
++    return res;
++}
++
+ /**
+  * @brief Implements vkGetPhysicalDeviceSurfaceSupportKHR Vulkan entrypoint.
+  */
+--- a/alvr/vulkan_layer/layer/layer.cpp
++++ b/alvr/vulkan_layer/layer/layer.cpp
+@@ -159,18 +159,9 @@
+         modified_app_info.apiVersion = minimum_required_vulkan_version;
+     }
+
+-    // Hijack one extension name
+-    // the headless extension can't be added as a new parameter, because the loader performs a copy before
+-    // calling the createInstance functions. The loader must know we activated this function because it
+-    // will enable bits in the wsi part, so we switch to vulkan 1.1, and replace one of the extentions
+-    // that has been promoted, with a const_cast.
+-    for (uint32_t i = 0 ; i < pCreateInfo->enabledExtensionCount ; ++i) {
+-      if (strcmp("VK_KHR_external_memory_capabilities", pCreateInfo->ppEnabledExtensionNames[i]) == 0)
+-      {
+-        const char** ext = const_cast<const char**>(pCreateInfo->ppEnabledExtensionNames + i);
+-        *ext = VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME;
+-      }
+-    }
++    // NVIDIA does not provide VK_EXT_headless_surface. The synthetic surface
++    // is handled entirely by this layer, so do not substitute an unsupported
++    // extension into the ICD's instance create info.
+
+     auto createInfo = *pCreateInfo;
+     createInfo.pApplicationInfo = &modified_app_info;
+@@ -322,6 +313,11 @@
+
+ VKAPI_ATTR void VKAPI_CALL
+ wsi_layer_vkDestroyDevice(VkDevice device, const VkAllocationCallbacks *pAllocator) {
++    if (device == VK_NULL_HANDLE) {
++        return;
++    }
++    auto &dev_data = layer::device_private_data::get(device);
++    dev_data.disp.DestroyDevice(device, pAllocator);
+     layer::device_private_data::destroy(device);
+ }
+
+@@ -370,6 +366,8 @@
+                                                                             const char *funcName) {
+     GET_PROC_ADDR(vkCreateSwapchainKHR);
+     GET_PROC_ADDR(vkDestroySwapchainKHR);
++    GET_PROC_ADDR(vkDestroyDevice);
++    GET_PROC_ADDR(vkWaitForPresentKHR);
+     GET_PROC_ADDR(vkGetSwapchainImagesKHR);
+     GET_PROC_ADDR(vkAcquireNextImageKHR);
+     GET_PROC_ADDR(vkQueuePresentKHR);
+@@ -378,6 +376,7 @@
+     GET_PROC_ADDR(vkDestroyFence);
+     GET_PROC_ADDR(vkWaitForFences);
+     GET_PROC_ADDR(vkGetFenceStatus);
++    GET_PROC_ADDR(vkResetFences);
+
+     return layer::device_private_data::get(device).disp.GetDeviceProcAddr(device, funcName);
+ }
+@@ -390,22 +389,43 @@
+     GET_PROC_ADDR(vkDestroyInstance);
+     GET_PROC_ADDR(vkCreateDevice);
+     GET_PROC_ADDR(vkDestroyDevice);
++    GET_PROC_ADDR(vkCreateSwapchainKHR);
++    GET_PROC_ADDR(vkDestroySwapchainKHR);
++    GET_PROC_ADDR(vkGetSwapchainImagesKHR);
++    GET_PROC_ADDR(vkAcquireNextImageKHR);
++    GET_PROC_ADDR(vkQueuePresentKHR);
++    GET_PROC_ADDR(vkGetSwapchainCounterEXT);
++    GET_PROC_ADDR(vkRegisterDisplayEventEXT);
++    GET_PROC_ADDR(vkDestroyFence);
++    GET_PROC_ADDR(vkWaitForFences);
++    GET_PROC_ADDR(vkGetFenceStatus);
++    GET_PROC_ADDR(vkResetFences);
++    GET_PROC_ADDR(vkWaitForPresentKHR);
+     GET_PROC_ADDR(vkGetPhysicalDeviceSurfaceSupportKHR);
+     GET_PROC_ADDR(vkGetPhysicalDeviceSurfaceCapabilitiesKHR);
++    GET_PROC_ADDR(vkGetPhysicalDeviceSurfaceCapabilities2KHR);
++    GET_PROC_ADDR(vkGetPhysicalDeviceSurfaceCapabilities2EXT);
+     GET_PROC_ADDR(vkGetPhysicalDeviceSurfaceFormatsKHR);
++    GET_PROC_ADDR(vkGetPhysicalDeviceSurfaceFormats2KHR);
+     GET_PROC_ADDR(vkGetPhysicalDeviceSurfacePresentModesKHR);
+     GET_PROC_ADDR(vkEnumerateDeviceExtensionProperties);
+     GET_PROC_ADDR(vkEnumerateInstanceExtensionProperties);
+     GET_PROC_ADDR(vkEnumerateInstanceLayerProperties);
+
+     GET_PROC_ADDR(vkGetPhysicalDeviceDisplayPropertiesKHR);
++    GET_PROC_ADDR(vkGetPhysicalDeviceDisplayProperties2KHR);
+     GET_PROC_ADDR(vkGetDisplayModePropertiesKHR);
++    GET_PROC_ADDR(vkGetDisplayModeProperties2KHR);
+     GET_PROC_ADDR(vkGetPhysicalDeviceDisplayPlanePropertiesKHR);
++    GET_PROC_ADDR(vkGetPhysicalDeviceDisplayPlaneProperties2KHR);
++    GET_PROC_ADDR(vkGetDisplayPlaneCapabilitiesKHR);
++    GET_PROC_ADDR(vkGetDisplayPlaneCapabilities2KHR);
+     GET_PROC_ADDR(vkAcquireXlibDisplayEXT);
+     GET_PROC_ADDR(vkGetDrmDisplayEXT);
+     GET_PROC_ADDR(vkAcquireDrmDisplayEXT);
+     GET_PROC_ADDR(vkGetDisplayPlaneSupportedDisplaysKHR);
+     GET_PROC_ADDR(vkCreateDisplayPlaneSurfaceKHR);
++    GET_PROC_ADDR(vkDestroySurfaceKHR);
+     GET_PROC_ADDR(vkCreateDisplayModeKHR);
+     GET_PROC_ADDR(vkReleaseDisplayEXT);
+
+--- a/alvr/vulkan_layer/layer/swapchain_api.cpp
++++ b/alvr/vulkan_layer/layer/swapchain_api.cpp
+@@ -31,6 +31,7 @@
+ #include <cassert>
+ #include <cstdlib>
+ #include <new>
++#include <vector>
+
+ #include <wsi/wsi_factory.hpp>
+
+@@ -124,19 +125,62 @@
+
+     layer::device_private_data &device_data = layer::device_private_data::get(queue);
+
+-    if (!device_data.layer_owns_all_swapchains(pPresentInfo->pSwapchains,
+-                                               pPresentInfo->swapchainCount)) {
++    bool any_layer_swapchain = false;
++    for (uint32_t i = 0; i < pPresentInfo->swapchainCount; ++i) {
++        if (device_data.layer_owns_swapchain(pPresentInfo->pSwapchains[i])) {
++            any_layer_swapchain = true;
++            break;
++        }
++    }
++
++    // Keep the ICD's atomic multi-swapchain call when no ALVR swapchain is
++    // involved. A mixed call must be split so no synthetic handle reaches the
++    // ICD. Wait on the original semaphores once with an empty submission;
++    // repeating them in each one-swapchain call could deadlock on a binary
++    // semaphore.
++    if (!any_layer_swapchain) {
+         return device_data.disp.QueuePresentKHR(queue, pPresentInfo);
+     }
+
++    if (pPresentInfo->waitSemaphoreCount > 0) {
++        std::vector<VkPipelineStageFlags> wait_stages(
++            pPresentInfo->waitSemaphoreCount, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
++        VkSubmitInfo wait_submit = {};
++        wait_submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
++        wait_submit.waitSemaphoreCount = pPresentInfo->waitSemaphoreCount;
++        wait_submit.pWaitSemaphores = pPresentInfo->pWaitSemaphores;
++        wait_submit.pWaitDstStageMask = wait_stages.data();
++        VkResult res = device_data.disp.QueueSubmit(queue, 1, &wait_submit, VK_NULL_HANDLE);
++        if (res != VK_SUCCESS) {
++            return res;
++        }
++    }
++
+     VkResult ret = VK_SUCCESS;
+     for (uint32_t i = 0; i < pPresentInfo->swapchainCount; ++i) {
+-        VkSwapchainKHR swapc = pPresentInfo->pSwapchains[i];
+-
+-        wsi::swapchain_base *sc = reinterpret_cast<wsi::swapchain_base *>(swapc);
+-        assert(sc != nullptr);
++        VkPresentInfoKHR single = *pPresentInfo;
++        single.swapchainCount = 1;
++        single.pSwapchains = &pPresentInfo->pSwapchains[i];
++        single.pImageIndices = &pPresentInfo->pImageIndices[i];
++        single.pResults = pPresentInfo->pResults ? pPresentInfo->pResults + i : nullptr;
++        single.waitSemaphoreCount = 0;
++        single.pWaitSemaphores = nullptr;
++        if (pPresentInfo->swapchainCount > 1) {
++            // Present ID and region arrays are indexed by swapchainCount. ALVR's
++            // layer does not support those extensions, so do not pass mismatched
++            // pNext data to a one-swapchain call.
++            single.pNext = nullptr;
++        }
+
+-        VkResult res = sc->queue_present(queue, pPresentInfo, pPresentInfo->pImageIndices[i]);
++        VkResult res;
++        if (device_data.layer_owns_swapchain(pPresentInfo->pSwapchains[i])) {
++            wsi::swapchain_base *sc =
++                reinterpret_cast<wsi::swapchain_base *>(pPresentInfo->pSwapchains[i]);
++            assert(sc != nullptr);
++            res = sc->queue_present(queue, &single, pPresentInfo->pImageIndices[i]);
++        } else {
++            res = device_data.disp.QueuePresentKHR(queue, &single);
++        }
+
+         if (pPresentInfo->pResults != nullptr) {
+             pPresentInfo->pResults[i] = res;
+--- a/alvr/vulkan_layer/wsi/display.cpp
++++ b/alvr/vulkan_layer/wsi/display.cpp
+@@ -3,6 +3,7 @@
+ #include"layer/settings.h"
+
+ #include <chrono>
++#include <cstdint>
+
+ wsi::display::display()
+ {
+@@ -20,29 +21,44 @@
+       auto frame_time = std::chrono::duration_cast<decltype(next_frame)::duration>(std::chrono::duration<double>(1. / refresh));
+       while (not m_exiting) {
+         std::this_thread::sleep_until(next_frame);
+-        m_signaled = true;
++        {
++          std::lock_guard<std::mutex> lock(m_mutex);
++          m_signaled = true;
++        }
+         m_cond.notify_all();
+         m_vsync_count += 1;
+         next_frame += frame_time;
+       }
+       });
+   }
+-  m_signaled = false;
++  {
++    std::lock_guard<std::mutex> lock(m_mutex);
++    m_signaled = false;
++  }
+   return vsync_fence;
+ }
+
+ wsi::display::~display() {
+-  std::unique_lock<std::mutex> lock(m_mutex);
+   m_exiting = true;
+   if (m_vsync_thread.joinable())
+     m_vsync_thread.join();
+ }
+
++void wsi::display::reset_vsync()
++{
++  std::lock_guard<std::mutex> lock(m_mutex);
++  m_signaled = false;
++}
++
+ bool wsi::display::wait_for_vsync(uint64_t timeoutNs)
+ {
+-  if (!m_signaled) {
+-    std::unique_lock<std::mutex> lock(m_mutex);
+-    return m_cond.wait_for(lock, std::chrono::nanoseconds(timeoutNs)) == std::cv_status::no_timeout;
++  std::unique_lock<std::mutex> lock(m_mutex);
++  if (m_signaled)
++    return true;
++  if (timeoutNs == UINT64_MAX) {
++    m_cond.wait(lock, [this] { return m_signaled.load(); });
++    return true;
+   }
+-  return true;
++  return m_cond.wait_for(lock, std::chrono::nanoseconds(timeoutNs),
++                         [this] { return m_signaled.load(); });
+ }
+--- a/alvr/vulkan_layer/wsi/display.hpp
++++ b/alvr/vulkan_layer/wsi/display.hpp
+@@ -16,6 +16,7 @@
+     VkFence peek_vsync_fence() { return vsync_fence;};
+
+     bool is_signaled() const { return m_signaled; }
++    void reset_vsync();
+     bool wait_for_vsync(uint64_t timeoutNs);
+
+     std::atomic<uint64_t> m_vsync_count{0};
