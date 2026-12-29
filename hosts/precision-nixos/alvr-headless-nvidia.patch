@@ -1,6 +1,14 @@
 --- a/alvr/vulkan_layer/layer/device_api.cpp
 +++ b/alvr/vulkan_layer/layer/device_api.cpp
-@@ -24,6 +24,7 @@
+@@ -1,6 +1,7 @@
+ #include "device_api.hpp"
+ #include "private_data.hpp"
+ #include "wsi/display.hpp"
++#include "wsi/swapchain_base.hpp"
+ #include "settings.h"
+
+ #include <vector>
+@@ -24,6 +25,7 @@
          return VK_SUCCESS;
      }
      if (*pPropertyCount < 1) {
@@ -8,7 +16,7 @@
          return VK_INCOMPLETE;
      }
      pProperties[0].display = alvr_display_handle;
-@@ -33,6 +34,7 @@
+@@ -33,6 +35,7 @@
      pProperties[0].supportedTransforms = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
      pProperties[0].planeReorderPossible = VK_FALSE;
      pProperties[0].persistentContent = VK_TRUE;
@@ -16,7 +24,7 @@
      return VK_SUCCESS;
  }
 
-@@ -48,11 +50,13 @@
+@@ -48,11 +51,13 @@
          return VK_SUCCESS;
      }
      if (*pPropertyCount < 1) {
@@ -30,7 +38,7 @@
      return VK_SUCCESS;
  }
 
-@@ -63,13 +67,87 @@
+@@ -63,13 +68,87 @@
          return VK_SUCCESS;
      }
      if (*pPropertyCount < 1) {
@@ -118,7 +126,7 @@
  VKAPI_ATTR VkResult VKAPI_CALL wsi_layer_vkAcquireXlibDisplayEXT(VkPhysicalDevice device,
                                                                   Display *dpy,
                                                                   VkDisplayKHR display) {
-@@ -106,7 +184,12 @@
+@@ -106,7 +185,12 @@
          *pDisplayCount = 1;
          return VK_SUCCESS;
      }
@@ -131,7 +139,7 @@
      return VK_SUCCESS;
  }
 
-@@ -114,14 +197,12 @@
+@@ -114,14 +198,12 @@
      VkInstance vkinstance, const VkDisplaySurfaceCreateInfoKHR * /*pCreateInfo*/,
      const VkAllocationCallbacks *pAllocator, VkSurfaceKHR *pSurface) {
      auto &instance = layer::instance_private_data::get(vkinstance);
@@ -151,7 +159,7 @@
  }
 
  VKAPI_ATTR VkResult VKAPI_CALL wsi_layer_vkReleaseDisplayEXT(VkPhysicalDevice physicalDevice,
-@@ -186,6 +267,46 @@
+@@ -186,6 +268,42 @@
      return instance.disp.GetFenceStatus(device, fence);
  }
 
@@ -185,14 +193,10 @@
 +        return device_data.disp.WaitForPresentKHR(device, swapchain, presentId, timeout);
 +    }
 +
-+    // NVIDIA's ICD expects its own swapchain object. ALVR owns this
-+    // synthetic swapchain, so synchronize with its synthetic vsync instead.
-+    (void)presentId;
-+    // Wait for the next synthetic vsync, honoring the caller's timeout.
-+    if (device_data.display->peek_vsync_fence() == VK_NULL_HANDLE) {
-+        device_data.display->get_vsync_fence();
-+    }
-+    return device_data.display->wait_for_vsync(timeout) ? VK_SUCCESS : VK_TIMEOUT;
++    // The synthetic swapchain has no ICD present object. Record present IDs at
++    // queue time and release the caller when that ID has been reached.
++    auto *sc = reinterpret_cast<wsi::swapchain_base *>(swapchain);
++    return sc->wait_for_present(presentId, timeout);
 +}
 +
  VKAPI_ATTR VkResult VKAPI_CALL wsi_layer_vkCreateDisplayModeKHR(
@@ -225,7 +229,7 @@
  VKAPI_ATTR VkResult VKAPI_CALL wsi_layer_vkAcquireXlibDisplayEXT(VkPhysicalDevice device,
                                                                   Display *dpy,
                                                                   VkDisplayKHR display);
-@@ -54,6 +72,12 @@
+@@ -54,6 +72,16 @@
 
  VKAPI_ATTR VkResult wsi_layer_vkGetFenceStatus(VkDevice device, VkFence fence);
 
@@ -234,6 +238,10 @@
 +
 +VKAPI_ATTR VkResult VKAPI_CALL wsi_layer_vkWaitForPresentKHR(
 +    VkDevice device, VkSwapchainKHR swapchain, uint64_t presentId, uint64_t timeout);
++
++VKAPI_ATTR VkResult VKAPI_CALL wsi_layer_vkCreateShaderModule(
++    VkDevice device, const VkShaderModuleCreateInfo *pCreateInfo,
++    const VkAllocationCallbacks *pAllocator, VkShaderModule *pShaderModule);
 +
  VKAPI_ATTR VkResult VKAPI_CALL wsi_layer_vkCreateDisplayModeKHR(
      VkPhysicalDevice                            physicalDevice,
@@ -262,7 +270,7 @@
      OPTIONAL(AcquireXlibDisplayEXT)                                                                \
      OPTIONAL(GetDisplayPlaneSupportedDisplaysKHR)                                                  \
      OPTIONAL(CreateDisplayPlaneSurfaceKHR)                                                         \
-@@ -90,6 +98,7 @@
+@@ -90,9 +98,11 @@
   */
  #define DEVICE_ENTRYPOINTS_LIST(REQUIRED, OPTIONAL)                                                \
      REQUIRED(GetDeviceProcAddr)                                                                    \
@@ -270,7 +278,11 @@
      REQUIRED(GetDeviceQueue)                                                                       \
      REQUIRED(QueueSubmit)                                                                          \
      REQUIRED(QueueWaitIdle)                                                                        \
-@@ -115,6 +124,7 @@
++    OPTIONAL(DeviceWaitIdle)                                                                       \
+     REQUIRED(CreateCommandPool)                                                                    \
+     REQUIRED(DestroyCommandPool)                                                                   \
+     REQUIRED(AllocateCommandBuffers)                                                               \
+@@ -115,6 +125,7 @@
      OPTIONAL(GetSwapchainImagesKHR)                                                                \
      OPTIONAL(AcquireNextImageKHR)                                                                  \
      OPTIONAL(QueuePresentKHR)                                                                      \
@@ -278,6 +290,61 @@
      OPTIONAL(GetSwapchainCounterEXT)                                                               \
      OPTIONAL(RegisterDisplayEventEXT)                                                              \
      OPTIONAL(GetFenceStatus)                                                                       \
+@@ -225,6 +236,12 @@
+
+     void add_layer_swapchain(VkSwapchainKHR swapchain);
+
++    // Track signals from forwarded ICD acquires so a SteamVR mirror/HMD
++    // double acquire can reuse one binary-semaphore signal safely.
++    void note_acquire_signal(VkSemaphore semaphore);
++    bool consume_acquire_signal(VkSemaphore semaphore);
++    void clear_acquire_signal(VkSemaphore semaphore);
++
+     /**
+      * @brief Return whether all the provided swapchains are owned by us (the WSI Layer).
+      */
+@@ -259,6 +276,8 @@
+   private:
+     std::unordered_set<VkSwapchainKHR> swapchains;
+     mutable std::mutex swapchains_lock;
++    std::unordered_set<VkSemaphore> acquire_signaled;
++    std::mutex acquire_lock;
+ };
+
+ } /* namespace layer */
+--- a/alvr/vulkan_layer/layer/private_data.cpp
++++ b/alvr/vulkan_layer/layer/private_data.cpp
+@@ -162,6 +162,30 @@
+     swapchains.insert(swapchain);
+ }
+
++void device_private_data::note_acquire_signal(VkSemaphore semaphore) {
++    if (semaphore == VK_NULL_HANDLE) {
++        return;
++    }
++    scoped_mutex lock(acquire_lock);
++    acquire_signaled.insert(semaphore);
++}
++
++bool device_private_data::consume_acquire_signal(VkSemaphore semaphore) {
++    if (semaphore == VK_NULL_HANDLE) {
++        return false;
++    }
++    scoped_mutex lock(acquire_lock);
++    return acquire_signaled.erase(semaphore) != 0;
++}
++
++void device_private_data::clear_acquire_signal(VkSemaphore semaphore) {
++    if (semaphore == VK_NULL_HANDLE) {
++        return;
++    }
++    scoped_mutex lock(acquire_lock);
++    acquire_signaled.erase(semaphore);
++}
++
+ bool device_private_data::layer_owns_all_swapchains(const VkSwapchainKHR *swapchain,
+                                                     uint32_t swapchain_count) const {
+     scoped_mutex lock(swapchains_lock);
 --- a/alvr/vulkan_layer/layer/surface_api.hpp
 +++ b/alvr/vulkan_layer/layer/surface_api.hpp
 @@ -61,4 +61,16 @@
@@ -377,7 +444,20 @@
   */
 --- a/alvr/vulkan_layer/layer/layer.cpp
 +++ b/alvr/vulkan_layer/layer/layer.cpp
-@@ -159,18 +159,9 @@
+@@ -51,7 +51,11 @@
+     "ALVR capture layer",
+ };
+ static const VkExtensionProperties device_extension[] = {
+-    {VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_KHR_SWAPCHAIN_SPEC_VERSION}};
++    {VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_KHR_SWAPCHAIN_SPEC_VERSION},
++    {VK_KHR_PRESENT_ID_EXTENSION_NAME, VK_KHR_PRESENT_ID_SPEC_VERSION},
++    {VK_KHR_PRESENT_WAIT_EXTENSION_NAME, VK_KHR_PRESENT_WAIT_SPEC_VERSION},
++    {VK_EXT_SHADER_VIEWPORT_INDEX_LAYER_EXTENSION_NAME,
++     VK_EXT_SHADER_VIEWPORT_INDEX_LAYER_SPEC_VERSION}};
+ static const VkExtensionProperties instance_extension[] = {
+     {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_SURFACE_SPEC_VERSION}};
+
+@@ -159,18 +163,9 @@
          modified_app_info.apiVersion = minimum_required_vulkan_version;
      }
 
@@ -399,7 +479,109 @@
 
      auto createInfo = *pCreateInfo;
      createInfo.pApplicationInfo = &modified_app_info;
-@@ -322,6 +313,11 @@
+@@ -232,6 +227,14 @@
+     /* Copy the extension to a util::extension_list. */
+     util::allocator allocator{pAllocator, VK_SYSTEM_ALLOCATION_SCOPE_COMMAND};
+     util::extension_list enabled_extensions{allocator};
++    bool filter_shader_viewport_index_layer = false;
++    for (uint32_t i = 0; i < pCreateInfo->enabledExtensionCount; ++i) {
++        if (!strcmp(pCreateInfo->ppEnabledExtensionNames[i],
++                    VK_EXT_SHADER_VIEWPORT_INDEX_LAYER_EXTENSION_NAME)) {
++            filter_shader_viewport_index_layer = true;
++            break;
++        }
++    }
+     VkResult result;
+     result = enabled_extensions.add(pCreateInfo->ppEnabledExtensionNames,
+                                     pCreateInfo->enabledExtensionCount);
+@@ -248,6 +251,13 @@
+         return result;
+     }
+
++    if (filter_shader_viewport_index_layer) {
++        // The Quadro does not implement this extension. Do not pass the
++        // unsupported request to the ICD; the compositor can still create its
++        // device and use the remaining supported features.
++        enabled_extensions.remove(VK_EXT_SHADER_VIEWPORT_INDEX_LAYER_EXTENSION_NAME);
++    }
++
+     util::vector<const char *> modified_enabled_extensions{allocator};
+     if (!enabled_extensions.get_extension_strings(modified_enabled_extensions)) {
+         return VK_ERROR_OUT_OF_HOST_MEMORY;
+@@ -258,22 +268,44 @@
+     modified_info.ppEnabledExtensionNames = modified_enabled_extensions.data();
+     modified_info.enabledExtensionCount = modified_enabled_extensions.size();
+
+-    // Enable timeline semaphores
++    // Enable timeline semaphores without adding a second promoted feature
++    // structure to the application's pNext chain. SteamVR supplies the
++    // timeline structure itself; appending Vulkan12Features alongside it is
++    // a validation error and can make the ICD reject the device.
+     VkPhysicalDeviceFeatures2 features = {};
+     features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+
+     VkPhysicalDeviceVulkan12Features features12 = {};
+     features12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+
++    VkPhysicalDevicePresentModeFifoLatestReadyFeaturesEXT present_mode_features = {};
++    present_mode_features.sType =
++        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_MODE_FIFO_LATEST_READY_FEATURES_EXT;
++
+     VkPhysicalDeviceFeatures2 *features_ptr = nullptr;
++    VkPhysicalDeviceTimelineSemaphoreFeatures *timeline_features_ptr = nullptr;
+     VkPhysicalDeviceVulkan12Features *features12_ptr = nullptr;
++    VkPhysicalDevicePresentModeFifoLatestReadyFeaturesEXT *present_mode_features_ptr = nullptr;
++    bool enable_present_mode_fifo_latest_ready = false;
++    for (uint32_t i = 0; i < pCreateInfo->enabledExtensionCount; ++i) {
++        if (!strcmp(pCreateInfo->ppEnabledExtensionNames[i],
++                    VK_EXT_PRESENT_MODE_FIFO_LATEST_READY_EXTENSION_NAME)) {
++            enable_present_mode_fifo_latest_ready = true;
++            break;
++        }
++    }
+
+     VkDeviceCreateInfo *next = &modified_info;
+     while (next->pNext) {
+         if (next->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2) {
+             features_ptr = (VkPhysicalDeviceFeatures2*)next;
++        } else if (next->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES) {
++            timeline_features_ptr = (VkPhysicalDeviceTimelineSemaphoreFeatures*)next;
+         } else if (next->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES) {
+             features12_ptr = (VkPhysicalDeviceVulkan12Features*)next;
++        } else if (next->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_MODE_FIFO_LATEST_READY_FEATURES_EXT) {
++            present_mode_features_ptr =
++                (VkPhysicalDevicePresentModeFifoLatestReadyFeaturesEXT*)next;
+         }
+         next = (VkDeviceCreateInfo*)next->pNext;
+     }
+@@ -282,12 +314,24 @@
+         next->pNext = features_ptr;
+         next = (VkDeviceCreateInfo*)features_ptr;
+     }
+-    if (!features12_ptr) {
++    if (features12_ptr) {
++        features12_ptr->timelineSemaphore = VK_TRUE;
++    } else if (timeline_features_ptr) {
++        timeline_features_ptr->timelineSemaphore = VK_TRUE;
++    } else {
+         features12_ptr = &features12;
+         next->pNext = features12_ptr;
+         next = (VkDeviceCreateInfo*)features12_ptr;
++        features12_ptr->timelineSemaphore = VK_TRUE;
++    }
++    if (enable_present_mode_fifo_latest_ready) {
++        if (!present_mode_features_ptr) {
++            present_mode_features_ptr = &present_mode_features;
++            next->pNext = present_mode_features_ptr;
++            next = (VkDeviceCreateInfo*)present_mode_features_ptr;
++        }
++        present_mode_features_ptr->presentModeFifoLatestReady = VK_TRUE;
+     }
+-    features12_ptr->timelineSemaphore = true;
+
+     if (modified_info.pEnabledFeatures) {
+         features_ptr->features = *modified_info.pEnabledFeatures;
+@@ -322,6 +366,11 @@
 
  VKAPI_ATTR void VKAPI_CALL
  wsi_layer_vkDestroyDevice(VkDevice device, const VkAllocationCallbacks *pAllocator) {
@@ -411,7 +593,16 @@
      layer::device_private_data::destroy(device);
  }
 
-@@ -370,6 +366,8 @@
+@@ -341,7 +390,7 @@
+     VkPhysicalDevice physicalDevice, const char *pLayerName, uint32_t *pCount,
+     VkExtensionProperties *pProperties) {
+     if (pLayerName && !strcmp(pLayerName, layer::global_layer.layerName))
+-        return layer::extension_properties(1, layer::device_extension, pCount, pProperties);
++        return layer::extension_properties(4, layer::device_extension, pCount, pProperties);
+
+     assert(physicalDevice);
+     return layer::instance_private_data::get(physicalDevice)
+@@ -370,14 +419,19 @@
                                                                              const char *funcName) {
      GET_PROC_ADDR(vkCreateSwapchainKHR);
      GET_PROC_ADDR(vkDestroySwapchainKHR);
@@ -419,8 +610,11 @@
 +    GET_PROC_ADDR(vkWaitForPresentKHR);
      GET_PROC_ADDR(vkGetSwapchainImagesKHR);
      GET_PROC_ADDR(vkAcquireNextImageKHR);
++    GET_PROC_ADDR(vkQueueSubmit);
      GET_PROC_ADDR(vkQueuePresentKHR);
-@@ -378,6 +376,7 @@
++    GET_PROC_ADDR(vkCreateShaderModule);
+     GET_PROC_ADDR(vkGetSwapchainCounterEXT);
+     GET_PROC_ADDR(vkRegisterDisplayEventEXT);
      GET_PROC_ADDR(vkDestroyFence);
      GET_PROC_ADDR(vkWaitForFences);
      GET_PROC_ADDR(vkGetFenceStatus);
@@ -428,7 +622,7 @@
 
      return layer::device_private_data::get(device).disp.GetDeviceProcAddr(device, funcName);
  }
-@@ -390,22 +389,43 @@
+@@ -390,22 +444,45 @@
      GET_PROC_ADDR(vkDestroyInstance);
      GET_PROC_ADDR(vkCreateDevice);
      GET_PROC_ADDR(vkDestroyDevice);
@@ -436,7 +630,9 @@
 +    GET_PROC_ADDR(vkDestroySwapchainKHR);
 +    GET_PROC_ADDR(vkGetSwapchainImagesKHR);
 +    GET_PROC_ADDR(vkAcquireNextImageKHR);
++    GET_PROC_ADDR(vkQueueSubmit);
 +    GET_PROC_ADDR(vkQueuePresentKHR);
++    GET_PROC_ADDR(vkCreateShaderModule);
 +    GET_PROC_ADDR(vkGetSwapchainCounterEXT);
 +    GET_PROC_ADDR(vkRegisterDisplayEventEXT);
 +    GET_PROC_ADDR(vkDestroyFence);
@@ -474,7 +670,11 @@
 
 --- a/alvr/vulkan_layer/layer/swapchain_api.cpp
 +++ b/alvr/vulkan_layer/layer/swapchain_api.cpp
-@@ -31,6 +31,7 @@
+@@ -28,9 +28,11 @@
+  * @brief Contains the Vulkan entrypoints for the swapchain.
+  */
+
++#include <algorithm>
  #include <cassert>
  #include <cstdlib>
  #include <new>
@@ -482,12 +682,139 @@
 
  #include <wsi/wsi_factory.hpp>
 
-@@ -124,19 +125,62 @@
+@@ -100,21 +102,102 @@
+     return sc->get_swapchain_images(pSwapchainImageCount, pSwapchainImages);
+ }
+
++static VkResult drain_acquire_signal(layer::device_private_data &device_data,
++                                     VkSemaphore semaphore) {
++    if (!device_data.consume_acquire_signal(semaphore)) {
++        return VK_SUCCESS;
++    }
++
++    // A previous acquire may have signaled this binary semaphore. Consume that
++    // signal before allowing another acquire to signal it again. Drain the
++    // device as well so a later acquire cannot overtake a pending wait.
++    VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
++    VkSubmitInfo wait_submit = {};
++    wait_submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
++    wait_submit.waitSemaphoreCount = 1;
++    wait_submit.pWaitSemaphores = &semaphore;
++    wait_submit.pWaitDstStageMask = &wait_stage;
++    VkQueue queue = VK_NULL_HANDLE;
++    device_data.disp.GetDeviceQueue(device_data.device, 0, 0, &queue);
++    VkResult wait_result =
++        device_data.disp.QueueSubmit(queue, 1, &wait_submit, VK_NULL_HANDLE);
++    if (wait_result != VK_SUCCESS) {
++        return wait_result;
++    }
++    if (device_data.disp.DeviceWaitIdle != nullptr) {
++        return device_data.disp.DeviceWaitIdle(device_data.device);
++    }
++    return device_data.disp.QueueWaitIdle(queue);
++}
++
+ VKAPI_ATTR VkResult wsi_layer_vkAcquireNextImageKHR(VkDevice device, VkSwapchainKHR swapc,
+                                                     uint64_t timeout, VkSemaphore semaphore,
+                                                     VkFence fence, uint32_t *pImageIndex) {
+     layer::device_private_data &device_data = layer::device_private_data::get(device);
+
++    VkResult drain_result = drain_acquire_signal(device_data, semaphore);
++    if (drain_result != VK_SUCCESS) {
++        return drain_result;
++    }
++
+     if (!device_data.layer_owns_swapchain(swapc)) {
+-        return device_data.disp.AcquireNextImageKHR(device_data.device, swapc, timeout, semaphore,
+-                                                    fence, pImageIndex);
++        VkResult result = device_data.disp.AcquireNextImageKHR(device_data.device, swapc, timeout,
++                                                               semaphore, fence, pImageIndex);
++        if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) {
++            device_data.note_acquire_signal(semaphore);
++        }
++        return result;
+     }
+
+     assert(swapc != VK_NULL_HANDLE);
+     assert(semaphore != VK_NULL_HANDLE || fence != VK_NULL_HANDLE);
+     assert(pImageIndex != nullptr);
+     wsi::swapchain_base *sc = reinterpret_cast<wsi::swapchain_base *>(swapc);
+-    return sc->acquire_next_image(timeout, semaphore, fence, pImageIndex);
++    VkResult result = sc->acquire_next_image(timeout, semaphore, fence, pImageIndex);
++    if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) {
++        device_data.note_acquire_signal(semaphore);
++    }
++    return result;
++}
++
++VKAPI_ATTR VkResult wsi_layer_vkQueueSubmit(VkQueue queue, uint32_t submitCount,
++                                            const VkSubmitInfo *pSubmits, VkFence fence) {
++    auto &device_data = layer::device_private_data::get(queue);
++
++    // SteamVR can submit the same binary semaphore more than once for the two
++    // eye targets. Keep one signal operation per semaphore in each submit so
++    // the NVIDIA ICD does not reject the duplicate signal.
++    std::vector<VkSubmitInfo> submit_copies(pSubmits, pSubmits + submitCount);
++    std::vector<std::vector<VkSemaphore>> signal_storage(submitCount);
++    for (uint32_t i = 0; i < submitCount; ++i) {
++        if (pSubmits[i].signalSemaphoreCount == 0) {
++            continue;
++        }
++        signal_storage[i].assign(pSubmits[i].pSignalSemaphores,
++                                 pSubmits[i].pSignalSemaphores + pSubmits[i].signalSemaphoreCount);
++        std::vector<VkSemaphore> unique;
++        for (VkSemaphore semaphore : signal_storage[i]) {
++            if (std::find(unique.begin(), unique.end(), semaphore) == unique.end()) {
++                unique.push_back(semaphore);
++            }
++        }
++        if (unique.size() != pSubmits[i].signalSemaphoreCount) {
++            signal_storage[i] = std::move(unique);
++            submit_copies[i].pSignalSemaphores = signal_storage[i].data();
++            submit_copies[i].signalSemaphoreCount = signal_storage[i].size();
++        }
++    }
++    pSubmits = submit_copies.data();
++
++    VkResult result = device_data.disp.QueueSubmit(queue, submitCount, pSubmits, fence);
++    if (result == VK_SUCCESS) {
++        for (uint32_t i = 0; i < submitCount; ++i) {
++            for (uint32_t j = 0; j < pSubmits[i].waitSemaphoreCount; ++j) {
++                device_data.clear_acquire_signal(pSubmits[i].pWaitSemaphores[j]);
++            }
++        }
++    }
++    return result;
+ }
+
+ VKAPI_ATTR VkResult wsi_layer_vkQueuePresentKHR(VkQueue queue,
+@@ -124,19 +207,98 @@
 
      layer::device_private_data &device_data = layer::device_private_data::get(queue);
 
 -    if (!device_data.layer_owns_all_swapchains(pPresentInfo->pSwapchains,
 -                                               pPresentInfo->swapchainCount)) {
++    // The mirror/HMD path can repeat one binary semaphore in the present wait
++    // array. Collapse only duplicates within this call; distinct semaphores and
++    // all present metadata remain unchanged.
++    VkPresentInfoKHR present_copy = *pPresentInfo;
++    std::vector<VkSemaphore> unique_waits;
++    for (uint32_t i = 0; i < pPresentInfo->waitSemaphoreCount; ++i) {
++        VkSemaphore semaphore = pPresentInfo->pWaitSemaphores[i];
++        if (std::find(unique_waits.begin(), unique_waits.end(), semaphore) == unique_waits.end()) {
++            unique_waits.push_back(semaphore);
++        }
++    }
++    if (unique_waits.size() != pPresentInfo->waitSemaphoreCount) {
++        present_copy.waitSemaphoreCount = unique_waits.size();
++        present_copy.pWaitSemaphores = unique_waits.data();
++        pPresentInfo = &present_copy;
++    }
++
++    for (uint32_t i = 0; i < pPresentInfo->waitSemaphoreCount; ++i) {
++        device_data.clear_acquire_signal(pPresentInfo->pWaitSemaphores[i]);
++    }
++
 +    bool any_layer_swapchain = false;
 +    for (uint32_t i = 0; i < pPresentInfo->swapchainCount; ++i) {
 +        if (device_data.layer_owns_swapchain(pPresentInfo->pSwapchains[i])) {
@@ -522,9 +849,6 @@
      VkResult ret = VK_SUCCESS;
      for (uint32_t i = 0; i < pPresentInfo->swapchainCount; ++i) {
 -        VkSwapchainKHR swapc = pPresentInfo->pSwapchains[i];
--
--        wsi::swapchain_base *sc = reinterpret_cast<wsi::swapchain_base *>(swapc);
--        assert(sc != nullptr);
 +        VkPresentInfoKHR single = *pPresentInfo;
 +        single.swapchainCount = 1;
 +        single.pSwapchains = &pPresentInfo->pSwapchains[i];
@@ -539,19 +863,48 @@
 +            single.pNext = nullptr;
 +        }
 
+-        wsi::swapchain_base *sc = reinterpret_cast<wsi::swapchain_base *>(swapc);
+-        assert(sc != nullptr);
++        uint64_t present_id_value = 0;
++        for (const VkBaseInStructure *next =
++                 reinterpret_cast<const VkBaseInStructure *>(pPresentInfo->pNext);
++             next != nullptr; next = next->pNext) {
++            if (next->sType != VK_STRUCTURE_TYPE_PRESENT_ID_KHR) {
++                continue;
++            }
++            const VkPresentIdKHR *present_id = reinterpret_cast<const VkPresentIdKHR *>(next);
++            if (present_id->pPresentIds != nullptr && i < present_id->swapchainCount) {
++                present_id_value = present_id->pPresentIds[i];
++            }
++            break;
++        }
+
 -        VkResult res = sc->queue_present(queue, pPresentInfo, pPresentInfo->pImageIndices[i]);
 +        VkResult res;
 +        if (device_data.layer_owns_swapchain(pPresentInfo->pSwapchains[i])) {
 +            wsi::swapchain_base *sc =
 +                reinterpret_cast<wsi::swapchain_base *>(pPresentInfo->pSwapchains[i]);
 +            assert(sc != nullptr);
-+            res = sc->queue_present(queue, &single, pPresentInfo->pImageIndices[i]);
++            res = sc->queue_present(queue, &single, pPresentInfo->pImageIndices[i],
++                                    present_id_value);
 +        } else {
 +            res = device_data.disp.QueuePresentKHR(queue, &single);
 +        }
 
          if (pPresentInfo->pResults != nullptr) {
              pPresentInfo->pResults[i] = res;
+--- a/alvr/vulkan_layer/layer/swapchain_api.hpp
++++ b/alvr/vulkan_layer/layer/swapchain_api.hpp
+@@ -49,6 +49,9 @@
+                                                     uint64_t timeout, VkSemaphore semaphore,
+                                                     VkFence fence, uint32_t *pImageIndex);
+
++VKAPI_ATTR VkResult wsi_layer_vkQueueSubmit(VkQueue queue, uint32_t submitCount,
++                                            const VkSubmitInfo *pSubmits, VkFence fence);
++
+ VKAPI_ATTR VkResult wsi_layer_vkQueuePresentKHR(VkQueue queue,
+                                                 const VkPresentInfoKHR *pPresentInfo);
+
 --- a/alvr/vulkan_layer/wsi/display.cpp
 +++ b/alvr/vulkan_layer/wsi/display.cpp
 @@ -3,6 +3,7 @@
@@ -624,3 +977,328 @@
      bool wait_for_vsync(uint64_t timeoutNs);
 
      std::atomic<uint64_t> m_vsync_count{0};
+--- a/alvr/vulkan_layer/wsi/swapchain_base.cpp
++++ b/alvr/vulkan_layer/wsi/swapchain_base.cpp
+@@ -34,6 +34,7 @@
+ #include <array>
+ #include <cassert>
+ #include <cerrno>
++#include <chrono>
+ #include <cstdio>
+ #include <cstdlib>
+
+@@ -113,6 +114,12 @@
+         else {
+             present_image(pending_index);
+         }
++
++        // The present fence and the page-flip handoff have completed. Only
++        // now may vkWaitForPresentKHR release its waiter.
++        if (sc_images[pending_index].present_id != 0) {
++            set_present_id(sc_images[pending_index].present_id);
++        }
+     }
+ }
+
+@@ -368,7 +375,9 @@
+         submit.commandBufferCount = 0;
+         submit.pCommandBuffers = nullptr;
+         retval = m_device_data.disp.QueueSubmit(m_queue, 1, &submit, fence);
+-        assert(retval == VK_SUCCESS);
++        if (retval != VK_SUCCESS) {
++            return retval;
++        }
+     }
+
+     return retval;
+@@ -410,7 +419,7 @@
+ }
+
+ VkResult swapchain_base::queue_present(VkQueue queue, const VkPresentInfoKHR *present_info,
+-                                       const uint32_t image_index) {
++                                       const uint32_t image_index, uint64_t present_id) {
+     VkResult result;
+     bool descendent_started_presenting = false;
+
+@@ -462,6 +471,7 @@
+     if (result != VK_SUCCESS) {
+         return result;
+     }
++    m_swapchain_images[image_index].present_id = present_id;
+
+     /* If the descendant has started presenting, we should release the image
+      * however we do not want to block inside the main thread so we mark it
+@@ -544,6 +554,30 @@
+     return retval;
+ }
+
++void swapchain_base::set_present_id(uint64_t present_id) {
++    {
++        std::lock_guard<std::mutex> lock(m_present_id_mutex);
++        if (present_id <= m_present_id) {
++            return;
++        }
++        m_present_id = present_id;
++    }
++    m_present_id_cv.notify_all();
++}
++
++VkResult swapchain_base::wait_for_present(uint64_t present_id, uint64_t timeout) {
++    std::unique_lock<std::mutex> lock(m_present_id_mutex);
++    auto reached = [this, present_id] { return m_present_id >= present_id; };
++
++    if (timeout == UINT64_MAX) {
++        m_present_id_cv.wait(lock, reached);
++        return VK_SUCCESS;
++    }
++    return m_present_id_cv.wait_for(lock, std::chrono::nanoseconds(timeout), reached)
++               ? VK_SUCCESS
++               : VK_TIMEOUT;
++}
++
+ #undef WSI_PRINT_ERROR
+
+ } /* namespace wsi */
+--- a/alvr/vulkan_layer/wsi/swapchain_base.hpp
++++ b/alvr/vulkan_layer/wsi/swapchain_base.hpp
+@@ -30,6 +30,8 @@
+
+ #pragma once
+
++#include <condition_variable>
++#include <mutex>
+ #include <pthread.h>
+ #include <semaphore.h>
+ #include <thread>
+@@ -59,6 +61,7 @@
+     VkFence present_fence{VK_NULL_HANDLE};
+     VkSemaphore semaphore{VK_NULL_HANDLE};
+     uint64_t semaphore_value = 0;
++    uint64_t present_id = 0;
+
+     TrackedDevicePose_t pose;
+ };
+@@ -132,9 +135,19 @@
+      * otherwise returns VK_SUCCESS.
+      */
+     VkResult queue_present(VkQueue queue, const VkPresentInfoKHR *present_info,
+-                           const uint32_t image_index);
++                           const uint32_t image_index, uint64_t present_id);
++
++    /** Record a completed page-flip handoff and release present waiters. */
++    void set_present_id(uint64_t present_id);
++
++    /** Wait until present_id has completed its page-flip handoff. */
++    VkResult wait_for_present(uint64_t present_id, uint64_t timeout);
+
+   protected:
++    std::mutex m_present_id_mutex;
++    std::condition_variable m_present_id_cv;
++    uint64_t m_present_id = 0;
++
+     layer::device_private_data &m_device_data;
+
+     /**
+--- a/alvr/vulkan_layer/layer/alvr_x86_64.json
++++ b/alvr/vulkan_layer/layer/alvr_x86_64.json
+@@ -29,6 +29,18 @@
+			{
+				"name" : "VK_KHR_swapchain",
+				"spec_version" : "1"
++			},
++			{
++				"name" : "VK_KHR_present_id",
++				"spec_version" : "1"
++			},
++			{
++				"name" : "VK_KHR_present_wait",
++				"spec_version" : "1"
++			},
++			{
++				"name" : "VK_EXT_shader_viewport_index_layer",
++				"spec_version" : "1"
+			}
+		],
+		"functions": {
+--- a/alvr/vulkan_layer/layer/shader_compat.cpp
++++ b/alvr/vulkan_layer/layer/shader_compat.cpp
+@@ -0,0 +1,179 @@
++#include "device_api.hpp"
++#include "private_data.hpp"
++
++#include <cstdint>
++#include <cstdio>
++#include <cstring>
++#include <unordered_set>
++#include <vector>
++
++namespace {
++
++constexpr uint32_t spirv_magic = 0x07230203;
++constexpr uint32_t op_extension = 10;
++constexpr uint32_t op_entry_point = 15;
++constexpr uint32_t op_capability = 17;
++constexpr uint32_t op_variable = 59;
++constexpr uint32_t op_store = 62;
++constexpr uint32_t op_decorate = 71;
++constexpr uint32_t op_decorate_id = 332;
++constexpr uint32_t capability_shader_viewport_index_layer = 5254;
++constexpr uint32_t capability_shader_layer = 69;
++constexpr uint32_t capability_shader_viewport_index = 70;
++constexpr uint32_t decoration_builtin = 11;
++constexpr uint32_t builtin_layer = 9;
++constexpr uint32_t builtin_viewport_index = 10;
++
++bool is_layer_capability(uint32_t capability) {
++    return capability == capability_shader_viewport_index_layer ||
++           capability == capability_shader_layer ||
++           capability == capability_shader_viewport_index;
++}
++
++bool is_layer_decoration(const uint32_t *args, uint32_t count) {
++    return count >= 3 && args[1] == decoration_builtin &&
++           (args[2] == builtin_layer || args[2] == builtin_viewport_index);
++}
++
++uint32_t instruction_word_count(uint32_t word) {
++    return word >> 16;
++}
++
++uint32_t instruction_opcode(uint32_t word) {
++    return word & 0xffff;
++}
++
++// Remove the layer built-ins while retaining every unrelated SPIR-V
++// instruction. ALVR's synthetic swapchain has one layer, so SteamVR's per-eye
++// draws must target layer zero rather than exporting gl_Layer/gl_ViewportIndex.
++bool rewrite_layer_builtins(const uint32_t *code, size_t word_count,
++                            std::vector<uint32_t> &rewritten) {
++    if (code == nullptr || word_count < 5 || code[0] != spirv_magic) {
++        return false;
++    }
++
++    std::unordered_set<uint32_t> layer_ids;
++    bool has_layer_capability = false;
++    for (size_t offset = 5; offset < word_count;) {
++        uint32_t word = code[offset];
++        uint32_t count = instruction_word_count(word);
++        if (count == 0 || offset + count > word_count) {
++            return false;
++        }
++        uint32_t op = instruction_opcode(word);
++        const uint32_t *args = code + offset + 1;
++        if (op == op_capability && count >= 2 && is_layer_capability(args[0])) {
++            has_layer_capability = true;
++        } else if ((op == op_decorate || op == op_decorate_id) &&
++                   is_layer_decoration(args, count - 1)) {
++            layer_ids.insert(args[0]);
++        }
++        offset += count;
++    }
++
++    if (!has_layer_capability || layer_ids.empty()) {
++        return false;
++    }
++
++    rewritten.clear();
++    rewritten.reserve(word_count);
++    rewritten.insert(rewritten.end(), code, code + 5);
++    for (size_t offset = 5; offset < word_count;) {
++        uint32_t word = code[offset];
++        uint32_t count = instruction_word_count(word);
++        uint32_t op = instruction_opcode(word);
++        const uint32_t *args = code + offset + 1;
++        bool skip = false;
++
++        if (op == op_capability && count >= 2 && is_layer_capability(args[0])) {
++            skip = true;
++        } else if ((op == op_decorate || op == op_decorate_id) &&
++                   is_layer_decoration(args, count - 1)) {
++            skip = true;
++        } else if (op == op_variable && count >= 3 &&
++                   layer_ids.find(args[1]) != layer_ids.end()) {
++            skip = true;
++        } else if (op == op_store && count >= 2 &&
++                   layer_ids.find(args[0]) != layer_ids.end()) {
++            skip = true;
++        }
++
++        if (skip) {
++            offset += count;
++            continue;
++        }
++
++        if (op == op_entry_point && count >= 3) {
++            // OpEntryPoint: execution model, entry-point ID, a null-terminated
++            // name, then the interface IDs. Rebuild only the interface list.
++            size_t name_words = 0;
++            bool found_null = false;
++            for (uint32_t i = 2; i < count - 1; ++i) {
++                uint32_t string_word = args[i];
++                for (uint32_t byte = 0; byte < 4; ++byte) {
++                    if (((string_word >> (byte * 8)) & 0xff) == 0) {
++                        found_null = true;
++                        name_words = i - 2 + 1;
++                        break;
++                    }
++                }
++                if (found_null) {
++                    break;
++                }
++            }
++            if (found_null) {
++                uint32_t interface_start = 2 + name_words;
++                std::vector<uint32_t> entry;
++                entry.reserve(count);
++                entry.push_back(word);
++                entry.insert(entry.end(), args, args + interface_start);
++                for (uint32_t i = interface_start; i < count - 1; ++i) {
++                    if (layer_ids.find(args[i]) == layer_ids.end()) {
++                        entry.push_back(args[i]);
++                    }
++                }
++                entry[0] = (static_cast<uint32_t>(entry.size()) << 16) | op;
++                rewritten.insert(rewritten.end(), entry.begin(), entry.end());
++                offset += count;
++                continue;
++            }
++        }
++
++        rewritten.insert(rewritten.end(), code + offset, code + offset + count);
++        offset += count;
++    }
++    return true;
++}
++
++} // namespace
++
++extern "C" {
++
++VKAPI_ATTR VkResult VKAPI_CALL wsi_layer_vkCreateShaderModule(
++    VkDevice device, const VkShaderModuleCreateInfo *pCreateInfo,
++    const VkAllocationCallbacks *pAllocator, VkShaderModule *pShaderModule) {
++    auto &device_data = layer::device_private_data::get(device);
++    auto next = reinterpret_cast<PFN_vkCreateShaderModule>(
++        device_data.disp.GetDeviceProcAddr(device, "vkCreateShaderModule"));
++    if (next == nullptr) {
++        return VK_ERROR_INITIALIZATION_FAILED;
++    }
++    if (pCreateInfo == nullptr || pCreateInfo->pCode == nullptr ||
++        pCreateInfo->codeSize < 5 * sizeof(uint32_t)) {
++        return next(device, pCreateInfo, pAllocator, pShaderModule);
++    }
++
++    std::vector<uint32_t> rewritten;
++    if (!rewrite_layer_builtins(
++            pCreateInfo->pCode, pCreateInfo->codeSize / sizeof(uint32_t), rewritten)) {
++        return next(device, pCreateInfo, pAllocator, pShaderModule);
++    }
++
++    VkShaderModuleCreateInfo compatible_info = *pCreateInfo;
++    compatible_info.codeSize = rewritten.size() * sizeof(uint32_t);
++    compatible_info.pCode = rewritten.data();
++    VkResult result = next(device, &compatible_info, pAllocator, pShaderModule);
++    return result;
++}
++
++} // extern "C"

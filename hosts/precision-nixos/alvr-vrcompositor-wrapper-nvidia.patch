@@ -30,5 +30,8 @@
 -        "VK_LAYER_ALVR_capture,VK_LAYER_MESA_device_select",
 +        "VK_LAYER_ALVR_capture",
      );
-     std::env::set_var("VK_LOADER_LAYERS_DISABLE", "*");
+     std::env::set_var(
+         "VK_LOADER_LAYERS_DISABLE",
+         "VK_LAYER_MESA_device_select,VK_LAYER_VALVE_steam_fossilize_32,VK_LAYER_VALVE_steam_fossilize_64,VK_LAYER_VALVE_steam_overlay_32,VK_LAYER_VALVE_steam_overlay_64",
+     );
      if std::env::var("WAYLAND_DISPLAY").is_ok() {
