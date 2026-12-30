@@ -12,7 +12,7 @@
 # the ROCm/HIP path.
 #
 # Marlin-4B is SimeronAI's Qwen3.5-4B fine-tune with recurrent KV memory
-# (Apache-2.0). The Q4_K_M GGUF is 2.55 GiB. A 16K context with q8_0 KV and
+# (Apache-2.0). The Q4_K_M GGUF is 2.55 GiB. A 64K context with q8_0 KV and
 # Flash Attention fits on the 4 GiB card after LFM3 is stopped; LFM3's 131K
 # context and Marlin cannot coexist, so marlin is the boot-time RX 580 lane
 # and lfm3 remains a manual fallback. The R9700/Strata lease is untouched.
@@ -24,6 +24,7 @@
 let
   models = "/home/cjdell/Models";
   marlinId = "marlin-4b";
+  marlinContext = 65536;
   marlinLocation = {
     proxyPass = "http://127.0.0.1:8088";
     recommendedProxySettings = true;
@@ -45,7 +46,7 @@ in
       port = 8088;
       vramMinMiB = 0;
       kind = "llama";
-      maxCtx = 16384;
+      maxCtx = marlinContext;
       always = true;
     }
   ];
@@ -68,7 +69,7 @@ in
         ${llamaCppPkgs.vulkan}/bin/llama-server \
           --model ${models}/Marlin-4B-Q4_K_M.gguf \
           --device Vulkan0 \
-          --n-gpu-layers 99 --ctx-size 16384 \
+          --n-gpu-layers 99 --ctx-size ${toString marlinContext} \
           -fa on -ctk q8_0 -ctv q8_0 \
           --reasoning-format deepseek --reasoning-budget 512 \
           --spec-type ngram-simple --temp 0 --parallel 1 \
