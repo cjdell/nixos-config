@@ -131,40 +131,12 @@
       url = "github:nix-community/stylix/master";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    # Pinned to 6a72ead81b (2026-12-20), NOT floating HEAD: HEAD's webui
-    # derivation fails to build here (@ggml-org/llama-brand brand-favicons
-    # copyfile EACCES onto the read-only flake source), hence the
-    # `useWebUi = false` override in llamaCppPkgs below.
-    #
-    # FLOORS for this pin:
-    #  * b12611 / #32704 (2026-11-21) — inkling2_loop loop-slot layout. Older
-    #    mainline silently garbles Inkling-2-Mini (ppl ~130, no load error);
-    #    #32694 (initial inkling2_loop support) is inside it too.
-    #  * #32735 (2026-11-22) — "vulkan : support non-contiguous src in SCALE".
-    #    WITHOUT IT Inkling-2-Mini decodes at ~20 tok/s on the R9700: SiTU
-    #    scales the non-contiguous gate/up halves of the fused gate_up, Vulkan
-    #    rejected SCALE there (`ggml_is_contiguous(op->src[0])` in
-    #    supports_op) and the scheduler ran both scales of every layer on the
-    #    CPU — 194 graph splits/token. Same fix 19.1 -> 53.8 tok/s upstream.
-    #    lfm3 only needs b11960; the rest is cream (#32725/#32727 non-UMA
-    #    memset, #32799 ignore_merges tokenizer, #32833 inkling chat grammar).
-    #  * #35028 / 80ca635e (2026-12-17) + #35052 MTP (2026-12-18) — Mistral 5
-    #    Nano (NemoChonk) arch. Without them the mistral5-nano lane dies at
-    #    load with "unknown model architecture: 'nemochonk'".
-    # Once upstream fixes the webui derivation: restore the floating
-    # `url = "github:ggml-org/llama.cpp"`, `nix flake update llama-cpp`, keep
-    # the floor notes only, and test-build.
+    # Upstream llama.cpp, pinned to 2bbde6c (2026-12-29). This includes the
+    # small-K mul_mat fix (#35314, merged 2026-12-21), so the Mistral fallback
+    # no longer needs the KI3P fork. The `useWebUi = false` override below
+    # avoids upstream's sandbox favicons failure.
     llama-cpp = {
-      # KI3P/llama.cpp 36f1f5f = master + PR #35314 (CUDA/HIP mul_mat path for
-      # K<=8), still unmerged upstream (opened 2026-12-20). Without it NemoChonk
-      # (Mistral 5 Nano) corrupts prefill on gfx1201 past ~1.3K tokens: its
-      # hyper-connection GEMVs (K=1..3, N=3072*ubatch) fall to rocBLAS, which
-      # silently miscomputes GEMMs with >65535 grid blocks (ROCm/rocm-libraries
-      # #14983; llama.cpp issue #35129, reproduced on this exact R9700 — agent
-      # prompts degenerated into token-loop garbage). The PR kernel fixes it
-      # and makes ROCm prefill ~2.5x faster. Revert to
-      # github:ggml-org/llama.cpp/<rev> once #35314 merges.
-      url = "github:KI3P/llama.cpp/36f1f5f942ac9783894376c9396b6fae3818331c";
+      url = "github:ggml-org/llama.cpp/2bbde6cd123cb9e344cb7fe4f58746c7f28a204d";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     # PrismML's llama.cpp fork (`prism` branch): a superset of upstream that

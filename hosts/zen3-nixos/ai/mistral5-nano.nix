@@ -33,18 +33,10 @@
 #
 # THE FLAKE PIN GATE, CLEARED 2026-12-21: this lane originally staged against
 # a llama-cpp pin from 2026-11-23 — BEFORE #35028 — and the load died with
-# "unknown model architecture: 'nemochonk'". The input is now pinned to
-# KI3P/llama.cpp 36f1f5f (master + unmerged PR #35314, see flake.nix note).
-# WHY THE PR AND NOT PLAIN MASTER (live, 2026-12-21): short chats decode fine
-# on plain master, but every agent-shaped request (>~1.3K prompt tokens)
-# degenerated into a token loop (`$opencode` garbage for 31,945 tokens before
-# the client gave up; needle retrieval failed at 2.5K/7K/24K). That is
-# llama.cpp #35129 on this exact GPU: NemoChonk's hyper-connection mul_mats
-# (K=1..3, N=3072*ubatch) fall to rocBLAS, which silently miscomputes GEMMs
-# with >65535 grid blocks on gfx1201 (ROCm/rocm-libraries #14983) — corrupted
-# prefill means the model cannot read its own context. #35314 routes those
-# shapes to a dedicated small-K kernel (and ROCm prefill is ~2.5x faster as a
-# side effect). Revert the pin to ggml-org master once #35314 merges.
+# "unknown model architecture: 'nemochonk'". The input now tracks upstream
+# ggml-org master, which includes #35314 (merged 2026-12-21). Radiance is the
+# primary Nano lane; this unit remains the llama.cpp fallback and uses the same
+# upstream build.
 #
 # THE FILES: scripts/fetch-mistral5-nano.sh pins repo REV + size + sha256 to
 # /models-nvme/Mistral-5-Nano-GGUF. `UD-Q4_K_XL` keeps Mistral's MXFP4 experts
