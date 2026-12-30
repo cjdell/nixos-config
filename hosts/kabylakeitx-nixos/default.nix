@@ -35,6 +35,7 @@
   ./hardware-configuration.nix
   ./llm.nix
   ./networking.nix
+  ./win11.nix
 
   # sops: the shared fleet key at /var/lib/sops-nix/key.txt decrypts
   # secrets/fah.yaml (the FAH account token, ./folding.nix). Installed on
