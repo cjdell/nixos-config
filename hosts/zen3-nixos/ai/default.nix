@@ -42,6 +42,8 @@
 #   lfm3.nix            - llama.cpp Vulkan LFM3-1.7B on the RX 580 (console
 #                         GPU) + lfm3. subdomain — a second card, OUTSIDE the
 #                         R9700 lease, so it coexists with ./strata.nix
+#   marlin.nix          - Marlin-4B on the RX 580, the boot-time small lane;
+#                         LFM3 is manual-only because both cannot fit in 4 GiB
 #   llama-log-viewer.nix- log viewer web app + logs. subdomain
 #   ollama-bridge.nix   - legacy Ollama-compatible bridge (no proxy)
 #   recallium.nix       - Recallium container + recallium./recallium-mcp.
@@ -61,6 +63,7 @@
     ./gpu-panel.nix
     ./gpu-mode.nix
     ./lfm3.nix # re-enabled with the restored /home (Models/LFM3-1.7B exists)
+    ./marlin.nix # Marlin-4B replaces LFM3 as the RX 580 boot-time lane
     # Re-enabled 2026-11-04 while Avalon was live (it passes
     # --log-prompts-dir). Under Strata nothing new is written to llama-logs/,
     # so the viewer keeps serving the historical index; harmless either way.

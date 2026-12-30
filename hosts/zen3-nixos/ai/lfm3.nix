@@ -122,9 +122,9 @@ in
     # so podman must be added explicitly or the unit crash-loops with
     # "failed to spawn podman container for tools runtime".
     path = [ pkgs.podman ];
-    # Always on: a separate card from the leased R9700, ~1.8 GiB of the
-    # 4 GiB it owns, so it never competes with Strata or the gpu-mode lease.
-    wantedBy = [ "multi-user.target" ];
+    # Manual fallback only: Marlin-4B is the boot-time RX 580 lane. LFM3's
+    # 131K context and Marlin's Q4_K_M weights cannot coexist in 4 GiB VRAM.
+    wantedBy = [ ];
 
     # The whole "does not disrupt strata" guarantee lives here: with the
     # trailing `!` only the RX 580 is enumerated, so this process cannot even
@@ -134,6 +134,8 @@ in
       XDG_DATA_DIRS = "/run/opengl-driver/share";
       MESA_VK_DEVICE_SELECT = "1002:67df!";
     };
+
+    unitConfig.ConditionPathExists = [ "${models}/LFM3-1.7B-Q4_K_M.gguf" ];
 
     serviceConfig = {
       # Sampling follows the asus-i7-6700 lane (temp 0.1, top_k 50,
@@ -149,7 +151,6 @@ in
           --tools all --tools-runtime podman:${toolsImage} \
           --temp 0.1 --top-k 50 --repeat-penalty 1.1
       '';
-      ConditionPathExists = "${models}/LFM3-1.7B-Q4_K_M.gguf";
       # First start after a boot compiles RADV pipelines for the whole
       # Vulkan shader set on Polaris — slower than the model read itself.
       TimeoutStartSec = "5min";
