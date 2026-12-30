@@ -71,6 +71,9 @@ in
 
     after = [ "network-online.target" ];
     wants = [ "network-online.target" ];
+    # Packed weights present (scripts/pack-qwen4-vk.sh) or stay inactive.
+    # unitConfig, not serviceConfig: Conditions belong in [Unit].
+    unitConfig.ConditionPathExists = "${modelDir}/meta.json";
     # No wantedBy: the R9700 is a lease (./gpu-mode.nix). Only `gpu-mode`-aware
     # manual starts bring it up; `gpu-mode sd|game|off` stops it via
     # ai.strataEngineUnits (mkAfter below).
@@ -100,9 +103,6 @@ in
         # uses all of it thinking. 0 = upstream's single, uncapped pass.
         "QWEN4_VK_THINKING_BUDGET=8000"
       ];
-
-      # Packed weights present (scripts/pack-qwen4-vk.sh) or stay inactive.
-      ConditionPathExists = "${modelDir}/meta.json";
 
       # The engine mmaps the 20.5 GiB Engram + embed + DFlash2 codebooks
       # (MADV_RANDOM) and the server keeps slot files under /dev/shm — no

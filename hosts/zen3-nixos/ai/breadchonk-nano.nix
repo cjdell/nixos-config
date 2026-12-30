@@ -217,6 +217,10 @@ in
 
     after = [ "network-online.target" ];
     wants = [ "network-online.target" ];
+    # Packed weights present (scripts/fetch-breadchonk-nano.sh) or stay
+    # inactive — the default lane must never wedge a switch on a missing pack.
+    # unitConfig, not serviceConfig: Conditions belong in [Unit].
+    unitConfig.ConditionPathExists = [ "${modelDir}/${pack}" ];
     # No wantedBy: the R9700 is a lease. Nothing starts this at boot or during
     # a switch; llm-router or `systemctl start breadchonk-nano` brings it up.
     wantedBy = [ ];
@@ -246,10 +250,6 @@ in
       # "the pinned range ... could not be locked against swap (RLIMIT_MEMLOCK
       # is 8.00 MiB)" and the pool stays swappable.
       LimitMEMLOCK = "infinity";
-
-      # Packed weights present (scripts/fetch-breadchonk-nano.sh) or stay
-      # inactive — the trial lane must never wedge a switch on a missing pack.
-      ConditionPathExists = [ "${modelDir}/${pack}" ];
 
       # Cold load reads the 37 GiB container plus kernel JIT; same headroom as
       # the current Radiance lane (which measured 7.6 s for 34.3 GiB).

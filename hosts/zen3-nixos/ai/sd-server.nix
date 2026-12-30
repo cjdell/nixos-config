@@ -70,6 +70,14 @@ in
   systemd.services.sd-server = {
     description = "stable-diffusion.cpp Flux-schnell server (started by gpu-mode sd)";
     after = [ "network.target" ];
+    # The four weights must be fetched first (scripts/fetch-flux-schnell.sh).
+    # unitConfig, not serviceConfig: Conditions belong in [Unit].
+    unitConfig.ConditionPathExists = [
+      "${models}/flux1-schnell-Q8_0.gguf"
+      "${models}/clip_l.safetensors"
+      "${models}/t5xxl_fp8_e4m3fn_scaled.safetensors"
+      "${models}/ae.safetensors"
+    ];
     # Deliberately NO wantedBy: the card is a lease, and `gpu-mode sd` owns
     # starting/stopping this unit (boot default is the llm lease - strata).
 
@@ -83,13 +91,6 @@ in
 
     serviceConfig = {
       ExecStart = "${stable-diffusion-cpp-vulkan}/bin/sd-server --listen-ip 127.0.0.1 --listen-port 8085 --backend diffusion=vulkan0,clip=vulkan0,vae=vulkan0 --vae-tiling --max-vram -1 --guidance 1.0 --cfg-scale 1.0 --diffusion-model ${models}/flux1-schnell-Q8_0.gguf --clip_l ${models}/clip_l.safetensors --t5xxl ${models}/t5xxl_fp8_e4m3fn_scaled.safetensors --vae ${models}/ae.safetensors";
-      # The four weights must be fetched first (scripts/fetch-flux-schnell.sh).
-      ConditionPathExists = [
-        "${models}/flux1-schnell-Q8_0.gguf"
-        "${models}/clip_l.safetensors"
-        "${models}/t5xxl_fp8_e4m3fn_scaled.safetensors"
-        "${models}/ae.safetensors"
-      ];
       # The model load reads ~18 GB; on a cold page cache that is minutes,
       # not seconds - don't let the default start timeout kill it.
       TimeoutStartSec = "15min";
