@@ -12,6 +12,7 @@
 mod absorb;
 mod body;
 mod config;
+mod contentlog;
 mod engine;
 mod httputil;
 mod metrics;

@@ -9,6 +9,8 @@ pub struct Params {
     pub probe_max_tokens: i64,
     pub probe_max_chars: i64,
     pub drain_secs: i64,
+    /// JSONL file for generated-content capture (contentlog.rs); None = off.
+    pub content_log: Option<String>,
 }
 
 pub static PARAMS: OnceLock<Params> = OnceLock::new();
@@ -39,5 +41,9 @@ pub fn init() -> &'static Params {
             env_i("SWAP_PROBE_MAX_CHARS", 1024),
         ),
         drain_secs: env_i("LLM_ROUTER_DRAIN_SECS", env_i("SWAP_DRAIN_SECS", 180)),
+        content_log: std::env::var("LLM_ROUTER_CONTENT_LOG")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
     })
 }

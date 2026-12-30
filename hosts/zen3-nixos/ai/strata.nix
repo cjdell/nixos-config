@@ -1714,6 +1714,12 @@ in
     # lease switch, and the shim loads a model for `r9700-current` only while it
     # says "llm" (absent = boot = llm). Same default as the script's own.
     environment.LLM_ROUTER_LEASE_FILE = "/var/lib/gpu-mode/lease";
+    # Generated-content capture: one JSONL record per generation request at
+    # request end (rotation: .1 at 64 MiB, one generation kept). Exists for
+    # the 2026-12-30 breadchonk-nano compaction incident — four attempts hit
+    # finish=length at the 32,768-token cap and the looping text was nowhere
+    # on disk. Bodies are capped at 32 MiB per response (body_truncated).
+    environment.LLM_ROUTER_CONTENT_LOG = "/var/log/llm-router/content.jsonl";
     path = [
       pkgs.coreutils
       pkgs.rocmPackages.amdsmi
@@ -1723,6 +1729,7 @@ in
       ExecStart = "${llmRouter}/bin/llm-router";
       Restart = "always";
       RestartSec = 2;
+      LogsDirectory = [ "llm-router" ];
     };
   };
 

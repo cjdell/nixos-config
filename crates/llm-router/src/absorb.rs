@@ -108,6 +108,16 @@ pub fn absorb(acc: &mut ProxyAccumulator, chunk: &[u8], t0: f64) {
     if acc.first.is_none() {
         acc.first = Some(crate::httputil::mono() - t0);
     }
+    if acc.capture {
+        // Bounded capture for the content log: past BODY_CAP the excess is
+        // counted but dropped — a 32 MiB body is already far beyond any
+        // realistic completion, so only pathological streams hit this.
+        let room = crate::contentlog::BODY_CAP.saturating_sub(acc.body.len());
+        acc.body.extend_from_slice(&chunk[..room.min(chunk.len())]);
+        if chunk.len() > room {
+            acc.body_truncated = true;
+        }
+    }
     if let Some(v) = scan_int_after(chunk, b"\"completion_tokens\"") {
         acc.out += v;
     }

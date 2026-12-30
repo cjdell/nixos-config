@@ -133,6 +133,12 @@ pub struct ProxyAccumulator {
     pub reasoning: i64,
     pub tool_calls: bool,
     pub tools_declared: bool,
+    /// Content capture (contentlog.rs): set per-request by the proxy when
+    /// LLM_ROUTER_CONTENT_LOG is on and the path generates content; the raw
+    /// response body accumulates here, bounded by contentlog::BODY_CAP.
+    pub capture: bool,
+    pub body: Vec<u8>,
+    pub body_truncated: bool,
 }
 
 pub fn now_secs() -> f64 {

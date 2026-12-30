@@ -15,13 +15,25 @@ use std::time::Duration;
 
 use crate::absorb::absorb;
 use crate::body::BodyStream;
+use crate::contentlog;
 use crate::engine::log;
 use crate::httputil::{py_io_error, read_response_head};
-use crate::pyjson::{dumps, Json};
+use crate::pyjson::{dumps, dumps_compact, Json};
 use crate::resp::Resp;
-use crate::state::{accumulate, count_proxy, ProxyAccumulator, STATE};
+use crate::state::{accumulate, count_proxy, now_secs, ProxyAccumulator, STATE};
 
 pub const CLIENT_POLL: f64 = 0.5; // seconds between downstream EOF checks
+
+/// Endpoints whose response body is generated content worth capturing for
+/// the content log (contentlog.rs). /v1/embeddings is deliberately absent:
+/// vectors, not text. The list mirrors main.rs's MODEL_BODY_PATHS minus
+/// embeddings; kept here because capture is a proxy-side concern.
+const GENERATION_PATHS: [&str; 4] = [
+    "/v1/chat/completions",
+    "/v1/completions",
+    "/v1/messages",
+    "/v1/responses",
+];
 pub const PROXY_TIMEOUT: u64 = 3700; // http.client timeout=3700
 
 /// Never forwarded: connection framing is ours, not the client's
@@ -346,6 +358,13 @@ fn upstream_worker(
             .body
             .as_ref()
             .is_some_and(|b| b.windows(7).any(|w| w == b"\"tools\"")),
+        // Capture only when the content log is on AND the endpoint generates
+        // content — otherwise the body buffer stays empty and no record is
+        // written at request end.
+        capture: GENERATION_PATHS.contains(&args.path.as_str())
+            && crate::params::PARAMS
+                .get()
+                .is_some_and(|p| p.content_log.is_some()),
         ..Default::default()
     };
     let mut status: Option<i64> = None;
@@ -381,6 +400,36 @@ fn upstream_worker(
         if let Some(aid) = &alias_id {
             accumulate(&mut g.alias_stats, aid, &acc, status, secs);
         }
+    }
+    // One JSONL record per captured generation (contentlog.rs): the metrics
+    // above say a completion ran away; this says what it said. Written even
+    // on upstream failure (status null, empty body) so connect problems are
+    // visible in the same stream.
+    if acc.capture {
+        let body = String::from_utf8_lossy(&acc.body);
+        let obj = Json::Obj(vec![
+            ("ts".into(), Json::Float(now_secs())),
+            (
+                "model".into(),
+                model_id.as_deref().map(Json::from).unwrap_or(Json::Null),
+            ),
+            (
+                "alias".into(),
+                alias_id.as_deref().map(Json::from).unwrap_or(Json::Null),
+            ),
+            ("path".into(), Json::from(args.path.clone())),
+            ("method".into(), Json::from(args.method.clone())),
+            ("status".into(), status.map(Json::from).unwrap_or(Json::Null)),
+            ("seconds".into(), Json::Float(secs)),
+            ("tokens_in".into(), Json::from(acc.in_)),
+            ("tokens_out".into(), Json::from(acc.out)),
+            ("reasoning_chars".into(), Json::from(acc.reasoning)),
+            ("tool_calls".into(), Json::from(acc.tool_calls)),
+            ("response_bytes".into(), Json::from(acc.bytes)),
+            ("body_truncated".into(), Json::from(acc.body_truncated)),
+            ("body".into(), Json::from(&*body)),
+        ]);
+        contentlog::write_line(&dumps_compact(&obj));
     }
     let _ = done.send(());
 }
