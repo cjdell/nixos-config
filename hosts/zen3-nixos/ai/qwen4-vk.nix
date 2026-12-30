@@ -14,7 +14,7 @@
 # It is NOT a Strata engine, but it IS a :8080 swap entry (since 2026-12-11):
 # server.py implements the r9700-model-hub contract (/health, /v1/models,
 # /v1/chat/completions, /v1/completions, /slots/0) — no `/v1/status loaded:true`,
-# so ./strata-swap.py is taught a third readiness dialect, `kind = "vk"`:
+# so ./llm-router.py is taught a third readiness dialect, `kind = "vk"`:
 # /health answering IS loaded (the HTTP side only opens after the engine
 # subprocess prints READY), and since that engine has no in-flight endpoint the
 # shim counts its own proxied streams for the drain rule. The model is therefore
@@ -49,7 +49,7 @@ let
   maxCtx = 262144; # the benchmarked budget: FP16 KV + DFlash2 at 26.52 GiB
 in
 {
-  # strata-swap routing entry (consumed in ./strata.nix's swapConfig). `id` must
+  # llm-router routing entry (consumed in ./strata.nix's swapConfig). `id` must
   # equal what server.py's /v1/models reports, i.e. the unit's --model-name.
   # vramMinMiB: the loaded engine measured 26.52 GiB (NVFP4 MoE 16.88 + dense
   # FP8 + 262K FP16 KV 5.42 + DFlash2 codebooks), so the shim waits for

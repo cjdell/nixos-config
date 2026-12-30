@@ -6,7 +6,7 @@
 # in MXFP4), 40 blocks of GDP linear + sparse attention (one 256-dim KV head),
 # 1M context, text+image, Apache-adjacent Mistral Ecosystem Open-Weight 5
 # license. hosts/zen3-nixos/ai/mistral5-nano.nix serves UD-Q4_K_XL through
-# llama.cpp on the R9700 as a strata-swap lane.
+# llama.cpp on the R9700 as a llm-router lane.
 #
 # Unsloth's UD-Q4_K_XL keeps Mistral's original MXFP4 experts losslessly
 # (~98 % of the weights) and stores the rest in Q8_0 — 49.5 + 3.9 GB in two

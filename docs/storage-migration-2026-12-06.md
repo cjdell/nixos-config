@@ -121,7 +121,7 @@ The existing p2 backup (`da680f9a`) is a near-complete home copy on the slow dis
 
 ### Phase E — verify and retire
 
-- [x] E.1 `systemctl is-system-running` = **running**; lfm3 active and answering `/v1/models`; strata-swap active; sd-server inactive by design; Recallium image re-pulled and unit active; the three NFS mounts re-established
+- [x] E.1 `systemctl is-system-running` = **running**; lfm3 active and answering `/v1/models`; llm-router active; sd-server inactive by design; Recallium image re-pulled and unit active; the three NFS mounts re-established
 
 - [x] E.2 Verify `~/Models`, `/models`, `/models-nvme` are on `/`
 - [ ] E.3 Commit config changes + this checklist; push

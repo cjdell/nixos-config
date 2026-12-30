@@ -16,7 +16,7 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 pub const WAIT_LOADED_TIMEOUT: f64 = 1500.0;
 
 pub fn log(msg: &str) {
-    println!("strata-swap: {msg}");
+    println!("llm-router: {msg}");
 }
 
 // ---- probes (the four dialects) ----------------------------------------
@@ -120,6 +120,11 @@ pub fn live_model() -> Option<String> {
     let tables = t();
     let mut best: Option<String> = None;
     for m in &tables.models {
+        // Always-on second-card lanes have their own lifetime. They must not
+        // become the "live R9700" model or trigger a cross-card swap.
+        if m.always {
+            continue;
+        }
         if loaded_of(m) {
             return Some(m.id.clone());
         }
@@ -495,6 +500,33 @@ pub struct RouteError {
 /// with. `target_id` is a table id OR a virtual alias.
 pub fn route(target_id: &str) -> Result<(u16, String), RouteError> {
     let tables = t();
+    // Always-on second-card lanes bypass the R9700 live-model, lease and
+    // swap machinery entirely. Starting the unit here is only a recovery path
+    // for an operator who stopped it; normal operation is wantedBy at boot.
+    if let Some(&idx) = tables.by_id.get(target_id) {
+        let target = &tables.models[idx];
+        if target.always {
+            if !loaded_of(target) {
+                if let Err(e) = systemctl("start", &target.unit) {
+                    return Err(RouteError {
+                        status: 503,
+                        body: json!({"error": {"type": "server_error", "message": format!(
+                            "could not start always-on model {target_id} ({}): {e}", target.unit
+                        )}}),
+                    });
+                }
+                if !wait_loaded(target, WAIT_LOADED_TIMEOUT) {
+                    return Err(RouteError {
+                        status: 503,
+                        body: json!({"error": {"type": "unavailable", "message": format!(
+                            "always-on model {target_id} did not become ready; journalctl -u {}", target.unit
+                        )}}),
+                    });
+                }
+            }
+            return Ok((target.port, target.id.clone()));
+        }
+    }
     if let Some(&aidx) = tables.by_alias.get(target_id) {
         // A virtual model names the CARD, not an engine: whatever is resident
         // answers and a swap is never considered. If nothing is resident the

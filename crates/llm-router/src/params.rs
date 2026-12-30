@@ -22,14 +22,22 @@ fn env_i(name: &str, default: i64) -> i64 {
 
 pub fn init() -> &'static Params {
     PARAMS.get_or_init(|| Params {
-        config_path: std::env::var("SWAP_CONFIG")
-            .unwrap_or_else(|_| "/etc/strata-swap.json".to_string()),
-        listen_port: env_i("SWAP_LISTEN_PORT", 8080) as u16,
+        config_path: std::env::var("LLM_ROUTER_CONFIG")
+            .or_else(|_| std::env::var("SWAP_CONFIG"))
+            .unwrap_or_else(|_| "/etc/llm-router.json".to_string()),
+        listen_port: env_i("LLM_ROUTER_LISTEN_PORT", env_i("SWAP_LISTEN_PORT", 8080)) as u16,
         // Absent lease file = gpu-mode never ran since boot = the llm lease.
-        lease_file: std::env::var("SWAP_LEASE_FILE")
+        lease_file: std::env::var("LLM_ROUTER_LEASE_FILE")
+            .or_else(|_| std::env::var("SWAP_LEASE_FILE"))
             .unwrap_or_else(|_| "/var/lib/gpu-mode/lease".to_string()),
-        probe_max_tokens: env_i("SWAP_PROBE_MAX_TOKENS", 4),
-        probe_max_chars: env_i("SWAP_PROBE_MAX_CHARS", 1024),
-        drain_secs: env_i("SWAP_DRAIN_SECS", 180),
+        probe_max_tokens: env_i(
+            "LLM_ROUTER_PROBE_MAX_TOKENS",
+            env_i("SWAP_PROBE_MAX_TOKENS", 4),
+        ),
+        probe_max_chars: env_i(
+            "LLM_ROUTER_PROBE_MAX_CHARS",
+            env_i("SWAP_PROBE_MAX_CHARS", 1024),
+        ),
+        drain_secs: env_i("LLM_ROUTER_DRAIN_SECS", env_i("SWAP_DRAIN_SECS", 180)),
     })
 }

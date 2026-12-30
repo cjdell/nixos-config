@@ -39,7 +39,7 @@
 # --spec-type draft-mtp --spec-draft-n-max 2, --jinja, --jinja-chat-template,
 # --host 127.0.0.1 --port 8095.
 #
-# The unit is swap-only (no wantedBy): strata-swap starts it on a `model`
+# The unit is swap-only (no wantedBy): llm-router starts it on a `model`
 # mismatch, like the other partners.
 
 let
@@ -108,12 +108,12 @@ in
   ai.swapEngines = [ swapEntry ];
 
   systemd.services.qwen27b = {
-    description = "llama.cpp HIP server (Qwen3.8-27B UD-Q5_K_XL, 256K ctx) on the R9700 — strata-swap lane";
+    description = "llama.cpp HIP server (Qwen3.8-27B UD-Q5_K_XL, 256K ctx) on the R9700 — llm-router lane";
     documentation = [
       "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF"
     ];
     after = [ "network.target" ];
-    # Swap-only, like the other partners: strata-swap starts it on a `model`
+    # Swap-only, like the other partners: llm-router starts it on a `model`
     # mismatch; NO wantedBy, so the boot default stays Strata.
     # Runs as root because /home/cjdell is 700.
 

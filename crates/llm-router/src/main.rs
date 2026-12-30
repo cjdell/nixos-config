@@ -1,4 +1,4 @@
-// strata-swap — the Rust port of hosts/zen3-nixos/ai/strata-swap.py (kept in
+// llm-router — the Rust port of hosts/zen3-nixos/ai/llm-router.py (kept in
 // the repo as the legacy reference). The systemd unit contract is unchanged:
 // root, loopback-only 127.0.0.1:8080, the same env vars, the same swap logic
 // and the same Prometheus metric names.
@@ -51,7 +51,7 @@ fn main() {
     LazyLock::force(&STARTED_SECS);
     let p = params::init();
     if let Err(e) = config::init(&p.config_path) {
-        eprintln!("strata-swap: {e}");
+        eprintln!("llm-router: {e}");
         std::process::exit(1);
     }
     // systemctl/amd-smi come from the unit's `path`. Warnings only: amd-smi
@@ -90,7 +90,7 @@ fn main() {
     let listener = match bind_listener(p.listen_port) {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("strata-swap: cannot bind 127.0.0.1:{}: {e}", p.listen_port);
+            eprintln!("llm-router: cannot bind 127.0.0.1:{}: {e}", p.listen_port);
             std::process::exit(1);
         }
     };
@@ -479,7 +479,7 @@ fn do_get(stream: &TcpStream, resp: &mut Resp, head: RequestHead) {
             _ => "strata",
         };
         let out = json!({
-            "service": "strata-swap",
+            "service": "llm-router",
             "engine": engine_name,
             "model": live,
             "loaded": true,
@@ -562,7 +562,7 @@ fn do_post(
             resp,
             413,
             dumps_json(&json!({
-                "error": {"type": "invalid_request", "message": "strata-swap: body too large"}
+                "error": {"type": "invalid_request", "message": "llm-router: body too large"}
             })),
         );
         return;
@@ -574,7 +574,11 @@ fn do_post(
         None
     };
     if let Some(tg) = target.clone() {
-        if !config::t().by_alias.contains_key(&tg) && is_probe(&body) {
+        let always_target = config::t()
+            .by_id
+            .get(&tg)
+            .is_some_and(|&i| config::t().models[i].always);
+        if !config::t().by_alias.contains_key(&tg) && !always_target && is_probe(&body) {
             // "Are you still there?" is answered by whatever is live.
             let live_now = engine::live_model();
             if let Some(l) = &live_now {
@@ -802,7 +806,11 @@ fn advertise(resp: &mut Resp) {
                 let mut d = d;
                 // None == None is True in Python: an id-less entry is
                 // "loaded" while nothing is resident — reproduced exactly.
-                let is_live = id == live;
+                let is_live = if m.always {
+                    engine::loaded_of(m)
+                } else {
+                    id == live
+                };
                 if !has_status {
                     d.as_object_mut().unwrap().insert(
                         "status".to_string(),
@@ -821,7 +829,11 @@ fn advertise(resp: &mut Resp) {
         }
         if !seen.contains(&Some(m.id.clone())) {
             seen.insert(Some(m.id.clone()));
-            let is_live = Some(m.id.clone()) == live;
+            let is_live = if m.always {
+                engine::loaded_of(m)
+            } else {
+                Some(m.id.clone()) == live
+            };
             let mut entry = json!({
                 "id": m.id,
                 "object": "model",
@@ -929,7 +941,7 @@ fn advertise(resp: &mut Resp) {
 /// _status_stub(): GET /v1/status with nothing live.
 fn status_stub(resp: &mut Resp) {
     let out = json!({
-        "service": "strata-swap",
+        "service": "llm-router",
         "model": Value::Null,
         "loaded": false,
         "auto_load": false,

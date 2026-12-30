@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""strata-swap — the model-selecting front for Strata on zen3-nixos.
+"""llm-router — the model-selecting front for Strata on zen3-nixos.
 
 WHY. One R9700 holds one Strata engine: flash-next v31 wants the whole card
 (expert cache ~24.5 GiB of 32) and Qwen3.6-35B-A3B wants ~26 GiB of it, so
@@ -70,15 +70,15 @@ ever moves WITHIN the llm lease):
     from cold is an ALIAS's `wake` target, and only when gpu-mode's lease file
     says the card is on the llm lease.
   * Mismatch -> WAIT for the live engine to finish the request it is answering
-    (activity.in_flight, up to SWAP_DRAIN_SECS), then stop the live unit, wait
+    (activity.in_flight, up to LLM_ROUTER_DRAIN_SECS), then stop the live unit, wait
     until amd-smi reports the target's vram_min_mib free, start the target
     unit, wait until its /v1/status says loaded, then forward the buffered
     request. If the turn is still running at the deadline nothing is stopped:
     the request gets a 409 "busy" and the running generation survives. One
     swap at a time (lock); requests for the other model queue behind it,
     requests naming the live model never touch the lock.
-  * A liveness/readiness completion — answer budget <= SWAP_PROBE_MAX_TOKENS
-    AND prompt text <= SWAP_PROBE_MAX_CHARS — is answered by the LIVE engine
+  * A liveness/readiness completion — answer budget <= LLM_ROUTER_PROBE_MAX_TOKENS
+    AND prompt text <= LLM_ROUTER_PROBE_MAX_CHARS — is answered by the LIVE engine
     even when it names another model. "Are you still there?" gets a nod; it
     never pays a 30-90 s model reload (and never stops someone else's turn).
   * A swap whose engine fails to come up RESTARTS the unit it had stopped
@@ -87,8 +87,8 @@ ever moves WITHIN the llm lease):
     naming different models turned every turn into a reload and every
     reload into a killed request). Decisions are logged to the journal.
 
-Env: SWAP_CONFIG = the JSON table (written by ./strata.nix):
-  {"models": [{"id","unit","port","vram_min_mib","kind"?,"max_ctx"?}...],
+Env: LLM_ROUTER_CONFIG = the JSON table (written by ./strata.nix):
+  {"models": [{"id","unit","port","vram_min_mib","kind"?,"max_ctx"?","always"?}...],
    "aliases": [{"id","wake"?,"description"?,"modalities"?}...], "default_port": N}
   kind (default "strata") is the engine's readiness/drain dialect:
     strata — GET /v1/status: loaded:true, activity.in_flight;
@@ -121,8 +121,8 @@ Env: SWAP_CONFIG = the JSON table (written by ./strata.nix):
   /v1/models reports only an id. opencode's auto-context plugin reads exactly
   that to size a model, so a lane that self-reports nothing would otherwise
   inherit whatever the client guesses.
-  SWAP_PROBE_MAX_TOKENS (default 4), SWAP_PROBE_MAX_CHARS (default 1024),
-  SWAP_DRAIN_SECS (default 180, 0 = never wait).
+  LLM_ROUTER_PROBE_MAX_TOKENS (default 4), LLM_ROUTER_PROBE_MAX_CHARS (default 1024),
+  LLM_ROUTER_DRAIN_SECS (default 180, 0 = never wait).
 """
 
 import http.client
@@ -138,24 +138,24 @@ import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-CONFIG_PATH = os.environ.get("SWAP_CONFIG", "/etc/strata-swap.json")
-LISTEN_PORT = int(os.environ.get("SWAP_LISTEN_PORT", "8080"))
+CONFIG_PATH = os.environ.get("LLM_ROUTER_CONFIG", os.environ.get("SWAP_CONFIG", "/etc/llm-router.json"))
+LISTEN_PORT = int(os.environ.get("LLM_ROUTER_LISTEN_PORT", os.environ.get("SWAP_LISTEN_PORT", "8080")))
 # ./gpu-mode.sh writes this on every lease switch. It is the only way the shim
 # can tell "the llm lease is idle" from "the card belongs to Flux or a game",
 # which is exactly what an alias wake must not do. Absent = never switched,
 # i.e. boot, i.e. the llm lease (nothing else can hold the card).
-LEASE_FILE = os.environ.get("SWAP_LEASE_FILE", "/var/lib/gpu-mode/lease")
+LEASE_FILE = os.environ.get("LLM_ROUTER_LEASE_FILE", os.environ.get("SWAP_LEASE_FILE", "/var/lib/gpu-mode/lease"))
 
 # A health/readiness completion must never cost a model swap: both of these
 # must hold (answer budget and total message text) for a request to be treated
 # as a probe and answered by the live engine. Anything with a real budget or
 # real content takes the normal swap path.
-PROBE_MAX_TOKENS = int(os.environ.get("SWAP_PROBE_MAX_TOKENS", "4"))
-PROBE_MAX_CHARS = int(os.environ.get("SWAP_PROBE_MAX_CHARS", "1024"))
+PROBE_MAX_TOKENS = int(os.environ.get("LLM_ROUTER_PROBE_MAX_TOKENS", os.environ.get("SWAP_PROBE_MAX_TOKENS", "4")))
+PROBE_MAX_CHARS = int(os.environ.get("LLM_ROUTER_PROBE_MAX_CHARS", os.environ.get("SWAP_PROBE_MAX_CHARS", "1024")))
 # Seconds to let the live engine finish an in-flight request before a swap.
 # A swap with one running kills it mid-stream; at the deadline we answer 503
 # and leave the running turn alone. 0 disables the wait.
-DRAIN_SECS = int(os.environ.get("SWAP_DRAIN_SECS", "180"))
+DRAIN_SECS = int(os.environ.get("LLM_ROUTER_DRAIN_SECS", os.environ.get("SWAP_DRAIN_SECS", "180")))
 
 # Endpoints whose JSON body carries the OpenAI-style `model` field.
 MODEL_BODY_PATHS = {
@@ -206,7 +206,7 @@ swap_lock = threading.Lock()
 
 
 def log(*a):
-    print("strata-swap:", *a, flush=True)
+    print("llm-router:", *a, flush=True)
 
 
 def status_of(port, timeout=3.0):
@@ -418,6 +418,8 @@ def live_model():
     """The id of the model currently served (loaded > loading > none), or None."""
     best = None
     for m in MODELS:
+        if m.get("always"):
+            continue  # independent second-card lane, not the R9700 live model
         if loaded_of(m):
             return m["id"]
         if m.get("kind") in ("llama", "vk", "radiance"):
@@ -651,6 +653,17 @@ def do_swap(target_id):
 
 def route(target_id):
     """Resolve a request to (engine port, lane id), or (None, None, 503/409 body)."""
+    target = BY_ID.get(target_id)
+    if target is not None and target.get("always"):
+        # Independent second-card lane: no R9700 live-model, lease or swap.
+        if not loaded_of(target):
+            try:
+                systemctl("start", target["unit"])
+            except Exception as e:
+                return None, None, {"error": {"type": "server_error", "message": f"could not start always-on model {target_id}: {e}"}}
+            if not wait_loaded(target):
+                return None, None, {"error": {"type": "unavailable", "message": f"always-on model {target_id} did not become ready"}}
+        return target["port"], target_id, None
     alias = BY_ALIAS.get(target_id)
     if alias is not None:
         # A virtual model names the CARD, not an engine: whatever is resident
@@ -725,7 +738,7 @@ def route(target_id):
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
-    server_version = "strata-swap/1"
+    server_version = "llm-router/1"
 
     def _send(self, code, body: bytes, ctype="application/json"):
         self.send_response(code)
@@ -756,7 +769,8 @@ class Handler(BaseHTTPRequestHandler):
                         continue
                     seen.add(d.get("id"))
                     if "status" not in d:
-                        d["status"] = {"value": "loaded" if d.get("id") == live else "unloaded"}
+                        is_live = loaded_of(m) if m.get("always") else d.get("id") == live
+                        d["status"] = {"value": "loaded" if is_live else "unloaded"}
                     if "meta" not in d and m.get("max_ctx"):
                         d["meta"] = {"n_ctx": int(m["max_ctx"])}
                     data.append(d)
@@ -764,8 +778,9 @@ class Handler(BaseHTTPRequestHandler):
                 pass
             if m["id"] not in seen:
                 seen.add(m["id"])
+                is_live = loaded_of(m) if m.get("always") else m["id"] == live
                 entry = {"id": m["id"], "object": "model",
-                         "status": {"value": "unloaded" if m["id"] != live else "loaded"}}
+                         "status": {"value": "loaded" if is_live else "unloaded"}}
                 if m.get("max_ctx"):
                     entry["meta"] = {"n_ctx": int(m["max_ctx"])}
                 data.append(entry)
@@ -802,7 +817,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _status_stub(self):
         """GET /v1/status with nothing live: gpu-mode.sh's json_field still parses this."""
-        self._json(503, {"service": "strata-swap", "model": None, "loaded": False,
+        self._json(503, {"service": "llm-router", "model": None, "loaded": False,
                          "auto_load": False, "models": [m["id"] for m in MODELS],
                          "hint": "gpu-mode llm"})
 
@@ -827,7 +842,7 @@ class Handler(BaseHTTPRequestHandler):
                     "unit": m["unit"],
                     "port": m["port"],
                     "kind": m.get("kind", "strata"),
-                    "live": m["id"] == live,
+                    "live": loaded_of(m) if m.get("always") else m["id"] == live,
                     "inflight": INFLIGHT.get(m["port"], 0),
                     "requests": s.get("requests", 0),
                     "errors": s.get("errors", 0),
@@ -886,7 +901,7 @@ class Handler(BaseHTTPRequestHandler):
                     "turns_no_tool_call": s.get("turns_no_tool_call", 0),
                 })
         return {
-            "service": "strata-swap",
+            "service": "llm-router",
             "started": STARTED,
             "uptime_seconds": round(time.time() - STARTED, 1),
             "live": live,
@@ -1058,7 +1073,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not cancelled.is_set():
                     log(f"proxy {method} {self.path} -> :{port} failed: {e}")
                     try:
-                        self._json(502, {"error": {"type": "bad_gateway", "message": f"strata-swap: {e}"}})
+                        self._json(502, {"error": {"type": "bad_gateway", "message": f"llm-router: {e}"}})
                     except Exception:
                         pass
             finally:
@@ -1140,7 +1155,7 @@ class Handler(BaseHTTPRequestHandler):
             # json_field(loaded/in_flight/model) on :8080 must keep reading
             # the truth for whichever engine is live.
             return self._json(200, {
-                "service": "strata-swap",
+                "service": "llm-router",
                 "engine": {"llama": "llama.cpp", "vk": "qwen4-vk", "radiance": "radiance"}.get(
                     BY_ID[live].get("kind"), "strata"
                 ),
@@ -1157,10 +1172,11 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         n = int(self.headers.get("Content-Length") or 0)
         if n > 64 * 1024 * 1024:
-            return self._json(413, {"error": {"type": "invalid_request", "message": "strata-swap: body too large"}})
+            return self._json(413, {"error": {"type": "invalid_request", "message": "llm-router: body too large"}})
         body = self.rfile.read(n) if n else b""
         target = self._pick_target(body) if path in MODEL_BODY_PATHS else None
-        if target is not None and target not in BY_ALIAS and _is_probe(body):
+        always_target = target in BY_ID and BY_ID[target].get("always", False)
+        if target is not None and target not in BY_ALIAS and not always_target and _is_probe(body):
             # "Are you still there?" is answered by whatever is live: a reload
             # (tens of GB, tens of seconds) to emit one token is pure waste, and
             # it would stop another client's turn. serve answers a foreign

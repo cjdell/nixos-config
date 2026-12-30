@@ -23,6 +23,7 @@
 
 let
   models = "/home/cjdell/Models";
+  marlinId = "marlin-4b";
   marlinLocation = {
     proxyPass = "http://127.0.0.1:8088";
     recommendedProxySettings = true;
@@ -35,6 +36,20 @@ let
   };
 in
 {
+  # A second-card lane, not an R9700 swap target: llm-router routes this id
+  # directly to :8088 and never stops it during an R9700 lease switch.
+  ai.swapEngines = [
+    {
+      id = marlinId;
+      unit = "marlin";
+      port = 8088;
+      vramMinMiB = 0;
+      kind = "llama";
+      maxCtx = 16384;
+      always = true;
+    }
+  ];
+
   systemd.services.marlin = {
     description = "llama.cpp Vulkan server (Marlin-4B) on the RX 580 (console GPU)";
     documentation = [ "https://huggingface.co/SimeronAI/Marlin-4B" ];
@@ -57,7 +72,7 @@ in
           -fa on -ctk q8_0 -ctv q8_0 \
           --reasoning-format deepseek --reasoning-budget 512 \
           --spec-type ngram-simple --temp 0 --parallel 1 \
-          --host 127.0.0.1 --port 8088 --alias Marlin-4B
+          --host 127.0.0.1 --port 8088 --alias ${marlinId}
       '';
       TimeoutStartSec = "5min";
       Restart = "on-failure";

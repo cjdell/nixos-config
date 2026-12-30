@@ -1,4 +1,4 @@
-// Byte-level replacement for the five metrics regexes in strata-swap.py.
+// Byte-level replacement for the five metrics regexes in llm-router.py.
 // The chunks are bytes and JSON keys are ASCII, so exact byte scanners are the
 // right tool — and they are immune to a chunk boundary splitting a multi-byte
 // UTF-8 sequence mid-character (a regex over decoded text could not be).

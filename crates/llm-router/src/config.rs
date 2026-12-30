@@ -1,4 +1,4 @@
-// Config table (SWAP_CONFIG): the same JSON ./strata.nix writes, parsed once
+// Config table (LLM_ROUTER_CONFIG): the same JSON ./strata.nix writes, parsed once
 // at startup. `default_port` is present in the file but unused by the shim —
 // ignored here, exactly as the Python did.
 use std::collections::HashMap;
@@ -21,9 +21,9 @@ pub static TABLES: OnceLock<Tables> = OnceLock::new();
 /// Python's module-level load: parse once, build indexes, BOOT = first id.
 pub fn init(config_path: &str) -> Result<&'static Tables, String> {
     let raw = std::fs::read_to_string(config_path)
-        .map_err(|e| format!("cannot read SWAP_CONFIG {config_path}: {e}"))?;
+        .map_err(|e| format!("cannot read LLM_ROUTER_CONFIG {config_path}: {e}"))?;
     let cfg: Config = serde_json::from_str(&raw)
-        .map_err(|e| format!("cannot parse SWAP_CONFIG {config_path}: {e}"))?;
+        .map_err(|e| format!("cannot parse LLM_ROUTER_CONFIG {config_path}: {e}"))?;
     let mut by_id = HashMap::new();
     for (i, m) in cfg.models.iter().enumerate() {
         by_id.insert(m.id.clone(), i);
@@ -31,7 +31,7 @@ pub fn init(config_path: &str) -> Result<&'static Tables, String> {
     let boot = cfg
         .models
         .first()
-        .ok_or_else(|| "SWAP_CONFIG has no models".to_string())?
+        .ok_or_else(|| "LLM_ROUTER_CONFIG has no models".to_string())?
         .id
         .clone();
     let mut by_alias = HashMap::new();
@@ -73,6 +73,10 @@ pub struct Model {
     // for engines whose /v1/models reports only an id.
     #[serde(default)]
     pub max_ctx: Option<i64>,
+    // An always-on engine on another GPU. It is advertised and routed directly,
+    // but is not part of the single-R9700 live-model/swap/lease state machine.
+    #[serde(default)]
+    pub always: bool,
 }
 
 #[derive(Debug, Deserialize)]

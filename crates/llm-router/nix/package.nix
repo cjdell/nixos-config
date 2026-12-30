@@ -4,7 +4,7 @@
 }:
 
 # The model-selecting shim in front of the Strata lane fleet. Ported from
-# hosts/zen3-nixos/ai/strata-swap.py line-for-line (that file stays in the
+# hosts/zen3-nixos/ai/llm-router.py line-for-line (that file stays in the
 # repo as the legacy reference); see docs/strata.md for the whole contract.
 #
 # Dependencies: serde/serde_json (preserve_order + arbitrary_precision — Python
@@ -16,12 +16,12 @@
 # bind). No reqwest/hyper — the cancel path needs raw-socket shutdown
 # semantics that a pooled HTTP client cannot express.
 rustPlatform.buildRustPackage {
-  pname = "strata-swap";
+  pname = "llm-router";
   version = "0.1.0";
 
   src = lib.cleanSource ../.;
 
-  cargoHash = "sha256-/Db76B0KDVTr+UF+MRASU3D9w4q+Nb25Vy0xikKTzbo=";
+  cargoHash = "sha256-ulJYba/7pf9cY25OFkuTSQ42ThjAuoyitaGoeMs+1J0=";
 
   # The unit tests are the dev-time gate (`cargo test` in the meter-relay
   # dev shell); the live smoke test against the Python shim is the deploy
@@ -29,8 +29,8 @@ rustPlatform.buildRustPackage {
   doCheck = false;
 
   meta = with lib; {
-    description = "Strata model-selection shim: advertise all engines, exact-match routing, swap-with-rollback";
-    mainProgram = "strata-swap";
+    description = "LLM router: advertise engines, route by model name, swap R9700 lanes and serve always-on GPUs";
+    mainProgram = "llm-router";
     platforms = platforms.linux;
   };
 }

@@ -82,7 +82,7 @@
 #     the REV pin is what freezes our numbers, and the 97.7-100 % cyber
 #     refusal rate is a real behaviour difference from our other lanes.
 #
-# THE UNIT is swap-only (no wantedBy): strata-swap starts it on a `model`
+# THE UNIT is swap-only (no wantedBy): llm-router starts it on a `model`
 # mismatch while the llm lease is live, and ./gpu-mode.nix stops it for
 # sd/game/off via ai.strataEngineUnits — same membership as every other
 # swapEngines entry, so the boot default stays Strata.
@@ -169,13 +169,13 @@ in
   ai.swapEngines = [ swapEntry ];
 
   systemd.services."mistral5-nano" = {
-    description = "llama.cpp HIP server (Mistral 5 Nano / NemoChonk 95B-A7B UD-Q4_K_XL) on the R9700 — strata-swap lane";
+    description = "llama.cpp HIP server (Mistral 5 Nano / NemoChonk 95B-A7B UD-Q4_K_XL) on the R9700 — llm-router lane";
     documentation = [
       "https://mistral.ai/news/mistral-5"
       "https://huggingface.co/unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF"
     ];
     after = [ "network.target" ];
-    # Swap-only, like the other partners: strata-swap starts it on a `model`
+    # Swap-only, like the other partners: llm-router starts it on a `model`
     # mismatch; NO wantedBy, so the boot default stays Strata. Runs as root
     # because /home/cjdell is 700.
     unitConfig.ConditionPathExists = [

@@ -167,7 +167,7 @@ def dump(kind, ring, reason, out_dir):
     rec["ss_8094"] = run(["/run/current-system/sw/bin/ss", "-tnp"]).splitlines()
     rec["ss_8094"] = [l for l in rec["ss_8094"] if ":8094" in l or ":8080" in l]
     rec["journal_inkling"] = run([JOURNALCTL, "-u", "inkling-2-mini", "-n", "300", "--no-pager"])
-    rec["journal_swap"] = run([JOURNALCTL, "-u", "strata-swap", "-n", "120", "--no-pager"])
+    rec["journal_swap"] = run([JOURNALCTL, "-u", "llm-router", "-n", "120", "--no-pager"])
     rec["nginx_posts"] = nginx_posts()
 
     name = f"{datetime.now().strftime('%Y%m%dT%H%M%S')}-{kind}.json"

@@ -1,8 +1,8 @@
 [package]
-name = "strata-swap"
+name = "llm-router"
 version = "0.1.0"
 edition = "2021"
-description = "Strata model-selection shim: advertise all engines, exact-match routing, swap-with-rollback on :8080"
+description = "LLM router: advertise engines, route by model name, swap R9700 lanes and serve always-on GPUs"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

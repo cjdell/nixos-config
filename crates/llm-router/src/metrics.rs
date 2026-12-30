@@ -5,7 +5,7 @@
 use serde_json::{json, Value};
 
 use crate::config::t;
-use crate::engine::{lease_mode, live_model, vram_free_mib_cached};
+use crate::engine::{lease_mode, live_model, loaded_of, vram_free_mib_cached};
 use crate::httputil::py_round;
 use crate::state::{now_secs, STATE};
 
@@ -84,7 +84,11 @@ pub fn build() -> Snapshot {
             unit: m.unit.clone(),
             port: m.port,
             kind: m.kind().to_string(),
-            live: Some(m.id.as_str()) == live.as_deref(),
+            live: if m.always {
+                loaded_of(m)
+            } else {
+                Some(m.id.as_str()) == live.as_deref()
+            },
             inflight: st.inflight.get(&m.port).copied().unwrap_or(0),
             requests: s.requests,
             errors: s.errors,
@@ -277,7 +281,7 @@ pub fn render_json(snap: &Snapshot) -> Value {
         .collect();
 
     json!({
-        "service": "strata-swap",
+        "service": "llm-router",
         "started": snap.started,
         "uptime_seconds": snap.uptime_seconds,
         "live": snap.live,

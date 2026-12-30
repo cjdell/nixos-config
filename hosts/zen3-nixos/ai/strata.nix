@@ -102,10 +102,10 @@ let
   # The ROCm 10.0.0 runtime the engine loads instead of nixpkgs' 7.2.3; see
   # ./rocm10-runtime.nix for why it is not nixpkgs and how it is fetched.
   rocm10 = pkgs.callPackage ./rocm10-runtime.nix { };
-  # The model-selecting shim on :8080, ported from ./strata-swap.py to Rust
-  # (crates/strata-swap/; the Python file stays in the repo as the legacy
+  # The model-selecting shim on :8080, ported from ./llm-router.py to Rust
+  # (crates/llm-router/; the Python file stays in the repo as the legacy
   # reference). Same unit contract, env vars, swap logic and metric names.
-  strataSwap = pkgs.callPackage ../../../crates/strata-swap/nix/package.nix { };
+  llmRouter = pkgs.callPackage ../../../crates/llm-router/nix/package.nix { };
 
   # Model layout. The GGUFs stay where they were downloaded (~/Models); only
   # the hand-prepared pack and MTP runtime live under modelDir.
@@ -300,7 +300,7 @@ let
     # PR #5531); read that line as "RAM is short on this box", not "the pack is
     # broken", and check before raising the budget further.
     ud-iq4-xs-v31 = {
-      selectable = true; # in the strata-swap table (see the swap block below)
+      selectable = true; # in the llm-router table (see the swap block below)
       ggufDir = "/models/Qwen3.8-Flash-Next-UD-IQ4_XS-v31-GGUF";
       packDir = "${modelDir}/pack/ud-iq4-xs-v31";
       nativeGguf = "/models/Qwen3.8-Flash-Next-UD-IQ4_XS-v31-GGUF/Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004.gguf";
@@ -382,7 +382,7 @@ let
     };
 
     # ISTA-DASLab's Qwen3.8-Flash-Next **Coder** (GSQ-RCO-Coder-GGUF, IQ1_M),
-    # selectable in strata-swap since 2026-11-22.  setup.py's FAMILY entry:
+    # selectable in llm-router since 2026-11-22.  setup.py's FAMILY entry:
     # "half the experts (code, tools, images kept): needs ~32 GB of RAM,
     # faster; weaker outside coding" — 256 of the 512 experts per layer
     # survive, stored like IQ3_S at 3.5 bpw.  The "IQ1_M" in the name is the
@@ -722,9 +722,9 @@ let
   # `preconditions`; the shared run line below is Flash-Next-only.
   ownPath = m.ownPath or false;
 
-  # ---- the swap table (strata-swap, ./strata-swap.py) ------------------------
+  # ---- the swap table (llm-router, ./llm-router.py) ------------------------
   # One card cannot host two engines, but the OpenAI `model` field can still
-  # *choose* between them: strata-swap.service owns :8080 (every nginx location
+  # *choose* between them: llm-router.service owns :8080 (every nginx location
   # already points there) and behind it one serve process per SELECTABLE model
   # lives on loopback:
   #
@@ -876,7 +876,7 @@ let
   # scaling / --kv / --resident-budget-gib / --expert-profile "Flash-Next
   # settings" the q36 model "does not use".
   #
-  # Parameterised by model (strata-swap, ./strata-swap.py): whichever entry is
+  # Parameterised by model (llm-router, ./llm-router.py): whichever entry is
   # the primary (config.ai.strataModel) and whichever is the swap partner are
   # built through this same function, so the two units' engine lines cannot
   # drift apart by construction.
@@ -1447,7 +1447,7 @@ let
       builtins.toJSON p.solo
     )) (pkgs.writeText "strata-${p.key}-batch2.json" (builtins.toJSON p.batch)) p.port p.mm;
 
-  # The shim's routing table (read at its ExecStart via SWAP_CONFIG): the ids
+  # The shim's routing table (read at its ExecStart via LLM_ROUTER_CONFIG): the ids
   # clients put in `"model"` are exactly the configs' model_name values, which
   # serve's own /v1/models echoes - so what the shim advertises, the engines
   # confirm. The default entry is first: MODELS[0] is the shim's own
@@ -1468,7 +1468,7 @@ let
   # the same lane `gpu-mode llm` selects — and only when gpu-mode's lease file
   # says the card is on the llm lease, so a background agent can never
   # take VRAM away from Flux or a game. Full contract: the header of
-  # ./strata-swap.py. Another virtual name is one more entry here.
+  # ./llm-router.py. Another virtual name is one more entry here.
   swapAliases = [
     {
       id = "r9700-current";
@@ -1484,6 +1484,7 @@ let
     vram_min_mib = e.vramMinMiB;
     kind = e.kind;
     max_ctx = e.maxCtx;
+    always = e.always;
   };
 
   swapConfig =
@@ -1516,7 +1517,7 @@ let
     # worth asserting: the shim routes by this id, so a duplicate would send
     # half the traffic to whichever unit the table happens to hit first.
     assert (lib.all (i: lib.count (j: j == i) allIds == 1) allIds);
-    pkgs.writeText "strata-swap.json" (
+    pkgs.writeText "llm-router.json" (
       builtins.toJSON {
         models =
           defaultEntries
@@ -1542,7 +1543,7 @@ let
     );
 
   strataRootLocation = {
-    # :8080 is strata-swap now (./strata-swap.py), not the engine: it
+    # :8080 is llm-router now (./llm-router.py), not the engine: it
     # advertises both models and swaps the units behind itself on a `model`
     # mismatch. The timeouts below already cover the swap (a switched-to
     # engine may be mid-load when the forwarded request lands).
@@ -1572,7 +1573,7 @@ in
     "strata"
   ]
   ++ map (p: p.unit) partnerConfigs
-  ++ map (e: e.unit) config.ai.swapEngines;
+  ++ map (e: e.unit) (lib.filter (e: !e.always) config.ai.swapEngines);
 
   # `strata-batch` — two conversations at once on the R9700, on demand.
   # Solo is the default (boot, no mode file); see ./strata-batch.sh for the
@@ -1594,7 +1595,7 @@ in
 
   # The swap partners: one unit per selectable model other than the primary,
   # on 127.0.0.1:8092+, each in its own state dir, and deliberately NO
-  # wantedBy — only strata-swap starts them (on a `model` mismatch), exactly
+  # wantedBy — only llm-router starts them (on a `model` mismatch), exactly
   # like sd-server is gpu-mode-only. That keeps the boot story unchanged (a
   # reboot always restores ai.strataModel) and makes `systemctl status
   # strata-<key>` the whole audit trail of the last swap to that model. The
@@ -1603,7 +1604,7 @@ in
   #
   # Shipped as an inline module, and imported, because a plain
   # `systemd.services = <attrs>` assignment and the `systemd.services.strata`
-  # / `.strata-swap` PATHS below cannot coexist in one attrset literal in
+  # / `.llm-router` PATHS below cannot coexist in one attrset literal in
   # either order (Nix calls that a duplicate `systemd.services`), and rooting
   # the generated block at `config.` would force this whole module under an
   # explicit `config` — a 200-line re-indent for nothing. An inline module is
@@ -1646,7 +1647,7 @@ in
     description = "Strata (Qwen3.8-Flash-Next across GPU VRAM, RAM and CPU)";
     after = [ "network.target" ];
     # Swap-only, like the partners: NO wantedBy, so nothing loads at boot.
-    # strata-swap starts it on a `model` mismatch; gpu-mode llm starts it
+    # llm-router starts it on a `model` mismatch; gpu-mode llm starts it
     # explicitly. The boot default is "nothing loaded" — the first request
     # pays the model load.
     # Don't crash-loop before the hand-run model prep has produced a pack.
@@ -1667,7 +1668,7 @@ in
     serviceConfig = {
       # strataExec above: picks solo vs batch run config from
       # /var/lib/strata/batch-mode at every start (strata-batch, ./strata-batch.sh).
-      # Serves on 127.0.0.1:8091 — the public face is strata-swap on :8080.
+      # Serves on 127.0.0.1:8091 — the public face is llm-router on :8080.
       ExecStart = strataExec;
       # The engine log (config "log") is written here; StateDirectory creates it.
       StateDirectory = "strata";
@@ -1686,40 +1687,40 @@ in
     };
   };
 
-  # strata-swap — the model-selecting front (Rust port in crates/strata-swap/,
-  # ported line-for-line from ./strata-swap.py, which stays as the legacy
+  # llm-router — the model-selecting front (Rust port in crates/llm-router/,
+  # ported line-for-line from ./llm-router.py, which stays as the legacy
   # reference: advertise all, exact-match routing, swap-with-rollback, never
   # start onto an off-lease card). Runs as ROOT, unlike the DynamicUser
   # shims: its job is systemctl stop/start of the engine units, which needs
   # PID-1 privileges; it is loopback-only, and the engines behind it keep
   # their own user + Host allow-list.
-  systemd.services."strata-swap" = {
-    description = "Strata model-selection shim (every selectable model on :8080, swap on mismatch)";
+  systemd.services."llm-router" = {
+    description = "LLM router (all models on :8080, R9700 swaps and always-on GPU lanes)";
     wantedBy = [ "multi-user.target" ];
     after = [ "network.target" ];
     # No wants = [ "strata.service" ]: the shim must not pull the engine in
     # at boot. Nothing loads until a request names a model (or gpu-mode llm).
-    environment.SWAP_CONFIG = toString swapConfig;
+    environment.LLM_ROUTER_CONFIG = toString swapConfig;
     # Liveness completions (answer budget <= 4 tokens AND <= 1024 chars of
     # message text) are answered by the LIVE engine instead of reloading a
     # model for one token; a swap waits up to 180 s for an in-flight request to
     # finish, then answers a 409 "busy" without stopping anything. Both are
-    # defaults in crates/strata-swap/src/params.rs (née ./strata-swap.py) —
+    # defaults in crates/llm-router/src/params.rs (née ./llm-router.py) —
     # kept here so the behaviour is visible where the unit is declared.
-    environment.SWAP_PROBE_MAX_TOKENS = "4";
-    environment.SWAP_PROBE_MAX_CHARS = "1024";
-    environment.SWAP_DRAIN_SECS = "180";
+    environment.LLM_ROUTER_PROBE_MAX_TOKENS = "4";
+    environment.LLM_ROUTER_PROBE_MAX_CHARS = "1024";
+    environment.LLM_ROUTER_DRAIN_SECS = "180";
     # The virtual model's wake guard: ./gpu-mode.sh writes this file on every
     # lease switch, and the shim loads a model for `r9700-current` only while it
     # says "llm" (absent = boot = llm). Same default as the script's own.
-    environment.SWAP_LEASE_FILE = "/var/lib/gpu-mode/lease";
+    environment.LLM_ROUTER_LEASE_FILE = "/var/lib/gpu-mode/lease";
     path = [
       pkgs.coreutils
       pkgs.rocmPackages.amdsmi
       pkgs.systemd
     ];
     serviceConfig = {
-      ExecStart = "${strataSwap}/bin/strata-swap";
+      ExecStart = "${llmRouter}/bin/llm-router";
       Restart = "always";
       RestartSec = 2;
     };

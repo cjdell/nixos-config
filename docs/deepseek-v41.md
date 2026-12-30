@@ -33,7 +33,7 @@ The **binary was never withdrawn**: `v0.2.13` still carries `strata-dsv41-0.1.59
 
 * its `--help` accepts exactly the flags the unit passes (`--engine strata --config … --host … --port …`);
 
-* its `/v1/status` carries the two fields `./strata-swap.py` reads (`"loaded"`, `"activity": {"in_flight": …}`), so the shim drains and waits on this lane with **no new shim code** (`kind = "strata"`).
+* its `/v1/status` carries the two fields `./llm-router.py` reads (`"loaded"`, `"activity": {"in_flight": …}`), so the shim drains and waits on this lane with **no new shim code** (`kind = "strata"`).
 
 **No `./rocm10-runtime.nix`** is involved (`"portable": true`, and its own ROCm): the tarball carries `libamdhip64`, `rocblas`, `hipblaslt`, `librocmkvsa`, `hiprtc`, `tensilelib` **including `Kernels.so-000-gfx1201.hsaco`**, which is the whole reason the package installs the layout intact under `lib/` instead of splitting `bin/` from `lib/`. Its `SYSTEM-LIBS.txt` asks the host for exactly two things: `libstdc++.so.6`, `libatomic.so.1`.
 
@@ -187,7 +187,7 @@ It has one, and it is the same Strata UI as the main lane — the 0.1.59 serve s
 | status / slots / telemetry / props | `/status`, `/slots`, `/v1/telemetry`, `/props` |
 | per-request inspector (prompt + answer) | **off** — needs `--api-monitor`, which keeps the last 100 requests' prompts and answers in RAM; opt in deliberately (it is conversation content in memory, and changing the run line means the next switch restarts the unit) |
 
-**The shim is why `:8080/` works for this lane at all**: `strata-swap.py` forwards every GET it does not answer itself to whichever engine is live, so the existing vhosts serve this UI with no new nginx config — the URL shows Flash-Next's UI or DeepSeek's depending on which engine holds the card. Verified 2026-12-02 with the lane live: `/`, `/metrics`, `/metrics/prometheus`, `/status`, `/v1/telemetry`, `/props`, `/slots` all 200 through `:8080`; `/api-monitor` 404.
+**The shim is why `:8080/` works for this lane at all**: `llm-router.py` forwards every GET it does not answer itself to whichever engine is live, so the existing vhosts serve this UI with no new nginx config — the URL shows Flash-Next's UI or DeepSeek's depending on which engine holds the card. Verified 2026-12-02 with the lane live: `/`, `/metrics`, `/metrics/prometheus`, `/status`, `/v1/telemetry`, `/props`, `/slots` all 200 through `:8080`; `/api-monitor` 404.
 
 This is where the corrected tok/s number came from: the Monitor view's `decode_tok_s` (12.8 and 14.5 on real requests) versus the 6.5 of a 44-token sample taken straight after a load.
 

@@ -345,7 +345,7 @@
           }
         ];
       }
-      # zen3-nixos' model shim (hosts/zen3-nixos/ai/strata-swap.py): per-lane
+      # zen3-nixos' model shim (hosts/zen3-nixos/ai/llm-router.py): per-lane
       # requests/errors, wall seconds, tokens in/out, first-token latency,
       # DFlash2 draft attempts/acceptance, inflight, swap count + last swap
       # duration, and free VRAM on the R9700. Nothing else on the fleet reports

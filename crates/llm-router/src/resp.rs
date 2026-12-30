@@ -7,9 +7,9 @@ use std::io::{BufWriter, Write};
 use std::net::TcpStream;
 
 /// Server header value — byte-identical to what the live Python shim emits
-/// (server_version "strata-swap/1" + CPython's sys_version suffix). Kept as-is
+/// (server_version "llm-router/1" + CPython's sys_version suffix). Kept as-is
 /// so the wire output does not change under the port.
-pub const SERVER_STRING: &str = "strata-swap/1 Python/3.14.8";
+pub const SERVER_STRING: &str = "llm-router/1 Python/3.14.8";
 
 /// Python 3.14 HTTPStatus phrases (send_error's default message).
 pub fn reason(code: u16) -> &'static str {

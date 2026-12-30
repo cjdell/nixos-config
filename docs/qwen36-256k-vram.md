@@ -53,7 +53,7 @@ Two structural facts about what "100 % VRAM" means on this path: the engine plac
 
 ### Why "just try 262144" is a trap, not an experiment
 
-`own_path_fit.py` predicts *starting*, not residency: `need(262144) = 9.84 + 11.48 = 21.32 ≤ 32` → **no `warning()` is printed**, the strata-swap `vramMinFor` gate (25,000 MiB free for ownPath, a predecessor-safety margin, not a sizing reservation) passes, and the engine starts — allocates 11.5 GiB of fp32+fp16 KV, finds ~3 GiB for experts, and puts most experts per layer in the CPU pool. That is the regime upstream measured at **81 against ~180 tok/s**. It runs, it is not 100 % VRAM, and nothing in the startup output announces the loss. (The same reason the `recommended()` mark can never say more than `DEFAULT_CONTEXT = 131072` — "the mark never goes above it", owner 2026-11-01.)
+`own_path_fit.py` predicts *starting*, not residency: `need(262144) = 9.84 + 11.48 = 21.32 ≤ 32` → **no `warning()` is printed**, the llm-router `vramMinFor` gate (25,000 MiB free for ownPath, a predecessor-safety margin, not a sizing reservation) passes, and the engine starts — allocates 11.5 GiB of fp32+fp16 KV, finds ~3 GiB for experts, and puts most experts per layer in the CPU pool. That is the regime upstream measured at **81 against ~180 tok/s**. It runs, it is not 100 % VRAM, and nothing in the startup output announces the loss. (The same reason the `recommended()` mark can never say more than `DEFAULT_CONTEXT = 131072` — "the mark never goes above it", owner 2026-11-01.)
 
 ## What DOES fit at 262,144 fully resident
 
@@ -84,7 +84,7 @@ Nov 23, q36 live at 128K, `--mtp 2`, full residency expected: real agent/tool-lo
 
 2. `hosts/zen3-nixos/ai/strata.nix`: a models entry (or edit this one) with `context = 262144` and `model_name = "qwen3.6-35b-a3b-<size-lower>"` — the `qwen3.6-35b-a3b-` **prefix is load-bearing** (`own_path_fit.from_model_name` + `FAMILY_MODEL_NAMES`), the suffix is free. Note `HYBRID_MIN_GIB` knows only `UD-Q4_K_XL / UD-Q6_K_XL / Q8_0`, so for a Q3/IQ3 size `fixed_gib` returns None and **serve's context gate goes deliberately silent** ("the callers keep what they did before") — the Nix-written run line is then the only sizing authority. Rebuild as usual; swap in via the `model` field or `ai.strataModel`.
 
-3. **The test later** (cheap, self-certifying, and inherently GPU-exclusive like every swap): start the unit, read the engine's placement output and `amd-smi metric -m --json → gpu_data[0].mem_usage.free_vram` (the 7.2.4 shape strata-swap.py already comments on) — full residency vs hybrid is directly visible as free VRAM ≈ 3–4 GiB (resident) vs ≈ 0 (spilled). Do NOT infer it from tok/s. And per the standing warning in this repo's git history: after any `nixos-rebuild switch` that touches these lanes, `systemctl stop strata; systemctl start <lane>` as appropriate.
+3. **The test later** (cheap, self-certifying, and inherently GPU-exclusive like every swap): start the unit, read the engine's placement output and `amd-smi metric -m --json → gpu_data[0].mem_usage.free_vram` (the 7.2.4 shape llm-router.py already comments on) — full residency vs hybrid is directly visible as free VRAM ≈ 3–4 GiB (resident) vs ≈ 0 (spilled). Do NOT infer it from tok/s. And per the standing warning in this repo's git history: after any `nixos-rebuild switch` that touches these lanes, `systemctl stop strata; systemctl start <lane>` as appropriate.
 
 ## Addendum — 2026-11-25, later the same day: the bleeding edge, and what got prepared
 

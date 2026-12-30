@@ -426,7 +426,7 @@ fn sanitize_surrogates(input: &str) -> (String, Option<SurrogateMarkers>) {
 fn sanitize_nonfinite(input: &str) -> (String, NonfiniteMarkers) {
     let mut next = 0u32;
     let mut make_marker = |kind: &str| loop {
-        let candidate = format!("__strata_swap_{kind}_{next}__");
+        let candidate = format!("__llm_router_{kind}_{next}__");
         next += 1;
         if !input.contains(&candidate) {
             return candidate;
@@ -493,7 +493,7 @@ pub fn dumps(v: &Json) -> String {
 }
 
 /// Python's `json.dumps(v, separators=(",", ":"))` — the alias body rewrite
-/// in strata-swap.py uses exactly this. ensure_ascii still applies.
+/// in llm-router.py uses exactly this. ensure_ascii still applies.
 pub fn dumps_compact(v: &Json) -> String {
     let mut s = String::new();
     write_value(&mut s, v, true);

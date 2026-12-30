@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fetch Thinking Machines' Inkling-2-Mini for the llama.cpp swap lane on
-# zen3-nixos (hosts/zen3-nixos/ai/inkling.nix, served behind strata-swap on
+# zen3-nixos (hosts/zen3-nixos/ai/inkling.nix, served behind llm-router on
 # :8080 as "inkling-2-mini-ud-q4_k_xl").
 #
 # WHAT, and why these exact files: the repo's ROOT UD GGUFs use Unsloth's

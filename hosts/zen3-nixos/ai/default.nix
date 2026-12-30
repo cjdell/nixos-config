@@ -14,7 +14,7 @@
 #   inkling.nix         - Inkling-2-Mini on stock llama.cpp Vulkan (the arch
 #                         Strata cannot run) — a swap-table engine like the
 #                         Strata partners: no subdomain of its own, it joins
-#                         strata-swap on :8080 via ai.swapEngines
+#                         llm-router on :8080 via ai.swapEngines
 #   qwen27b.nix         - Qwen3.8-27B dense on llama.cpp HIP (256K ctx, UD-Q5_K_XL,
 #                         --kv-offload for parking ctx in system RAM) — DISABLED
 #                         2026-12-25, GGUFs deleted (see the import list)
@@ -83,7 +83,7 @@
     # import both - they double-bind :8080.
     ./strata.nix
     # ./avalon.nix
-    # The Inkling-2-Mini llama.cpp lane: joins the strata-swap table and the
+    # The Inkling-2-Mini llama.cpp lane: joins the llm-router table and the
     # gpu-mode lease list via ai.swapEngines / ai.strataEngineUnits below.
     ./inkling.nix
     # The Qwen3.8-27B dense lane: DISABLED 2026-12-25 — zero starts in 90 days
@@ -242,11 +242,11 @@
     # Swap-table engines that ./strata.nix does not build — an engine in a
     # different runtime entirely (./inkling.nix: stock llama.cpp, because
     # Inkling-2-Mini's inkling2_loop arch matches no Strata family). The
-    # shim (./strata-swap.py) routes to them by `model` exactly like the
-    # Strata partners, and each must also join ai.strataEngineUnits so the
-    # gpu-mode lease stops it. Their units have no wantedBy: like the
-    # partners, only strata-swap starts them, and only while the llm lease
-    # is already live.
+    # shim (./llm-router.py) routes to them by `model` exactly like the
+    # Strata partners. Non-`always` entries also join ai.strataEngineUnits so
+    # the gpu-mode lease stops them; `always = true` entries are independent
+    # second-card lanes and are excluded from that stop list. Their units have
+    # no wantedBy unless they are deliberately always-on (marlin.nix).
     swapEngines = lib.mkOption {
       type = lib.types.listOf (
         lib.types.submodule (
@@ -259,7 +259,7 @@
               };
               unit = lib.mkOption {
                 type = lib.types.str;
-                description = "systemd unit strata-swap starts/stops for this engine";
+                description = "systemd unit llm-router starts/stops for this engine";
               };
               port = lib.mkOption {
                 type = lib.types.port;
@@ -289,12 +289,17 @@
                 default = 0;
                 description = "context window the shim advertises in meta.n_ctx for an engine that reports none (0 = do not advertise)";
               };
+              always = lib.mkOption {
+                type = lib.types.bool;
+                default = false;
+                description = "always-on engine on another GPU: route directly, never include it in R9700 live-model swaps or lease stops";
+              };
             };
           }
         )
       );
       default = [ ];
-      description = "non-Strata engines in the strata-swap routing table";
+      description = "non-Strata engines in the llm-router routing table";
     };
   };
 

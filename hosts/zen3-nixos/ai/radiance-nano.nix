@@ -56,7 +56,7 @@
 # `reasoning-effort-map` below is what stops `medium` (opencode, litellm) from
 # being a 400.
 #
-# THE UNIT is swap-only (no wantedBy): strata-swap starts it on a `model`
+# THE UNIT is swap-only (no wantedBy): llm-router starts it on a `model`
 # mismatch while the llm lease is live, and ./gpu-mode.nix stops it for
 # sd/game/off through ai.strataEngineUnits. `kind = "radiance"` is the shim's
 # readiness/drain dialect: Radiance opens its HTTP side only after the model is
@@ -133,7 +133,7 @@ let
   '';
 in
 {
-  # strata-swap routing entry (consumed by ./strata.nix's swapConfig). `id` is
+  # llm-router routing entry (consumed by ./strata.nix's swapConfig). `id` is
   # what Radiance's /v1/models reports (its model key), so the name clients put
   # in `"model"` is the name the engine answers.
   ai.swapEngines = [
@@ -151,7 +151,7 @@ in
   ];
 
   systemd.services.radiance-nano = {
-    description = "Radiance TP1 (Mistral 5 Nano / NemoChonk-Nano-95B-A7B, IQ2R-XL + DFlash2) on the R9700 — strata-swap lane, dashboard at radiance.ai.chrisdell.info";
+    description = "Radiance TP1 (Mistral 5 Nano / NemoChonk-Nano-95B-A7B, IQ2R-XL + DFlash2) on the R9700 — llm-router lane, dashboard at radiance.ai.chrisdell.info";
     documentation = [
       "https://radiance.stilldeadco.de"
       "https://codeberg.org/StillDeadcode/radiance"
@@ -161,7 +161,7 @@ in
     after = [ "network-online.target" ];
     wants = [ "network-online.target" ];
     # No wantedBy: the R9700 is a lease. Nothing starts this at boot or during
-    # a switch; strata-swap or `systemctl start radiance-nano` brings it up.
+    # a switch; llm-router or `systemctl start radiance-nano` brings it up.
     wantedBy = [ ];
 
     serviceConfig = {

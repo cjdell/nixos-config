@@ -1,10 +1,10 @@
 # DeepSeek-V4.1-Flash-1214 on Project Maya's `maya-ds4` v1.2.26 engine — a
-# strata-swap lane beside the Qwen / Coder / q36 / Inkling / qwen27b engines.
+# llm-router lane beside the Qwen / Coder / q36 / Inkling / qwen27b engines.
 #
 # WHAT THIS IS.  A 744 GB MoE (748 B parameters, 3B active) at 248.5 GiB of
 # quantised weights: 144.6 GiB of IQ2_XS experts + a 103 GiB n-gram "Engram"
 # conditional-memory table + mmproj.  It reaches :8080 like every other lane:
-# name it in `"model"` and ./strata-swap.py drains the live engine, stops it,
+# name it in `"model"` and ./llm-router.py drains the live engine, stops it,
 # waits for the VRAM, and starts this unit.  No subdomain of its own.
 #
 # WHY THE PACK IS NOT IN THE STORE.  Like every lane here, the weights stay on
@@ -152,7 +152,7 @@ in
   # pack was copied to `/models-nvme` by docs/storage-migration-2026-12-06.md
   # Phase C. Do not re-add a mount: the P3 partition no longer exists.
 
-  # The swap table entry (./strata.nix builds strata-swap.json from this and
+  # The swap table entry (./strata.nix builds llm-router.json from this and
   # asserts id/port uniqueness across every engine).  `kind` stays the default
   # "strata": this lane's serve layer IS a strata-server (the 0.2.13 one), so it
   # answers /v1/status loaded/in_flight exactly like the main lane — which is
@@ -173,7 +173,7 @@ in
   ];
 
   systemd.services.deepseek = {
-    description = "Project Maya maya-ds4 v1.2.26 (DeepSeek-V4.1-Flash-1214, Maya-XS IQ1_S pack on /models-nvme) on the R9700 — strata-swap lane";
+    description = "Project Maya maya-ds4 v1.2.26 (DeepSeek-V4.1-Flash-1214, Maya-XS IQ1_S pack on /models-nvme) on the R9700 — llm-router lane";
     documentation = [
       "https://github.com/mw00/project-maya"
       "https://huggingface.co/peasantsmith/DeepSeek-V4.1-Flash-1214-Maya-GGUF"

@@ -43,7 +43,7 @@
 # ./strata.nix's pin after a Flash-Next-on-0.1.7x retest of #6420 says so.
 #
 # HOW IT JOINS THE SWAP: unchanged from the llama era — ai.swapEngines entry,
-# id `inkling-2-mini-ud-q4_k_xl` on :8094, and strata-swap routes by `model`
+# id `inkling-2-mini-ud-q4_k_xl` on :8094, and llm-router routes by `model`
 # (drain -> stop live -> wait VRAM -> start this unit -> wait /v1/status
 # loaded:true -> forward). kind now defaults to "strata": the 0.2.23 serve
 # layer answers /v1-status style exactly like the main lane (loaded,
@@ -282,7 +282,7 @@ let
   );
 in
 {
-  # strata-swap routing entry (consumed in ./strata.nix's swapConfig). The
+  # llm-router routing entry (consumed in ./strata.nix's swapConfig). The
   # kind is now the default "strata": this lane's serve layer answers
   # /v1/status loaded/in_flight like the main lane.
   ai.swapEngines = [
@@ -299,7 +299,7 @@ in
   ];
 
   systemd.services."inkling-2-mini" = {
-    description = "Strata strata-inkling 0.2.23 server (Inkling-2-Mini SQv2-20 pack, DFlash 2) on the R9700 — strata-swap lane";
+    description = "Strata strata-inkling 0.2.23 server (Inkling-2-Mini SQv2-20 pack, DFlash 2) on the R9700 — llm-router lane";
     documentation = [
       "https://huggingface.co/strata-engine/Inkling-2-Mini-Strata"
       "https://github.com/Niko1221/Strata/releases/tag/v0.2.23"
@@ -311,7 +311,7 @@ in
     environment = {
       STRATA_DEBUG = "1";
     };
-    # Swap-only, like the strata partners: strata-swap starts it when a
+    # Swap-only, like the strata partners: llm-router starts it when a
     # request names it; NO wantedBy, so the boot default stays Strata.
     # Runs as root because /home/cjdell is 700 (the llama-log-viewer reason).
 

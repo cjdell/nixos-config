@@ -46,7 +46,7 @@ The pack is the maintainer's **single-card TP1 build**: IQ2R-XL calibrated route
 
 ```sh
 scripts/fetch-radiance-nano.sh --check          # pack present + sha correct?
-sudo systemctl start radiance-nano              # or name it on :8080 and let strata-swap do it
+sudo systemctl start radiance-nano              # or name it on :8080 and let llm-router do it
 curl -s http://127.0.0.1:8080/v1/models        # "mistral-5-nano" is in the roster
 bash scripts/bench-radiance.sh --port 8104     # decode + prefill probe
 ```

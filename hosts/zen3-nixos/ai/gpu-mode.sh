@@ -21,14 +21,14 @@ STATUS=http://127.0.0.1:8080/v1/status
 CHAT=http://127.0.0.1:8080/v1/chat/completions
 SD_HEALTH=http://127.0.0.1:8085/v1/models
 TOTAL_VRAM_MB=32624
-# gpu-mode records which lease is active here. ./strata-swap.py (the :8080
+# gpu-mode records which lease is active here. ./llm-router.py (the :8080
 # shim) reads it before it loads a model on behalf of the VIRTUAL model
 # `r9700-current`: "the llm lease is idle" and "the card belongs to Flux or a
 # game" both look like "no engine is running" from outside, and only the first
 # may be woken. Written before the units move, so there is never a window
 # where a half-switch reads as the previous lease.
 LEASE=/var/lib/gpu-mode/lease
-# The LLM units behind the strata-swap shim on :8080 (./strata.nix): the
+# The LLM units behind the llm-router shim on :8080 (./strata.nix): the
 # primary (config.ai.strataModel) first, then one per other selectable model
 # (Qwen3.6-35B-A3B, the Coder IQ1_M, ...). ./gpu-mode.nix bakes the list in
 # from the same Nix list that builds the units, so a model added to the swap
@@ -47,9 +47,9 @@ gpu-mode — give the R9700 to exactly one thing at a time
                       strata.ai / llm.ai / 192.168.49.50 endpoints). Starts
                       the DEFAULT model (ai.defaultSwapEngine, or the Strata
                       primary when that option is null); every other selectable
-                      model in the strata-swap table is picked per-request through
+                      model in the llm-router table is picked per-request through
                       :8080 — a request naming it swaps the engines
-                      (./strata-swap.py), costing a multi-minute model load, and
+                      (./llm-router.py), costing a multi-minute model load, and
                       'gpu-mode llm' puts the default back.
   gpu-mode sd         FLUX.1-schnell on stable-diffusion.cpp (./sd-server.nix)
                       web UI http://192.168.49.50/sd/  (https://sd.ai.chrisdell.info)
@@ -150,13 +150,13 @@ mode_status() {
   [ "$se" = active ] && [ "$llm_active" = 0 ] && lease="sd (Flux-schnell)"
   [ "$llm_active" = 1 ] && lease="llm (Strata)"
   echo "R9700 lease : $lease"
-  echo "  written to : $LEASE = $(read_lease)  (what strata-swap's virtual model reads before it loads one)"
+  echo "  written to : $LEASE = $(read_lease)  (what llm-router's virtual model reads before it loads one)"
   if [ "$llm_active" = 1 ]; then
     local ld fl md
     ld=$(json_field loaded)
     fl=$(json_field in_flight)
     md=$(json_field model)
-    echo "  llm       : active via strata-swap (:8080) — model: ${md:-not answering}"
+    echo "  llm       : active via llm-router (:8080) — model: ${md:-not answering}"
     echo "             loaded: ${ld:-?}, in flight: ${fl:-?}"
     echo "             units : ${states}(swap on request; gpu-mode llm = default)"
   else
@@ -178,7 +178,7 @@ mode_llm() {
   local was u waited=0
   set_lease llm
   was=$(systemctl is-active "$DEFAULT_UNIT" 2>/dev/null) || true
-  # The llm lease is one engine, and strata-swap holds the choice: if another
+  # The llm lease is one engine, and llm-router holds the choice: if another
   # model is live, "llm" means the DEFAULT back, so stop every other LLM unit
   # (like any other mode switch — an in-flight generation is interrupted,
   # warning first).

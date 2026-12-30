@@ -1,4 +1,4 @@
-// The streaming reverse proxy — strata-swap.py's `_proxy()`.
+// The streaming reverse proxy — llm-router.py's `_proxy()`.
 //
 // The upstream leg runs in a worker thread; the CONNECTION thread watches the
 // client socket (Python's `while t.is_alive(): ... t.join(CLIENT_POLL)`), and
@@ -25,7 +25,7 @@ pub const CLIENT_POLL: f64 = 0.5; // seconds between downstream EOF checks
 pub const PROXY_TIMEOUT: u64 = 3700; // http.client timeout=3700
 
 /// Never forwarded: connection framing is ours, not the client's
-/// (strata-swap.py's HOP_BY_HOP set).
+/// (llm-router.py's HOP_BY_HOP set).
 const HOP_BY_HOP: [&str; 10] = [
     "connection",
     "keep-alive",
@@ -362,10 +362,7 @@ fn upstream_worker(
                 "error".into(),
                 Json::Obj(vec![
                     ("type".into(), Json::from("bad_gateway")),
-                    (
-                        "message".into(),
-                        Json::from(format!("strata-swap: {}", msg)),
-                    ),
+                    ("message".into(), Json::from(format!("llm-router: {}", msg))),
                 ]),
             )]);
             let body = dumps(&obj);
