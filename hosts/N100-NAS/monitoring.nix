@@ -192,6 +192,26 @@
             ];
           }
           {
+            name = "network";
+            interval = "30s";
+            rules = [
+              {
+                # Physical NICs negotiate 1 Gb/s = 1.25e+08 bytes/s on this
+                # fleet; a cable/switch glitch can drop the link to 100M
+                # (1.25e+07) and stay there silently. Only fire while the
+                # interface is up — a fully downed port is a different failure
+                # (and normal for unused ports). Bridges/veths/tailscale are
+                # excluded: br0 mirrors its slaves, the rest are virtual.
+                alert = "EthernetLinkDegraded";
+                expr = "node_network_speed_bytes{device=~\"(en|eth).*\"} < 1.25e+08 and node_network_up == 1";
+                for = "2m";
+                labels.severity = "warning";
+                annotations.summary = "Ethernet link degraded on {{ $labels.instance }} ({{ $labels.device }})";
+                annotations.description = "{{ $labels.instance }} {{ $labels.device }} negotiated {{ $value }} bytes/s instead of 1.25e+08 (1 Gb/s) — check cable/switch port";
+              }
+            ];
+          }
+          {
             name = "system_health";
             interval = "30s";
             rules = [
