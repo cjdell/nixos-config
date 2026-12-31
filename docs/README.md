@@ -40,6 +40,7 @@ Per-topic backstory. `AGENTS.md` is the index of the load-bearing docs; this fil
 - mistral5-nano-radiance.md — Mistral 5 Nano on Radiance
 - qwen36-256k-vram.md — Qwen3.6 256K VRAM notes
 - qwen4-35b.md — Qwen4-35B-A3B lanes and measurements
+- qwen4-tensorfold.md — TensorFold EXL3 + DFlash2 lane on the R9700
 - qwen4-n100-igpu.md — Qwen4 on the N100 iGPU
 - kabylakex-model-benchmarks.md — Kabylake X model benchmarks
 - ik-llama-cuda-build.md — ik_llama CUDA build notes

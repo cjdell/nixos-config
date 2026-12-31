@@ -22,10 +22,12 @@
 #                         engine (248.5 GiB on /models-nvme, which it mounts) — the
 #                         same kind of swap lane; engine + serve from the v0.2.13
 #                         feed assets, packaged by ./strata-dsv41-package.nix
-#   qwen4-vk.nix        - the max-speed Qwen4-35B-A3B lane: harsha-gouru/qwen4-vk,
+#   qwen4-vk.nix        - the Vulkan Qwen4-35B-A3B lane: harsha-gouru/qwen4-vk,
 #                         a from-scratch Vulkan 1.3 engine (./qwen4-vk-package.nix)
 #                         on the official FP8 safetensors + DFlash2 K=4 (:8102 +
-#                         qwen4-vk. subdomain; NOT a :8080 swap entry)
+#                         qwen4-vk. subdomain; also a :8080 swap entry)
+#   qwen4-tensorfold.nix- the TensorFold EXL3 + DFlash2 maximum-throughput
+#                         Qwen4 lane (:8106, also a :8080 swap entry)
 #   mistral5-nano.nix   - Mistral 5 Nano (NemoChonk 95B-A7B, 2026-12-17) on stock
 #                         llama.cpp HIP — a :8080 swap lane (:8103) until Strata
 #                         grows the arch; see the module header for the flake-pin
@@ -104,6 +106,9 @@
     # :8080 swap entry (no /v1/status); its own :8102 + vhost, and it joins
     # the gpu-mode lease stop list via ai.strataEngineUnits (mkAfter).
     ./qwen4-vk.nix
+    # TensorFold's EXL3 + DFlash2 lane: the maximum-throughput Qwen4 option,
+    # joined to :8080 on :8106 without changing any existing model.
+    ./qwen4-tensorfold.nix
     # The Mistral 5 Nano (NemoChonk) lane: stock llama.cpp HIP (the arch
     # landed on mainline 2026-12-17; Strata has no mistral5 family), a
     # :8080 swap entry on :8103 via ai.swapEngines. ConditionPathExists
@@ -275,10 +280,11 @@
                   "strata"
                   "llama"
                   "vk"
+                  "tensorfold"
                   "radiance"
                 ];
                 default = "strata";
-                description = "readiness/drain dialect: strata = /v1/status loaded+activity.in_flight; llama = llama-server /slots (served only once the model is loaded; --slots); vk = qwen4-vk's server.py, whose /health answers only after the engine subprocess printed READY and which reports no in-flight count at all (the shim then counts its own proxied streams); radiance = Radiance's /stats, which only opens after the model is resident and reports in_flight directly";
+                description = "readiness/drain dialect: strata = /v1/status loaded+activity.in_flight; llama = llama-server /slots (served only once the model is loaded; --slots); vk = qwen4-vk's server.py, whose /health answers only after the engine subprocess printed READY and which reports no in-flight count at all (the shim then counts its own proxied streams); tensorfold = TensorFold's /v1/models readiness endpoint, which answers only after the model is resident (the shim counts its own proxied streams for draining); radiance = Radiance's /stats, which only opens after the model is resident and reports in_flight directly";
               };
               # Some engines advertise nothing but an id on /v1/models (qwen4-vk's
               # server.py: {"id": model_name, "object": "model"}). The shim then

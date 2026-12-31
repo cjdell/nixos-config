@@ -19,7 +19,7 @@ pub fn log(msg: &str) {
     println!("llm-router: {msg}");
 }
 
-// ---- probes (the four dialects) ----------------------------------------
+// ---- probes (the five dialects) ----------------------------------------
 
 /// The engine's /v1/status JSON, or None if its serve layer is not answering.
 pub fn status_of(port: u16) -> Option<Json> {
@@ -52,11 +52,17 @@ pub fn llama_slots(port: u16) -> (Option<bool>, Option<i64>) {
     (Some(true), Some(busy))
 }
 
-/// qwen4-vk's /health, or None if its serve side is not up. server.py builds
-/// its HTTP side only AFTER the engine printed READY, so an answer means the
-/// model is resident — no middle state.
+/// qwen4-vk's readiness endpoint, or None if the serve side is not up. It
+/// opens its HTTP side only after the model is resident, so an answer means
+/// loaded — no middle state.
 pub fn vk_health(port: u16) -> Option<Json> {
     get_python_json(port, "/health", PROBE_TIMEOUT)
+}
+
+/// TensorFold's /v1/models JSON. Its server only answers this endpoint after
+/// the checkpoint is resident; it has no separate /health contract.
+pub fn tensorfold_models(port: u16) -> Option<Json> {
+    get_python_json(port, "/v1/models", PROBE_TIMEOUT)
 }
 
 /// Radiance's /stats JSON, or None if its server is not up. An answer means
@@ -73,6 +79,7 @@ pub fn loaded_of(m: &Model) -> bool {
     match m.kind() {
         "llama" => llama_slots(m.port).0.unwrap_or(false),
         "vk" => vk_health(m.port).is_some(),
+        "tensorfold" => tensorfold_models(m.port).is_some(),
         "radiance" => radiance_stats(m.port).is_some(),
         _ => {
             let st = status_of(m.port);
@@ -89,9 +96,9 @@ pub fn loaded_of(m: &Model) -> bool {
 pub fn inflight_of(m: &Model) -> i64 {
     match m.kind() {
         "llama" => llama_slots(m.port).1.unwrap_or(0),
-        // vk reports no in-flight count anywhere (one subprocess, one lock):
-        // the shim's own per-port proxy count is its only drain signal.
-        "vk" => STATE
+        // vk and TensorFold report no in-flight count anywhere (one subprocess,
+        // one lock): the shim's own per-port proxy count is the drain signal.
+        "vk" | "tensorfold" => STATE
             .lock()
             .unwrap()
             .inflight
@@ -128,8 +135,8 @@ pub fn live_model() -> Option<String> {
         if loaded_of(m) {
             return Some(m.id.clone());
         }
-        // llama/vk/radiance serve exactly when loaded; no middle state.
-        if matches!(m.kind(), "llama" | "vk" | "radiance") {
+        // llama/vk/TensorFold/Radiance serve exactly when loaded; no middle state.
+        if matches!(m.kind(), "llama" | "vk" | "tensorfold" | "radiance") {
             continue;
         }
         if status_of(m.port).is_some() {

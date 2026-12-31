@@ -756,6 +756,13 @@
           ]
         );
 
+      # TensorFold's maximum-throughput Qwen4 lane: exact upstream commit +
+      # all 24 R9700 patches + Zig 0.17.0. nix build .#qwen4-tensorfold
+      # (the weights and drafter are not built; see scripts/fetch-qwen4-tensorfold.sh).
+      packages.x86_64-linux.qwen4-tensorfold =
+        (mkPkgs nixpkgs).callPackage ./hosts/zen3-nixos/ai/qwen4-tensorfold-package.nix
+          { };
+
       # Build the Qwen3.6-35B-A3B own-path engine at 0.2.21 (strata-q36 +
       # serve) on its own: nix build .#strata-q36
       # (hosts/zen3-nixos/ai/strata.nix callPackages the same file for the

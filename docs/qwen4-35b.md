@@ -82,6 +82,8 @@ MTP depth 2: **+42 % decode on prose, +63 % on code**, 8–12 % end-to-end; tool
 
 Since 2026-12-04 this box runs **both** engines, sharing the R9700 lease. Since 2026-12-11 **both are selectable by name on `:8080`**: the shim learned a third readiness dialect (`kind = "vk"` — `/health` answering is loaded, and the drain rule counts the shim's own proxied streams because that engine reports no in-flight count), so opencode's `auto-context` plugin sees `qwen4-35b-a3b` in the picker with nothing hardcoded per client. Measured swaps on this box: `qwen4-35b-a3b` ⇄ flash-next v31 in **14 s** and back in **40 s**.
 
+An optional third lane, `qwen4-35b-a3b-tensorfold` on `:8106`, uses the public Apache-2.0 EXL3 checkpoint and TensorFold's R9700 patch series. Its declarative service, fetch pins, and upstream measurements are in [qwen4-tensorfold.md](qwen4-tensorfold.md). It is additional to the two lanes above; neither existing entry nor the default is changed.
+
 | Lane | Engine | Endpoint | Measured ceiling (upstream, this card) |
 | --- | --- | --- | --- |
 | **`qwen4-vk` — the max-speed lane** | `harsha-gouru/qwen4-vk` (Vulkan 1.3, NVFP4 MoE + FP8 dense, DFlash2 K=4) | name `qwen4-35b-a3b` on `:8080`; also `127.0.0.1:8102`, `http://192.168.49.50/qwen4-vk/`, `https://qwen4-vk.ai.chrisdell.info` | **173.9 tok/s decode** (upstream at `5300c0d`; 130.1 without drafting), 26.52 GiB, 2.71 s cold load |

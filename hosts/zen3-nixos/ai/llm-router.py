@@ -111,7 +111,10 @@ Env: LLM_ROUTER_CONFIG = the JSON table (written by ./strata.nix):
              subprocess, one lock, one request at a time), so the drain rule
              uses the shim's own per-port proxy count (INFLIGHT), and /v1/status
              is synthesized for it exactly as for llama.
-     radiance — Radiance (codeberg.org/StillDeadcode/radiance, ./radiance-nano.nix),
+    tensorfold — TensorFold's /v1/models answers only after the checkpoint is
+                 resident; it has no separate /health contract. It reports no
+                 in-flight count, so the drain rule uses the shim's own proxy count.
+    radiance  — Radiance (codeberg.org/StillDeadcode/radiance, ./radiance-nano.nix),
               the AMD-native engine serving Mistral 5 Nano: it logs
               "model ...: ready" before it opens its HTTP side, so an answering
               /health IS loaded:true (no middle state, like vk), and GET /stats
@@ -259,6 +262,15 @@ def vk_health(model, timeout=3.0):
         return None
 
 
+def tensorfold_models(model, timeout=3.0):
+    """TensorFold's /v1/models JSON; it answers only once the checkpoint is resident."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{model['port']}/v1/models", timeout=timeout) as r:
+            return json.loads(r.read().decode())
+    except Exception:
+        return None
+
+
 def radiance_stats(model, timeout=3.0):
     """Radiance's /stats JSON, or None if its server is not up.
 
@@ -392,6 +404,8 @@ def loaded_of(model):
         return bool(loaded)
     if kind == "vk":
         return vk_health(model) is not None
+    if kind == "tensorfold":
+        return tensorfold_models(model) is not None
     if kind == "radiance":
         return radiance_stats(model) is not None
     st = status_of(model["port"])
@@ -405,7 +419,7 @@ def inflight_of(model):
     if kind == "llama":
         _, busy = llama_slots(model)
         return busy or 0
-    if kind == "vk":
+    if kind in ("vk", "tensorfold"):
         return INFLIGHT.get(model["port"], 0)
     if kind == "radiance":
         st = radiance_stats(model)
@@ -422,7 +436,7 @@ def live_model():
             continue  # independent second-card lane, not the R9700 live model
         if loaded_of(m):
             return m["id"]
-        if m.get("kind") in ("llama", "vk", "radiance"):
+        if m.get("kind") in ("llama", "vk", "tensorfold", "radiance"):
             continue  # both serve exactly when loaded; there is no middle state
         if status_of(m["port"]) is not None:
             best = best or m["id"]  # serve is up but the engine is loading/unloaded
@@ -1149,14 +1163,14 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/v1/status":
                 return self._status_stub()
             return self._json(503, {"error": {"type": "unavailable", "message": "the LLM lease is off: gpu-mode llm"}})
-        if path == "/v1/status" and BY_ID[live].get("kind") in ("llama", "vk", "radiance"):
+        if path == "/v1/status" and BY_ID[live].get("kind") in ("llama", "vk", "tensorfold", "radiance"):
             # Synthesize the strata-dialect /v1/status: neither engine has one
             # (a proxy pass would 404), and gpu-mode.sh's
             # json_field(loaded/in_flight/model) on :8080 must keep reading
             # the truth for whichever engine is live.
             return self._json(200, {
                 "service": "llm-router",
-                "engine": {"llama": "llama.cpp", "vk": "qwen4-vk", "radiance": "radiance"}.get(
+                "engine": {"llama": "llama.cpp", "vk": "qwen4-vk", "tensorfold": "tensorfold", "radiance": "radiance"}.get(
                     BY_ID[live].get("kind"), "strata"
                 ),
                 "model": live,

@@ -471,11 +471,12 @@ fn do_get(stream: &TcpStream, resp: &mut Resp, head: RequestHead) {
     };
     let t = config::t();
     let m = &t.models[t.by_id[&live]];
-    if path == "/v1/status" && matches!(m.kind(), "llama" | "vk" | "radiance") {
-        // Synthesize the strata-dialect /v1/status: neither engine has one.
+    if path == "/v1/status" && matches!(m.kind(), "llama" | "vk" | "tensorfold" | "radiance") {
+        // Synthesize the strata-dialect /v1/status for engines without one.
         let engine_name = match m.kind() {
             "llama" => "llama.cpp",
             "vk" => "qwen4-vk",
+            "tensorfold" => "tensorfold",
             "radiance" => "radiance",
             _ => "strata",
         };
