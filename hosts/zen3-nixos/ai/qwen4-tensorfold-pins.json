@@ -137,6 +137,140 @@
    ]
   }
  },
+ "checkpoint_int8": {
+  "repo": "kusuriya-labs/Qwen4-35B-A3B-EXL3-INT8-4bpw",
+  "revision": "d1dd450ef5295cca27dd3a281e390275f34abe74",
+  "files": {
+   ".gitattributes": [
+    1764,
+    "282facb4a1b2cf93d95fcd284ab9af2470d3583ec3c97a7ce1976ac2e22908a1"
+   ],
+   "LICENSE": [
+    11544,
+    "bbedc3fda3305820b977265f01b8619d87570a6739de3a5582c3464840f1e57a"
+   ],
+   "README-tokenizer.md": [
+    7431,
+    "2470b1f6cfb53ba6315270c97cf290e8cd5458a491cc5cd5a47c64709428df75"
+   ],
+   "README.md": [
+    9642,
+    "39eeb9990f3b107c5c178d6d193349753c0dd6324041b38e2f3850fb1f8cb098"
+   ],
+   "SOURCE_MODEL_CARD.md": [
+    16160,
+    "281699305a2641fe351ee786519554c36b2d379e3d0e30bda31ed54fdab50fc1"
+   ],
+   "config.json": [
+    4837,
+    "68f3fb577ab4c658db1b21826a40a65e4661df0932572cff1d1328d9914255ee"
+   ],
+   "configuration.json": [
+    29,
+    "8fa209ef18ac53dea0c47cf8d6f4e92c907565a4971bee413c1772e314a251fa"
+   ],
+   "encoding_qwen4.py": [
+    32745,
+    "65b904c1196040fce39387469b9c94a80d005a031eef441fdcdc282f2ee50ad7"
+   ],
+   "generation_config.json": [
+    201,
+    "fd7aeda4b1c5c23c80381ab32a06bde66a1da9a0266a3ae75eff7395c83a09fc"
+   ],
+   "model-00001-of-00003.safetensors": [
+    7681181720,
+    "9ef8a331bbe6f708c728aabe8bf75a83b97a49ee890906ddad97777aa634e598"
+   ],
+   "model-00002-of-00003.safetensors": [
+    8312014640,
+    "47352d8616c4c67d5b32bef6445a494b5f0ad12f45dc458fdeeccc8b89f5ab0b"
+   ],
+   "model-00003-of-00003.safetensors": [
+    3578418068,
+    "e39912c2b4c15267213879c27d7818f982ba8dd2a0596c7d023d0c9d972d553e"
+   ],
+   "model.safetensors.index.json": [
+    13821458,
+    "5292c71afa480222a87f0b94f26948f1a2a413a3c49cdc84350667e794b938a0"
+   ],
+   "preprocessor_config.json": [
+    476,
+    "87f21cf5bc2c54d3932ae6f9c1a7a7bae4fa08f622a78b92242ff291f1aaad3b"
+   ],
+   "processing_qwen4.py": [
+    31336,
+    "8dc71255f89c3011b1b5ff58fc273b924c758a7cc08b80655a319d41b582bef8"
+   ],
+   "processor_config.json": [
+    132,
+    "7d9a7834fe6f1b1510142f99002d51cef1654761976925642f08997b4dc276af"
+   ],
+   "quantization_config.json": [
+    40454486,
+    "5c2aa353a8edd7020fec74d24ba8abfa1fef9d68c877d1c7ddc72abf5fa44ce4"
+   ],
+   "qwen4_detector.py": [
+    7781,
+    "c2d6667ed07497bda43030ad7e5b971d5248dd36a1e95f85fa2d80c8f42c3e05"
+   ],
+   "tiktoken.model": [
+    4827458,
+    "0962a705e31bbe4a227efd28017240ad97378a5aeb16ea0fa0b818048dda7315"
+   ],
+   "tokenization_qwen4.py": [
+    14766,
+    "ce4252e2cbc736892abbb28b20270c3aa72246c42699367d926de1128e6eaa18"
+   ],
+   "tokenizer-compat/chat_template.jinja": [
+    11897,
+    "33d8fe1cbc49b3320af4afe54b00b9cb14dbf26745e2284fa601bbf46eb958e0"
+   ],
+   "tokenizer-compat/merges.txt": [
+    3600846,
+    "c816d8f77053cf52c4e3f7eca130460b3f6cc72c1eac31bb0251db38a86a75dd"
+   ],
+   "tokenizer-compat/tokenizer.json": [
+    13305274,
+    "acfb8b5f1aefe5b6705cb33f4bd82e0525efcd6c26658f26a15397696983262e"
+   ],
+   "tokenizer-compat/tokenizer_config.json": [
+    8645,
+    "316eca8075beddb07a7b31357de252d0a208b9e550d44ec723459e46c8dafda9"
+   ],
+   "tokenizer-compat/vocab.json": [
+    6970804,
+    "af00aa80af1c7596b813f6f4123ffc70791aeafcf903f66dc5506cf8d93b7b42"
+   ],
+   "tokenizer.json": [
+    13305274,
+    "acfb8b5f1aefe5b6705cb33f4bd82e0525efcd6c26658f26a15397696983262e"
+   ],
+   "tokenizer_config.json": [
+    7334,
+    "905ca410d792e6ac350c8b3047f49ea51ab5e9a2e83f054226a68cf458112d15"
+   ],
+   "video_preprocessor_config.json": [
+    471,
+    "c84e9c5e79d3d05b7cdd19362a03d9b41cc1cc1af4c41b7ddabe399c1628a85a"
+   ]
+  },
+  "note": "EXL3-INT8 (mul24 i8a8 WMMA, vision_bits 6, mtp_bits 4) sibling checkpoint for qwen4-tensorfold-int8.nix, same engine binary. The repo ships neither ngram_embedding.safetensors nor a root chat_template.jinja; see local_additions_int8. README.md: the repo's own SHA256SUMS.txt is stale for this file \u2014 the pin records the file as served at this revision (size matches the revision tree exactly); all other pins match the repo's SHA256SUMS.txt."
+ },
+ "local_additions_int8": {
+  "note": "Files the INT8 engine requires that the repo does not ship at the paths it looks for. scripts/fetch-qwen4-tensorfold.sh --int8 creates both; --check verifies them without re-hashing the 41 GiB table (inode equality against the pinned 4.36-lane source proves identity).",
+  "files": {
+   "ngram_embedding.safetensors": {
+    "size": 40960938936,
+    "sha256": "84ced98065b6dd9a4c2e96afce512379e5fb3af0d1c3457f10b4a6bcff8f9115",
+    "source": "hard link to ../Qwen4-TensorFold/ngram_embedding.safetensors (pinned in checkpoint.files; identical PLE geometry between the two checkpoints, unquantized source data, zero extra disk)"
+   },
+   "chat_template.jinja": {
+    "size": 11897,
+    "sha256": "33d8fe1cbc49b3320af4afe54b00b9cb14dbf26745e2284fa601bbf46eb958e0",
+    "source": "copy of tokenizer-compat/chat_template.jinja (pinned in checkpoint_int8.files; sha identical to the 4.36 lane root template)"
+   }
+  }
+ },
  "drafter": {
   "repo": "RadixArk/Qwen4-35B-A3B-Dflash2",
   "revision": "cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7",

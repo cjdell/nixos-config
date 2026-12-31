@@ -28,6 +28,8 @@
 #                         qwen4-vk. subdomain; also a :8080 swap entry)
 #   qwen4-tensorfold.nix- the TensorFold EXL3 + DFlash2 maximum-throughput
 #                         Qwen4 lane (:8106, also a :8080 swap entry)
+#   qwen4-tensorfold-int8.nix - the same engine on the EXL3-INT8 checkpoint:
+#                         ~10-17% faster, text-only (:8107, :8080 swap entry)
 #   mistral5-nano.nix   - Mistral 5 Nano (NemoChonk 95B-A7B, 2026-12-17) on stock
 #                         llama.cpp HIP — a :8080 swap lane (:8103) until Strata
 #                         grows the arch; see the module header for the flake-pin
@@ -109,6 +111,10 @@
     # TensorFold's EXL3 + DFlash2 lane: the maximum-throughput Qwen4 option,
     # joined to :8080 on :8106 without changing any existing model.
     ./qwen4-tensorfold.nix
+    # The INT8 lane: same engine, the faster EXL3-INT8 checkpoint, text-only
+    # (its shards carry the vision tower as f16, the loader requires bf16);
+    # joined to :8080 on :8107, image inputs stay on the 4.36 lane.
+    ./qwen4-tensorfold-int8.nix
     # The Mistral 5 Nano (NemoChonk) lane: stock llama.cpp HIP (the arch
     # landed on mainline 2026-12-17; Strata has no mistral5 family), a
     # :8080 swap entry on :8103 via ai.swapEngines. ConditionPathExists
