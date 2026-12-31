@@ -417,10 +417,16 @@ def configure_seerr(jellyfin_key, radarr_profile, sonarr_profile):
         "mediaServerLogin": False, "newPlexLogin": False,
     })
     seerr_call("POST", "/api/v1/settings/initialize", {})
-    seerr_call("POST", "/api/v1/settings/jellyfin", {
+    desired = {
         "ip": "10.88.0.1", "port": 8096, "useSsl": False, "urlBase": "",
         "externalHostname": "https://tv.electronerds.com", "apiKey": jellyfin_key,
-    })
+    }
+    current = seerr_call("GET", "/api/v1/settings/jellyfin") or {}
+    if any(current.get(key) != value for key, value in desired.items()):
+        # Avoid testing the connection on every activation when the settings are
+        # already correct. A container restart can make that test transiently fail.
+        wait_url(JELLYFIN + "/System/Info/Public")
+        seerr_call("POST", "/api/v1/settings/jellyfin", desired)
     seerr_call("POST", "/api/v1/settings/jellyfin/library/sync", {})
     libraries = seerr_call("GET", "/api/v1/settings/jellyfin/library") or []
     for library in libraries:
