@@ -9,7 +9,7 @@ Target: replace Colin's Stremio/Polyfin stack with Jellyfin + Seerr, Radarr, Son
 - [x] Automate Kanidm, Jellyfin, Seerr, *Arr and qBittorrent account glue.
 - [x] Retire Stremio/Polyfin and transfer the single VPN namespace to qBittorrent.
 - [x] Build and test the Colin configuration.
-- [x] Deploy, confirm the generation and verify the complete request path.
+- [x] Deploy, confirm the generation and verify the request reaches qBittorrent.
 
 ## Implementation notes
 
