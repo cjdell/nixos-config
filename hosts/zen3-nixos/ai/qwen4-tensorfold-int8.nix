@@ -37,7 +37,7 @@ let
   port = 8107;
   modelDir = "/home/cjdell/Models/Qwen4-TensorFold-INT8";
   drafterDir = "/models-nvme/qwen4-vk/models/Qwen4-35B-A3B-Dflash2";
-  maxCtx = 131072;
+  maxCtx = 262144;
 in
 {
   ai.swapEngines = [
