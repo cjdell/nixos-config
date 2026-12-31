@@ -68,6 +68,7 @@ in
       # ThirtyFile sizes its SQLite per-connection page cache and thumbnail
       # concurrency from the cgroup limit. Give SQLite room to breathe.
       "--memory=2g"
+      "--ip=10.88.0.15"
     ];
   };
 

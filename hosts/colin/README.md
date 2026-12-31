@@ -135,21 +135,11 @@ Secrets live in `hosts/colin/secrets/secrets.yaml` (sops), encrypted to the flee
 
 - This is a configuration and toplevel-build change only; no switch was run. After any eventual switch, run `sudo nixos-confirm` within the auto-rollback window. Native account linking and fresh OIDC logins still require live verification before claiming the migration complete.
 
-## Media apps + dedicated VPN (2026-12-25)
+## Media apps + dedicated VPN (2026-12-31)
 
-- The old OVH `wg0` client, its NAT rule and its restart cron are removed. `wireguard.nix` now configures host `wg0` with `networking.wg-quick` using the complete Proton profile from the encrypted `wireguard_config` sops secret. The source `wireguard.txt` is not referenced by Nix: a direct `configFile = ./wireguard.txt` would copy its private key into the store. Tailscale is independent and unchanged. Samba, Mosquitto and Postgres protocol authentication were not changed.
-
-- `vpn.nix` reconciles the media Proton tunnel as `wg1` **inside Stremio's Podman network namespace**, using the same encrypted `wireguard_config` runtime file and profile. The private key is never written to the Nix store. Polyfin and qBittorrent join Stremio's namespace and share that one tunnel. The supplied profile has an IPv4 address; IPv4/IPv6 tunnel routes and blackhole fallbacks prevent a lost tunnel from using the direct Podman/WAN path.
-
-- The status dashboard intentionally shows only the media `wg1` tunnel. Host `wg0` remains configured for now, but is not displayed: it uses the same Proton profile with host routing/DNS suppressed and would otherwise duplicate the media VPN's address.
-
-- Stremio is the headless streaming/Torrentio backend; there is no public Stremio Web UI. Polyfin is published on loopback `18088`, the Torrentio proxy on `18087`, the Stremio API on `11470`, and qBittorrent on `8005` with its distinct peer port `6882`. Stremio publishes the ports for containers joining its namespace.
-
-- Application state is kept under `/electronerds/ds-private/stremio` and `/electronerds/ds-private/polyfin`; media remains under the existing `ds-private` directories. Polyfin's first-run administrator setup is manual; no shared bootstrap password is created. Its optional addon/profile encryption key is generated locally and stored only in encrypted `secrets/polyfin.yaml`.
-
-- `polyfin-trackers.service` declares Polyfin's global torrent trackers in `services/polyfin.nix`. It reconciles the embedded `settings.torrent_trackers` row and restarts Polyfin only when the value changes; this is the Nix equivalent of **Settings → Torrents → Trackers added to every torrent**, not a Torrentio stream-source rewrite. The Nix list is authoritative; manual UI edits to this field are replaced on the next switch.
-
-- This is a build/test-only change at present. After an approved switch, verify the shared network namespace, `wg1` handshake/routes and the public IP from both Stremio and qBittorrent before running `sudo nixos-confirm`.
+- Seerr, Radarr, Sonarr, Prowlarr and qBittorrent are managed by `services/media-requests.nix`; Stremio and Polyfin are retired but their modules, data and secrets remain available for recovery.
+- qBittorrent owns the single media `wg1` tunnel in its Podman network namespace. Host `wg0` and Tailscale remain independent.
+- Container addressing is deterministic; see [NETWORKING.md](./NETWORKING.md) for the address table and audit commands.
 
 ## Time Machine over SMB
 

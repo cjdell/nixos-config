@@ -22,6 +22,7 @@ in
       environment = {
         TZ = "Europe/London";
       };
+      extraOptions = [ "--ip=10.88.0.17" ];
     };
   };
 

@@ -43,6 +43,7 @@ in
         "--shm-size=1024m"
         "--cap-add=CAP_PERFMON"
         "--privileged"
+        "--ip=10.88.0.16"
       ];
     };
   };

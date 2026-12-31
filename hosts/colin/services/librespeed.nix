@@ -34,6 +34,7 @@ in
         # (found while verifying the unification activation on 2026-11-26).
         WEBPORT = "80";
       };
+      extraOptions = [ "--ip=10.88.0.23" ];
     };
   };
 

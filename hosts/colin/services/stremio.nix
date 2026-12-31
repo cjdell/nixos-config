@@ -226,6 +226,7 @@ in
     # exception. The public API name is mapped to the Podman gateway for
     # Stremio's internal ffprobe/HLS requests.
     extraOptions = [
+      "--ip=10.88.0.79"
       "--dns=${constants.PROTON_DNS_IPV4}"
       "--add-host=stremio-api.${constants.BASE_DOMAIN}:host-gateway"
       # Polyfin joins this container's network namespace and inherits its

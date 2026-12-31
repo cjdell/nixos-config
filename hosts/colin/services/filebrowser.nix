@@ -29,6 +29,7 @@ in
       };
       extraOptions = [
         "--user=${toString constants.ADMIN_UID}:100"
+        "--ip=10.88.0.18"
       ];
     };
   };
