@@ -1,7 +1,7 @@
 # Read-only machine/network status dashboard at
 # https://status.electronerds.com
 #
-# The collector only inspects host interfaces and Stremio's existing network
+# The collector only inspects host interfaces and qBittorrent's existing network
 # namespace. It never creates, restarts or reconfigures a tunnel.
 {
   lib,
@@ -31,7 +31,7 @@ in
     wantedBy = [ "multi-user.target" ];
     after = [
       "network.target"
-      "podman-stremio.service"
+      "podman-bittorrent.service"
       "media-vpn.service"
       "wg-quick-wg0.service"
       "tailscaled.service"

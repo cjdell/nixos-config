@@ -1,8 +1,12 @@
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 
 {
-  networking.wg-quick.interfaces.wg0.configFile =
-    config.sops.secrets.wireguard_config.path;
+  networking.wg-quick.interfaces.wg0.configFile = config.sops.secrets.wireguard_config.path;
 
   # The Proton profile's AllowedIPs = 0.0.0.0/0, ::/0 and DNS = 10.2.0.1 make
   # wg-quick install a host-wide default route and nameserver. That captures
@@ -10,8 +14,8 @@
   # and repeatedly drops the tailnet whenever Proton resets it. The encrypted
   # profile stays authoritative for keys, address and endpoint; on the host we
   # only suppress wg-quick's route/DNS installation with Table = off. The full
-  # tunnel is still used where it belongs: wg1 inside Stremio's shared namespace
-  # (vpn.nix), which Polyfin and qBittorrent also use.
+  # tunnel is still used where it belongs: wg1 inside qBittorrent's namespace
+  # (vpn.nix). Stremio and Polyfin are retired.
   systemd.services."wg-quick-wg0" = {
     script = lib.mkForce ''
       ${pkgs.kmod}/bin/modprobe wireguard
@@ -26,7 +30,7 @@
 
   # Use the supplied Proton wg-quick config through its encrypted sops runtime
   # file. A direct ./wireguard.txt reference would copy its private key into
-  # the Nix store. Media uses the same profile inside Stremio's namespace in
+  # the Nix store. Media uses the same profile inside qBittorrent's namespace in
   # vpn.nix; Tailscale remains independent of both tunnels.
   services.tailscale = {
     enable = true;

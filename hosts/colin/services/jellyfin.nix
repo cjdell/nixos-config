@@ -221,6 +221,11 @@ in
         "${ssoXml}" "${brandingXml}" \
         "$base/config/data/plugins/configurations/SSO-Auth.xml" \
         "$base/config/branding.xml" "$uid" "$gid"
+      # Seerr's Jellyfin client uses X-Emby-Token API keys. Jellyfin 12 disables
+      # legacy authorization by default; this enables API-token authorization
+      # without enabling local password login or changing Kanidm SSO.
+      ${pkgs.python3}/bin/python3 ${../utils/jellyfin-legacy-auth.py} \
+        "$base/config/system.xml" "$uid" "$gid"
     '';
   };
 

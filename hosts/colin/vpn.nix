@@ -10,7 +10,7 @@ let
   ENDPOINT_HOST = "62.93.176.135";
   SECRET_FILE = config.sops.secrets.wireguard_config.path;
   CONTAINERS = [
-    "stremio"
+    "bittorrent"
   ];
 
   protonScript = pkgs.writeShellScriptBin "media-vpn" ''
@@ -82,7 +82,7 @@ let
       }
 
       # Keep the connected Podman network on main. Without this exception,
-      # return traffic for published ports (including nginx -> Stremio) is
+      # return traffic for published ports (including nginx -> qBittorrent) is
       # sent into the VPN instead of back to the Podman gateway.
       container_network="$(ns ip route show | awk '$2 == "dev" && $3 == "eth0" && $1 ~ /\// {print $1; exit}')" || exit 1
       if [ -z "$container_network" ]; then
@@ -170,17 +170,17 @@ let
 in
 {
   systemd.services.media-vpn = {
-    description = "Single Proton tunnel inside the shared Stremio/Polyfin namespace";
+    description = "Single Proton tunnel inside the shared qBittorrent namespace";
     wantedBy = [ "multi-user.target" ];
     after = [
-      "podman-stremio.service"
+      "podman-bittorrent.service"
     ];
     requires = [
-      "podman-stremio.service"
+      "podman-bittorrent.service"
     ];
-    # Recreate the namespace-local tunnel when the Stremio unit is restarted.
+    # Recreate the namespace-local tunnel when the qBittorrent unit is restarted.
     partOf = [
-      "podman-stremio.service"
+      "podman-bittorrent.service"
     ];
     serviceConfig = {
       Type = "oneshot";
@@ -192,9 +192,9 @@ in
 
   # An active RemainAfterExit oneshot ignores another start request. Use a
   # separate refresh unit so the timer actually re-runs the reconciliation
-  # script without restarting Polyfin or qBittorrent through Requires=.
+  # script without restarting media applications or qBittorrent through Requires=.
   systemd.services.media-vpn-refresh = {
-    description = "Reconcile the shared Stremio/Polyfin Proton tunnel";
+    description = "Reconcile the shared qBittorrent Proton tunnel";
     after = [ "media-vpn.service" ];
     serviceConfig = {
       Type = "oneshot";
@@ -205,7 +205,7 @@ in
 
   # Keep scheduled refreshes out of the 00:00-08:00 quiet hours.
   systemd.timers.media-vpn-refresh = {
-    description = "Refresh the single Stremio/Polyfin Proton tunnel";
+    description = "Refresh the single qBittorrent Proton tunnel";
     wantedBy = [ "timers.target" ];
     timerConfig = {
       Unit = "media-vpn-refresh.service";

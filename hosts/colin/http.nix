@@ -39,16 +39,34 @@ in
       serviceName = "r53-ddns-nginx-sso";
     })
     (r53DDNS {
-      hostname = "polyfin";
+      hostname = "requests";
       domain = "${constants.BASE_DOMAIN}";
       zone = "Z09459613U5DJIXXHIEVL";
-      serviceName = "r53-ddns-polyfin";
+      serviceName = "r53-ddns-requests";
     })
     (r53DDNS {
-      hostname = "stremio-api";
+      hostname = "radarr";
       domain = "${constants.BASE_DOMAIN}";
       zone = "Z09459613U5DJIXXHIEVL";
-      serviceName = "r53-ddns-stremio-api";
+      serviceName = "r53-ddns-radarr";
+    })
+    (r53DDNS {
+      hostname = "sonarr";
+      domain = "${constants.BASE_DOMAIN}";
+      zone = "Z09459613U5DJIXXHIEVL";
+      serviceName = "r53-ddns-sonarr";
+    })
+    (r53DDNS {
+      hostname = "prowlarr";
+      domain = "${constants.BASE_DOMAIN}";
+      zone = "Z09459613U5DJIXXHIEVL";
+      serviceName = "r53-ddns-prowlarr";
+    })
+    (r53DDNS {
+      hostname = "torrents";
+      domain = "${constants.BASE_DOMAIN}";
+      zone = "Z09459613U5DJIXXHIEVL";
+      serviceName = "r53-ddns-torrents";
     })
   ];
 

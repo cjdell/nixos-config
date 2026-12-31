@@ -9,7 +9,7 @@
 {
   imports = [
     ./adguard.nix
-    ./bittorrent.nix
+    # ./bittorrent.nix # replaced by media-requests.nix
     ./thirtyfile.nix
     ./frigate.nix
     ./homeassistant.nix
@@ -20,8 +20,9 @@
     ./mosquitto.nix
     ./postgres.nix
     ./samba.nix
-    ./stremio.nix
-    ./polyfin.nix
+    # ./stremio.nix # retired; data retained for recovery
+    # ./polyfin.nix # retired; data retained for recovery
+    ./media-requests.nix
     ./status-dashboard.nix
     ./terminal.nix
     ./timemachine.nix

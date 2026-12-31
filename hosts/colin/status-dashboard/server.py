@@ -2,7 +2,7 @@
 """Small read-only metrics collector and web server for Colin's dashboard.
 
 Host interfaces are read from sysfs. The media VPN's wg1 interface lives in
-Stremio's network namespace, so its counters and addresses are read through
+qBittorrent's network namespace, so its counters and addresses are read through
 nsenter without changing that namespace or the tunnel configuration.
 """
 
@@ -29,7 +29,7 @@ INTERFACE_SPECS = (
         "id": "media-vpn",
         "label": "Media VPN",
         "interface": "wg1",
-        "namespace": "stremio",
+        "namespace": "bittorrent",
     },
 )
 DISK_SPECS = (
@@ -95,7 +95,7 @@ def namespace_counters(interface, pid):
         if len(fields) < 9:
             break
         return int(fields[0]), int(fields[8])
-    raise RuntimeError(f"{interface} is not present in the Stremio namespace")
+    raise RuntimeError(f"{interface} is not present in the qBittorrent namespace")
 
 
 def host_counters(interface):

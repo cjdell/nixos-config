@@ -33,7 +33,10 @@ in
       groups.admins = {
         present = true;
         members = [ "admin" ];
-        overwriteMembers = true;
+        # The media provisioner uses a dedicated service account for unattended
+        # Jellyfin API access. Do not remove that account on every Kanidm restart;
+        # the provisioner reconciles its membership explicitly.
+        overwriteMembers = false;
       };
       # Polyfin has a separate authorization boundary. Only the immutable
       # built-in admin is a member, so automatic Polyfin account creation can

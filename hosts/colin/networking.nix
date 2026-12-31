@@ -35,6 +35,9 @@ in
     content = ''
       chain input {
         type filter hook input priority filter; policy accept;
+        # Seerr reaches host-network Jellyfin through the Podman bridge. Keep
+        # every other non-loopback Jellyfin HTTP listener closed.
+        iifname == "podman0" ip saddr 10.88.0.0/16 tcp dport 8096 accept
         iifname != "lo" tcp dport { 8123, 8080, 8081, 8443, 8843, 8880, 8096, 8920 } drop
       }
     '';
