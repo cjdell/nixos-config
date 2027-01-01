@@ -3,7 +3,8 @@
 ## Environment and scope
 
 - The VM is `win11-iot` on `kabylakeitx-nixos`; administer it over SSH at `192.168.49.177` using the credentials documented in `/ds-public/win11-iot/README.md`.
-- The passed-through RTX 2060 and USB devices were preserved. QEMU video was set to `none`, and the physical `PL2280H` display is used instead of the emulated QEMU display.
+- The passed-through RTX 2060 and Quest-only USB device are preserved; HID devices remain on Linux. QEMU video was set to `none`, and the physical `PL2280H` display is used instead of the emulated QEMU display.
+- The domain uses an `ich9` sound device at PCI slot `0e` with the host PipeWire socket at `/run/user/1000`; Windows reports `High Definition Audio Device` as `OK`.
 - The virtual disk was expanded to 100 GiB and C:/NTFS was extended. Snapshot `before-c-resize` was created before the resize.
 
 ## Display and dashboard problems
@@ -22,7 +23,7 @@
 
 ## Wired Quest connection
 
-- ADB sees Quest serial `1PASH9ATV69467`. The USB hotplug definition is `/tmp/opencode/quest-usb.xml` if the headset re-enumerates after a VM reboot.
+- ADB sees Quest serial `1PASH9ATV69467`. The saved domain is `/ds-public/win11-iot/win11-iot-zvol-rtx-quest-usb-audio.xml`; `/tmp/opencode/quest-usb-current.xml` is the hotplug helper if the headset re-enumerates after a VM reboot.
 - ALVR wired mode uses ADB forwarding to localhost, not the Quest LAN address. The required forwards are `adb forward tcp:9943 tcp:9943` and `adb forward tcp:9944 tcp:9944`.
 - Enable **Wired Connection** in the ALVR dashboard and trust `client.wired`. The server then connects to `127.0.0.1`; manual LAN-IP entries are unnecessary for this wired setup.
 - The initial blocker was Quest power state, not the PC. The ALVR activity had `mResumed=false` and `mStopped=true`, while `dumpsys power` showed `mWakefulness=Asleep`. Launching ALVR while asleep caused it to pause immediately.
@@ -31,6 +32,6 @@
 
 ## Verification
 
-- `C:\ALVR\session.json` reports `client.wired` as `Streaming` with `current_ip=127.0.0.1`.
+- `C:\Users\Administrator\Downloads\alvr_streamer_windows\session.json` reports `client.wired` as `Streaming` with `current_ip=127.0.0.1`. The `C:\ALVR\session.json` copy is not the active session file.
 - `Get-NetTCPConnection` shows established connections from `vrserver.exe` to `127.0.0.1:9943` and `127.0.0.1:9944`.
 - Quest logcat contains `Stream starting` and `Connected to server`; SteamVR logs show the ALVR driver and HMD loaded successfully.
