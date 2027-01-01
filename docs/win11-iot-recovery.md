@@ -70,3 +70,4 @@ After the command exits successfully, take a post-restore snapshot, boot once wi
 - q35/OVMF reached the UEFI shell on the RTX, proving that this firmware path can initialize the passed-through GPU. The recovered disk is MBR/NTFS with no EFI system partition, so OVMF cannot boot it directly.
 - SeaBIOS with `rombar=0` on `01:00.0`, while retaining the other three RTX functions, booted from the hard disk and displayed Windows on the RTX. This is the current working fallback; no disk conversion was needed.
 - `vfio-pci.disable_vga=1` must remain absent when using `x-vga=on`, because it prevents QEMU from requesting the VGA region. The host configuration no longer contains that parameter.
+- `@pre-partition-grow` was taken after a clean Windows shutdown. WinRE partition 3 was then removed with DiskPart's explicit protected-partition override, and partition 2 (`C:`) was extended to approximately 499 GiB. The disk remains the raw NBD zvol; no local image was used.
