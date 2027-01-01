@@ -71,3 +71,8 @@ After the command exits successfully, take a post-restore snapshot, boot once wi
 - SeaBIOS with `rombar=0` on `01:00.0`, while retaining the other three RTX functions, booted from the hard disk and displayed Windows on the RTX. This is the current working fallback; no disk conversion was needed.
 - `vfio-pci.disable_vga=1` must remain absent when using `x-vga=on`, because it prevents QEMU from requesting the VGA region. The host configuration no longer contains that parameter.
 - `@pre-partition-grow` was taken after a clean Windows shutdown. WinRE partition 3 was then removed with DiskPart's explicit protected-partition override, and partition 2 (`C:`) was extended to approximately 499 GiB. The disk remains the raw NBD zvol; no local image was used.
+## VM disk caching
+
+- The persistent `win11-iot` domain and `/ds-public/win11-iot/win11-iot-zvol-rtx-norom.xml` use `cache='writeback'` on the raw NBD disk to reduce guest-visible write latency.
+- This is intentionally not `unsafe`: writes may be acknowledged before they are durable on GEN8-NAS, so a host or NAS crash can still lose data. Keep ZFS `sync=always` and use clean shutdowns plus ZFS snapshots for recovery checkpoints.
+- The setting takes effect after a VM restart; defining the XML does not change the running QEMU process.
