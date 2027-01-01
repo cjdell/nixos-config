@@ -4,7 +4,7 @@
 Only qBittorrent torrents linked to a Sonarr/Radarr queue entry are eligible.
 Two failure shapes are recovered:
 
-1. Hard-stalled: ``metaDL``/``stalledDL`` with no peers and no speed.
+1. Hard-stalled: ``metaDL``/``stalledDL`` with no seeds and no speed.
 2. Crawling: ``downloading`` with at most ``CRAWL_SEED_MAX`` seeds and a
    speed below ``CRAWL_SPEED_MAX`` for at least ``--crawl-min-age`` seconds.
    A 1-2 seed release trickling at a few KB/s would otherwise sit in the queue
@@ -142,10 +142,12 @@ def main():
             continue
         state = torrent.get("state")
         if state in ("metaDL", "stalledDL"):
-            # A queue-linked torrent with no peers or download speed is safe to
+            # A queue-linked torrent with no seeds or download speed is safe to
             # retry. Partial downloads are included; metadata-only torrents must
-            # still have zero downloaded bytes. Never touch peers or active transfers.
-            if as_int(torrent.get("num_seeds")) or as_int(torrent.get("num_leechs")):
+            # still have zero downloaded bytes. Never touch active transfers.
+            # Leechers alone do not make a swarm healthy: a torrent with zero
+            # seeds and no speed is stalled even when it has one or more leechers.
+            if as_int(torrent.get("num_seeds")):
                 continue
             if as_int(torrent.get("dlspeed")):
                 continue

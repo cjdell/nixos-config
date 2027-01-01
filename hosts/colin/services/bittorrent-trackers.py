@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Idempotently set qBittorrent's public tracker preferences.
+"""Idempotently set qBittorrent 5.x public tracker preferences.
 
-qBittorrent stores AdditionalTrackers as a multiline value, so this updates the
-configuration without leaving stale tracker lines behind. No credentials are
-read or printed.
+qBittorrent 5.3 reads these settings from ``[BitTorrent]`` and stores
+AdditionalTrackers with escaped newline separators. Remove stale values from
+both that section and the legacy ``[Session]`` section so they cannot override
+the generated configuration. No credentials are read or printed.
 """
 
 import sys
@@ -35,8 +36,7 @@ def main():
     path = sys.argv[1]
     block = [
         "Session\\AddTrackersEnabled=true",
-        "Session\\AdditionalTrackers=" + TRACKERS[0],
-        *TRACKERS[1:],
+        "Session\\AdditionalTrackers=" + "\\n".join(TRACKERS),
         "Session\\AnnounceToAllTrackers=true",
         "Session\\AnnounceToAllTiers=true",
     ]
@@ -67,13 +67,13 @@ def main():
                 continue
         out.append(line)
 
-    session = next(
-        (i for i, line in enumerate(out) if line.strip() == "[Session]"), None
+    bittorrent = next(
+        (i for i, line in enumerate(out) if line.strip() == "[BitTorrent]"), None
     )
-    if session is None:
-        out = ["[Session]", *block, *out]
+    if bittorrent is None:
+        out = ["[BitTorrent]", *block, *out]
     else:
-        out[session + 1 : session + 1] = block
+        out[bittorrent + 1 : bittorrent + 1] = block
     with open(path, "w") as handle:
         handle.write("\n".join(out) + "\n")
 

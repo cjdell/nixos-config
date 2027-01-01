@@ -348,6 +348,45 @@ in
     };
   };
 
+  # Request missing monitored episodes directly instead of relying on the
+  # series-wide search, which can reject valid releases as "wrong season".
+  # Episodes already queued or searched within the last 15 minutes are skipped.
+  systemd.services.media-auto-search = {
+    description = "Periodically request missing Sonarr episodes";
+    after = [
+      "network-online.target"
+      "podman-sonarr.service"
+    ];
+    wants = [
+      "network-online.target"
+      "podman-sonarr.service"
+    ];
+    serviceConfig = {
+      Type = "oneshot";
+      User = "admin";
+      Group = "users";
+      ExecStart = "${pkgs.python3}/bin/python3 ${./media-auto-search.py}";
+      TimeoutStartSec = "300";
+      Restart = "on-failure";
+      RestartSec = "5min";
+      NoNewPrivileges = true;
+      PrivateTmp = true;
+      ProtectSystem = "strict";
+      ProtectHome = true;
+    };
+  };
+
+  systemd.timers.media-auto-search = {
+    description = "Periodic missing-episode searches";
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      Unit = "media-auto-search.service";
+      OnCalendar = "*:0/15";
+      Persistent = true;
+      RandomizedDelaySec = "2min";
+    };
+  };
+
   # First boot and every subsequent activation reconcile accounts, API keys and
   # application settings without a browser-driven setup flow. All secrets remain
   # in sops runtime files; the service prints status only.
@@ -461,8 +500,9 @@ in
 
     # Public UDP trackers improve peer discovery for magnets that arrive without
     # a useful tracker list. Announce to every tracker/tier rather than relying
-    # on DHT alone. The update is idempotent and handles qBittorrent's multiline
-    # AdditionalTrackers value; no credentials are read or printed.
+    # on DHT alone. qBittorrent 5.3 reads these under [BitTorrent] and stores
+    # AdditionalTrackers with escaped newline separators; the update is
+    # idempotent and removes stale legacy values. No credentials are read or printed.
     ${pkgs.python3}/bin/python3 ${./bittorrent-trackers.py} /electronerds/ds-private/bittorrent/config/qBittorrent/qBittorrent.conf
   '';
 
