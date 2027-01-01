@@ -132,6 +132,7 @@ sudo nixos-rebuild switch --flake .
 - grafton-router: `docs/meter-relay.md`, `docs/hass-rs.md`, `docs/thread-border-router.md`, `docs/leighhack-tailscale.md`.
 
 - Other hosts: `docs/hosts.md`, `docs/precision-alvr.md`, `docs/klipper-3d-printer.md`, `docs/pctv-320cx.md`, `docs/pctv-analog-capture.md`.
+- win11-iot: read `docs/win11-iot-recovery.md` before resizing, force-stopping, or restoring its disk; it records the failed overlay restore and the verified recovery sources.
 
 - Documentation index: `docs/README.md`.
 

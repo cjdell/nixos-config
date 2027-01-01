@@ -7,6 +7,7 @@ Per-topic backstory. `AGENTS.md` is the index of the load-bearing docs; this fil
 - hosts.md — per-host backstory (what each runs, deploy notes, gotchas)
 - alderlake-alvr.md — alderlake-thinkpad ALVR status and remaining quality/frame-rate issues
 - win11-iot-alvr.md — win11-iot physical display, disk expansion, and ALVR-over-USB notes
+- win11-iot-recovery.md — win11-iot disk recovery, backup verification, VFIO, and Looking Glass lessons
 - precision-alvr.md — precision-nixos ALVR/NVENC setup and Quest test notes
 - zen3-nixos.md — zen3-nixos AI stack
 - zen3-gotchas.md — zen3-nixos known gotchas
