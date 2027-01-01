@@ -11,6 +11,7 @@
   boot.kernelModules = [ "vfio-pci" ];
   boot.kernelParams = [
     "vfio-pci.ids=10de:1f08,10de:10f9,10de:1ada,10de:1adb"
+    "vfio-pci.disable_idle_d3=1"
     "kvmfr.static_size_mb=64"
   ];
 
