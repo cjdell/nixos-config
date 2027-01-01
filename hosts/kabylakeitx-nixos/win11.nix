@@ -6,11 +6,13 @@
 }:
 
 {
-  # The RTX 2060 and its companion functions are in IOMMU group 1. Claim them
-  # with VFIO at boot so the host NVIDIA driver cannot retain the card.
+  # The RTX 2060 and its companion functions share an IOMMU group with the
+  # PCIe root port. ACS override separates them so only the GPU is passed through.
+  # Claim every function with VFIO at boot so the host NVIDIA driver cannot retain it.
   boot.kernelModules = [ "vfio-pci" ];
   boot.kernelParams = [
     "vfio-pci.ids=10de:1f08,10de:10f9,10de:1ada,10de:1adb"
+    "pcie_acs_override=downstream,multifunction"
     "vfio-pci.disable_idle_d3=1"
     "vfio-pci.disable_vga=1"
     "kvmfr.static_size_mb=64"
