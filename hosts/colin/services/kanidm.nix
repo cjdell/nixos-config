@@ -9,7 +9,9 @@ let
   constants = import ../constants.nix;
   KANIDM_DOMAIN = "kanidm.${constants.BASE_DOMAIN}";
   KANIDM_PORT = 8999;
-  kanidm_pkg = kanidmOldPkgs.kanidm_1_11.withSecretProvisioning;
+  kanidm_pkg = kanidmOldPkgs.kanidm_1_11.withSecretProvisioning.overrideAttrs (old: {
+    patches = (old.patches or [ ]) ++ [ ../utils/kanidm-session-expiry.patch ];
+  });
   kanidmCli = "${kanidm_pkg}/bin/kanidm";
   kanidmOauth2SessionPolicy = pkgs.writeShellScript "kanidm-oauth2-session-policy" ''
     set -euo pipefail

@@ -1,0 +1,5 @@
+--- a/server/lib/src/constants/mod.rs
++++ b/server/lib/src/constants/mod.rs
+@@ -185 +185 @@
+-pub const DEFAULT_AUTH_SESSION_LIMITED_EXPIRY: u32 = 3600;
++pub const DEFAULT_AUTH_SESSION_LIMITED_EXPIRY: u32 = 86400;
