@@ -61,6 +61,7 @@
     })
   ];
   users.users.cjdell.extraGroups = [ "kvm" ];
+  users.users.qemu-libvirtd.extraGroups = [ "kvm" ];
 
   virtualisation.libvirtd = {
     enable = true;
