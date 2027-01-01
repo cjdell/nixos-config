@@ -18,6 +18,38 @@
   # shared-memory path instead of copying every frame through /dev/shm.
   boot.extraModulePackages = [ config.boot.kernelPackages.kvmfr ];
   boot.initrd.kernelModules = [ "kvmfr" ];
+
+  # xhci_hcd can claim the RTX USB function before vfio-pci. Keep every RTX
+  # function under VFIO, including functions that already have a host driver.
+  systemd.services.vfio-rtx-bind = {
+    description = "Bind all RTX 2060 PCI functions to vfio-pci";
+    wantedBy = [ "multi-user.target" ];
+    after = [
+      "systemd-modules-load.service"
+      "systemd-udev-settle.service"
+    ];
+    before = [
+      "greetd.service"
+      "libvirtd.service"
+    ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+    };
+    script = ''
+      for dev in 0000:01:00.0 0000:01:00.1 0000:01:00.2 0000:01:00.3; do
+        driver=$(readlink "/sys/bus/pci/devices/$dev/driver" 2>/dev/null || true)
+        driver=''${driver##*/}
+        if [ "$driver" != "vfio-pci" ]; then
+          if [ -n "$driver" ]; then
+            echo "$dev" > "/sys/bus/pci/drivers/$driver/unbind"
+          fi
+          echo "$dev" > /sys/bus/pci/drivers/vfio-pci/bind
+        fi
+      done
+    '';
+  };
+
   services.udev.packages = [
     (pkgs.writeTextFile {
       name = "kvmfr";
