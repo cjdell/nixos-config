@@ -162,6 +162,7 @@
     pkgs.thunar
     pkgs.waybar
     pkgs.fuzzel
+    pkgs.foot
   ];
 
   # The card is owned by VFIO for win11-iot; the host CDI generator cannot
