@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Recover stalled *Arr torrents without deleting media files.
 
-Only qBittorrent torrents linked to a Sonarr/Radarr queue entry are eligible.
-Two failure shapes are recovered:
+Queue-linked qBittorrent torrents are eligible, along with orphaned torrents in
+Sonarr's dedicated category when the release title unambiguously matches a
+monitored series and missing episodes. Two failure shapes are recovered:
 
 1. Hard-stalled: ``metaDL``/``stalledDL`` with no seeds and no speed.
 2. Crawling: ``downloading`` with at most ``CRAWL_SEED_MAX`` seeds and a
@@ -20,6 +21,7 @@ import datetime as dt
 import http.cookiejar
 import json
 import os
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -68,6 +70,62 @@ def arr_queue(app):
         page += 1
 
 
+def arr_json(app, path):
+    _, raw = arr_request(app, "GET", path)
+    return json.loads(raw)
+
+
+def normalized_title(value):
+    return re.sub(r"[^a-z0-9]", "", (value or "").lower())
+
+
+def sonarr_release_match(torrent, cache):
+    """Match an orphaned release to one monitored series and missing episodes."""
+    if "series" not in cache:
+        cache["series"] = arr_json("sonarr", "/api/v3/series")
+        cache["episodes"] = {}
+
+    name = torrent.get("name") or ""
+    normalized_name = normalized_title(name)
+    matches = []
+    for series in cache["series"]:
+        if not series.get("monitored"):
+            continue
+        title = normalized_title(series.get("title"))
+        if title and title in normalized_name:
+            matches.append(series)
+    if len(matches) != 1:
+        return None
+
+    series = matches[0]
+    match = re.search(
+        r"(?i)(?:^|[^a-z0-9])s(\d{1,2})(?:e(\d{1,2}))?(?:[^0-9]|$)", name
+    )
+    if not match:
+        return None
+    season = int(match.group(1))
+    episode_number = int(match.group(2)) if match.group(2) else None
+
+    if series["id"] not in cache["episodes"]:
+        cache["episodes"][series["id"]] = arr_json(
+            "sonarr", f"/api/v3/episode?seriesId={series['id']}"
+        )
+    episodes = [
+        episode
+        for episode in cache["episodes"][series["id"]]
+        if episode.get("seasonNumber") == season
+        and episode.get("monitored")
+        and not episode.get("hasFile")
+        and (
+            episode_number is None
+            or episode.get("episodeNumber") == episode_number
+        )
+    ]
+    if not episodes:
+        return None
+    return series, episodes
+
+
 def qbit_client(password_file):
     jar = http.cookiejar.CookieJar()
     opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
@@ -111,6 +169,29 @@ def as_int(value):
         return 0
 
 
+def recoverable(torrent, args):
+    """Return whether a torrent is old, stalled, and safe to retry."""
+    state = torrent.get("state")
+    if state in ("metaDL", "stalledDL"):
+        # A few seeds and no speed is still effectively stalled. Never retry a
+        # torrent with real download speed or metadata-only progress already made.
+        if as_int(torrent.get("num_seeds")) > CRAWL_SEED_MAX:
+            return False
+        if as_int(torrent.get("dlspeed")):
+            return False
+        if state == "metaDL" and as_int(torrent.get("downloaded")):
+            return False
+        return as_int(torrent.get("time_active")) >= args.min_age
+    if state == "downloading":
+        return (
+            as_int(torrent.get("num_seeds")) <= CRAWL_SEED_MAX
+            and as_int(torrent.get("dlspeed")) < CRAWL_SPEED_MAX
+            and float(torrent.get("progress") or 0) < 0.95
+            and as_int(torrent.get("time_active")) >= args.crawl_min_age
+        )
+    return False
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--min-age", type=int, default=MIN_AGE_DEFAULT)
@@ -140,36 +221,24 @@ def main():
         records = queue_by_hash.get(download_hash, [])
         if not records:
             continue
-        state = torrent.get("state")
-        if state in ("metaDL", "stalledDL"):
-            # A queue-linked torrent with no seeds or download speed is safe to
-            # retry. Partial downloads are included; metadata-only torrents must
-            # still have zero downloaded bytes. Never touch active transfers.
-            # Leechers alone do not make a swarm healthy: a torrent with zero
-            # seeds and no speed is stalled even when it has one or more leechers.
-            if as_int(torrent.get("num_seeds")):
-                continue
-            if as_int(torrent.get("dlspeed")):
-                continue
-            if state == "metaDL" and as_int(torrent.get("downloaded")):
-                continue
-            if as_int(torrent.get("time_active")) < args.min_age:
-                continue
-        elif state == "downloading":
-            # Crawling download: too few seeds to make progress in reasonable
-            # time. Anything with real peer counts, real speed, or almost
-            # finished is left alone.
-            if as_int(torrent.get("num_seeds")) > CRAWL_SEED_MAX:
-                continue
-            if as_int(torrent.get("dlspeed")) >= CRAWL_SPEED_MAX:
-                continue
-            if float(torrent.get("progress") or 0) >= 0.95:
-                continue
-            if as_int(torrent.get("time_active")) < args.crawl_min_age:
-                continue
-        else:
+        if not recoverable(torrent, args):
             continue
         candidates.append((torrent, records))
+
+    # Also recover stalled torrents that are no longer linked to a queue entry.
+    # This is limited to Sonarr's dedicated category and requires an unambiguous
+    # series title plus missing episodes, so unrelated user torrents are ignored.
+    orphan_candidates = []
+    series_cache = {}
+    for torrent in torrents:
+        download_hash = torrent["hash"].lower()
+        if download_hash in queue_by_hash or torrent.get("category") != "tv-sonarr":
+            continue
+        if not recoverable(torrent, args):
+            continue
+        match = sonarr_release_match(torrent, series_cache)
+        if match is not None:
+            orphan_candidates.append((torrent, match))
 
     # Clean queue-only leftovers after an earlier partial recovery. Require old
     # metadata-only queue entries so a container restart cannot cause a false positive.
@@ -189,9 +258,10 @@ def main():
     print(
         f"media-download-recovery: checked_torrents={len(torrents)} "
         f"queue_entries={sum(len(records) for records in queue_by_hash.values())} "
-        f"candidates={len(candidates)}"
+        f"candidates={len(candidates) + len(orphan_candidates)} "
+        f"orphaned={len(orphan_candidates)}"
     )
-    if not candidates:
+    if not candidates and not orphan_candidates:
         return
 
     for torrent, records in candidates:
@@ -221,8 +291,8 @@ def main():
                 if error.code != 404:
                     raise
                 print(f"media-download-recovery: {app} queue entry {record['id']} already gone")
-            if app == "sonarr" and record.get("seriesId") is not None:
-                search_ids.add((app, "SeriesSearch", record["seriesId"]))
+            if app == "sonarr" and record.get("episodeId") is not None:
+                search_ids.add((app, "EpisodeSearch", record["episodeId"]))
             if app == "radarr" and record.get("movieId") is not None:
                 search_ids.add((app, "MovieSearch", record["movieId"]))
 
@@ -231,9 +301,44 @@ def main():
             qbit_request(opener, "POST", "/api/v2/torrents/delete", data)
 
         for app, command, item_id in sorted(search_ids):
-            body = {"name": command, "seriesId" if app == "sonarr" else "movieId": item_id}
+            if command == "EpisodeSearch":
+                body = {"name": command, "episodeIds": [item_id]}
+            else:
+                body = {"name": command, "seriesId" if app == "sonarr" else "movieId": item_id}
             arr_request(app, "POST", "/api/v3/command", body)
             print(f"media-download-recovery: triggered {command} for {app} item {item_id}")
+
+    for torrent, (series, episodes) in orphan_candidates:
+        title = torrent.get("name") or torrent["hash"]
+        episode_ids = [episode["id"] for episode in episodes]
+        print(
+            f"media-download-recovery: orphaned candidate {title} "
+            f"series={series['id']} episodes={episode_ids} dry_run={args.dry_run}"
+        )
+        if args.dry_run:
+            continue
+
+        # Orphaned releases have no queue entry to blocklist through Sonarr's
+        # read-only blocklist API. Remove only the qBittorrent entry and preserve
+        # all media files so a healthier release can be grabbed instead.
+        data = urllib.parse.urlencode(
+            {"hashes": torrent["hash"].lower(), "deleteFiles": "false"}
+        ).encode()
+        qbit_request(opener, "POST", "/api/v2/torrents/delete", data)
+        arr_request(
+            "sonarr",
+            "POST",
+            "/api/v3/command",
+            {
+                "name": "EpisodeSearch",
+                "seriesId": series["id"],
+                "episodeIds": episode_ids,
+            },
+        )
+        print(
+            f"media-download-recovery: removed orphaned torrent and triggered EpisodeSearch "
+            f"for series {series['id']} episodes {episode_ids}"
+        )
 
 
 if __name__ == "__main__":

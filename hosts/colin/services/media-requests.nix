@@ -303,9 +303,10 @@ in
     '';
   };
 
-  # Retry only stalled, peer-less torrents linked to a *Arr queue
-  # entry. The password is passed as a systemd credential; it is not written to
-  # the Nix store or printed in logs. This is a lightweight network API job, so
+  # Retry stalled torrents linked to a *Arr queue entry, plus orphaned Sonarr
+  # torrents with an unambiguous series match. Files are always preserved. The
+  # password is passed as a systemd credential; it is not written to the Nix
+  # store or printed in logs. This is a lightweight network API job, so
   # it can run during quiet hours without spinning up disks or using CPU heavily.
   systemd.services.media-download-recovery = {
     description = "Retry stalled Sonarr/Radarr metadata downloads";
