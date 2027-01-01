@@ -10,6 +10,24 @@ let
   KANIDM_DOMAIN = "kanidm.${constants.BASE_DOMAIN}";
   KANIDM_PORT = 8999;
   kanidm_pkg = kanidmOldPkgs.kanidm_1_11.withSecretProvisioning;
+  kanidmCli = "${kanidm_pkg}/bin/kanidm";
+  kanidmOauth2SessionPolicy = pkgs.writeShellScript "kanidm-oauth2-session-policy" ''
+    set -euo pipefail
+
+    mkdir -p /tmp/opencode
+    workdir="$(mktemp -d /tmp/opencode/kanidm-oauth2-session-policy.XXXXXX)"
+    trap 'rm -rf "$workdir"' EXIT
+    export HOME="$workdir"
+    export KANIDM_URL="https://kanidm.${constants.BASE_DOMAIN}"
+    export KANIDM_NAME="idm_admin"
+    export KANIDM_ACCEPT_INVALID_CERTS="true"
+    export KANIDM_PASSWORD="$(< ${config.sops.secrets.kanidm_idm_admin_password.path})"
+
+    ${kanidmCli} login >/dev/null
+    for client in immich home-assistant polyfin jellyfin nginx-sso; do
+      ${kanidmCli} system oauth2 set-refresh-token-expiry "$client" 86400 >/dev/null
+    done
+  '';
 in
 {
   # The Kanidm service needs to read the ACME private key through nginx's
@@ -159,6 +177,19 @@ in
         schedule = "00 00 * * 1";
         versions = 7;
       };
+    };
+  };
+
+  # kanidm-provision does not manage OAuth2 refresh-token lifetimes. Kanidm's
+  # default is 16 hours, shorter than the 24-hour web-app session policy.
+  systemd.services.kanidm-oauth2-session-policy = {
+    description = "Set 24-hour OAuth2 refresh-token lifetimes for Colin web apps";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "kanidm.service" ];
+    requires = [ "kanidm.service" ];
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = kanidmOauth2SessionPolicy;
     };
   };
 
