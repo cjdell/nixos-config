@@ -49,8 +49,49 @@
   };
   home-manager.users.cjdell.wayland.windowManager.labwc = {
     enable = true;
-    autostart = [ "${pkgs.looking-glass-client}/bin/looking-glass-client" ];
+    xwayland.enable = false;
+    autostart = [
+      "${pkgs.waybar}/bin/waybar &"
+      "${pkgs.looking-glass-client}/bin/looking-glass-client &"
+    ];
+    rc = {
+      keyboard = {
+        default = true;
+        keybind = [
+          {
+            "@key" = "W-Space";
+            action = {
+              "@name" = "Execute";
+              "@command" = "${pkgs.fuzzel}/bin/fuzzel";
+            };
+          }
+          {
+            "@key" = "W-c";
+            action = {
+              "@name" = "Execute";
+              "@command" = "${pkgs.chromium}/bin/chromium";
+            };
+          }
+          {
+            "@key" = "W-f";
+            action = {
+              "@name" = "Execute";
+              "@command" = "${pkgs.thunar}/bin/thunar";
+            };
+          }
+          {
+            "@key" = "W-v";
+            action = {
+              "@name" = "Execute";
+              "@command" = "${pkgs.virt-manager}/bin/virt-manager";
+            };
+          }
+        ];
+      };
+    };
   };
+
+  programs.waybar.enable = true;
 
   virtualisation.libvirtd = {
     enable = true;
@@ -73,6 +114,10 @@
   environment.systemPackages = [
     pkgs.virt-viewer
     pkgs.looking-glass-client
+    pkgs.chromium
+    pkgs.thunar
+    pkgs.waybar
+    pkgs.fuzzel
   ];
 
   # The card is owned by VFIO for win11-iot; the host CDI generator cannot
