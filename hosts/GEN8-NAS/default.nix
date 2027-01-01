@@ -18,6 +18,7 @@
   ./samba.nix
   ./scrutiny.nix
   ./tailscale.nix
+  ./win11-zvol.nix
 
   ({ pkgs, ... }: {
     environment.systemPackages = with pkgs; [
