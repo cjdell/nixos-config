@@ -63,3 +63,10 @@ After the command exits successfully, take a post-restore snapshot, boot once wi
 - Windows boots and acquires its LAN address; SSH and the NVIDIA driver are verified.
 - The Looking Glass host service is running, the client receives a display, input works, and Alt+Tab switches between labwc and Windows.
 - The minimal Wayland desktop remains labwc/Waybar/Fuzzel/Chromium/Thunar, with no Plasma, SDDM, or Xorg session.
+
+## RTX boot-stall diagnosis
+
+- A SeaBIOS debug boot stopped at `Running option rom at c000:0003` immediately after `PCI: Using 00:08.0 for primary VGA`; this is RTX option-ROM initialization, not a Windows disk failure.
+- q35/OVMF reached the UEFI shell on the RTX, proving that this firmware path can initialize the passed-through GPU. The recovered disk is MBR/NTFS with no EFI system partition, so OVMF cannot boot it directly.
+- SeaBIOS with `rombar=0` on `01:00.0`, while retaining the other three RTX functions, booted from the hard disk and displayed Windows on the RTX. This is the current working fallback; no disk conversion was needed.
+- `vfio-pci.disable_vga=1` must remain absent when using `x-vga=on`, because it prevents QEMU from requesting the VGA region. The host configuration no longer contains that parameter.
