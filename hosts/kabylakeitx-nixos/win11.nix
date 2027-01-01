@@ -84,7 +84,6 @@
     enable = true;
     xwayland.enable = false;
     autostart = [
-      "${pkgs.waybar}/bin/waybar &"
       "${pkgs.looking-glass-client}/bin/looking-glass-client &"
     ];
     rc = {
