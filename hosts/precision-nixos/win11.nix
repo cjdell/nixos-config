@@ -10,6 +10,7 @@
   # VFIO at boot; the host NVIDIA driver must not retain it once this is active.
   boot.kernelModules = [ "vfio-pci" ];
   boot.kernelParams = [
+    "intel_iommu=on"
     "vfio-pci.ids=10de:13b6"
     "vfio-pci.disable_idle_d3=1"
     "kvmfr.static_size_mb=64"
