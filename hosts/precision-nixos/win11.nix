@@ -73,7 +73,7 @@
           "/dev/null", "/dev/full", "/dev/zero",
           "/dev/random", "/dev/urandom",
           "/dev/ptmx", "/dev/kvm", "/dev/kqemu",
-          "/dev/rtc", "/dev/hpet", "/dev/vfio/vfio", "/dev/vfio/*",
+          "/dev/rtc", "/dev/hpet", "/dev/vfio/vfio", "/dev/vfio/2", "/dev/vfio/*",
           "/dev/kvmfr0"
         ]
       '';
