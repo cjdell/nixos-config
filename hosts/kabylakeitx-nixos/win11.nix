@@ -92,6 +92,18 @@
         default = true;
         keybind = [
           {
+            "@key" = "A-Tab";
+            action = {
+              "@name" = "None";
+            };
+          }
+          {
+            "@key" = "A-S-Tab";
+            action = {
+              "@name" = "None";
+            };
+          }
+          {
             "@key" = "W-Space";
             action = {
               "@name" = "Execute";
