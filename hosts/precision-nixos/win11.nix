@@ -19,6 +19,36 @@
   boot.extraModulePackages = [ config.boot.kernelPackages.kvmfr ];
   boot.initrd.kernelModules = [ "kvmfr" ];
 
+  # Ensure the single Quadro function is owned by VFIO even if the NVIDIA
+  # driver or another PCI driver claims it during boot.
+  systemd.services.vfio-quadro-bind = {
+    description = "Bind the Precision Quadro M1200 to vfio-pci";
+    wantedBy = [ "multi-user.target" ];
+    after = [
+      "systemd-modules-load.service"
+      "systemd-udev-settle.service"
+    ];
+    before = [
+      "libvirtd.service"
+      "sddm.service"
+    ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+    };
+    script = ''
+      dev=0000:01:00.0
+      driver=$(readlink "/sys/bus/pci/devices/$dev/driver" 2>/dev/null || true)
+      driver=''${driver##*/}
+      if [ "$driver" != "vfio-pci" ]; then
+        if [ -n "$driver" ]; then
+          echo "$dev" > "/sys/bus/pci/drivers/$driver/unbind"
+        fi
+        echo "$dev" > /sys/bus/pci/drivers/vfio-pci/bind
+      fi
+    '';
+  };
+
   services.udev.packages = [
     (pkgs.writeTextFile {
       name = "kvmfr";
