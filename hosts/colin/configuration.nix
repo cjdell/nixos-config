@@ -37,12 +37,6 @@ in
     extraGroups = [ "wheel" ];
   };
 
-  users.users.jack = {
-    isNormalUser = true;
-    createHome = true;
-    hashedPassword = "$6$iVZB3J1xmxfojeRS$EmWSgOQ7VuU6pQaUfkSwcov9NJcJUu5QDhglIGar5QIU/g6kQ9Pgamo/WpdWtjfBvh8YmJZ6NLbgD6ck.IHWy.";
-  };
-
   # cjdell's account (uid 1000, wheel, the ssh keys) comes from users/cjdell.
 
   # The fleet CLI set is sharedPackages (common/system.nix). What is left here
