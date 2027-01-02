@@ -81,11 +81,12 @@ in
         # the provisioner reconciles its membership explicitly.
         overwriteMembers = false;
       };
-      # Retain the existing group for compatibility with the current database;
-      # app authorization now uses idm_all_persons rather than this group.
+      # Polyfin creates accounts for members of this group. Keep the built-in
+      # admin and grant regular user access to Jack; administrator role claims
+      # remain separate in the admins group.
       groups.polyfin_users = {
         present = true;
-        members = [ "admin" ];
+        members = [ "admin" "jack" ];
         overwriteMembers = true;
       };
       extraJsonFile = pkgs.writeText "kanidm-extra.json" "{}";

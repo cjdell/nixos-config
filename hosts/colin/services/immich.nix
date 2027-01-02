@@ -53,7 +53,7 @@ in
       server.externalDomain = "https://photos.${constants.BASE_DOMAIN}";
       oauth = {
         autoLaunch = oidcCutover;
-        autoRegister = false;
+        autoRegister = true;
         buttonText = "Login with Kanidm";
         clientId = "immich";
         clientSecret._secret = config.sops.secrets.immich_oidc_client_secret.path;
@@ -115,7 +115,7 @@ in
 
   # Native Immich OIDC replaces nginx-sso on this vhost in both stages. The
   # link stage's password login is only a fallback until the runbook's fresh
-  # OIDC verification succeeds; autoRegister remains false throughout.
+  # OIDC verification succeeds; autoRegister permits new regular users.
   services.nginx.virtualHosts."photos.${constants.BASE_DOMAIN}" = {
     useACMEHost = constants.BASE_DOMAIN;
     forceSSL = true;

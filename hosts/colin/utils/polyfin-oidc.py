@@ -175,10 +175,9 @@ def main():
             "providerClientId": "polyfin",
             "providerAllowHttp": False,
             "providerUserClaim": "preferred_username",
-            # The dedicated polyfin_users group contains only Kanidm's
-            # built-in admin. Provider-only accounts are created automatically
-            # for members of that group; no per-user Polyfin provisioning is
-            # needed.
+            # Provider-only accounts are created automatically for members of
+            # the dedicated polyfin_users group; no per-user Polyfin
+            # provisioning is needed.
             "providerCreateAccounts": True,
             "providerAdminClaim": "groups",
             "providerAdminValue": ADMIN_GROUP,
@@ -246,7 +245,7 @@ def main():
 
         print(
             "Polyfin native OIDC settings verified with automatic account "
-            "creation enabled for the admin-only polyfin_users group."
+            "creation enabled for the configured polyfin_users group."
         )
     except Refused as error:
         print("polyfin-oidc: " + str(error), file=sys.stderr)

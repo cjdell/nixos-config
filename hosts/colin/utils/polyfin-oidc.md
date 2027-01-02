@@ -19,7 +19,7 @@ This is a first-run runbook. The Nix module in `hosts/colin/services/polyfin.nix
 | Other server name | `polyfin.electronerds.com` |
 | Known proxies | preserve existing entries and add `127.0.0.1` and `10.88.0.1` |
 
-Colin's Kanidm client is scoped to `polyfin_users`, whose exhaustive membership is the built-in `admin` service account. The separate `admins` group remains the administrator-role claim and is not an authorization scope for this client. Automatic account creation therefore cannot admit another Kanidm identity. The helper does **not** change a user's `providerOnly` flag: provider-only mode must follow a successful link, not precede it.
+Colin's Kanidm client includes the standard person scopes, and `polyfin_users` controls which identities may create Polyfin accounts. Its membership includes the built-in `admin` service account and Jack. The separate `admins` group remains the administrator-role claim and is not an authorization scope for this client. The helper does **not** change a user's `providerOnly` flag: provider-only mode must follow a successful link, not precede it.
 
 ## 1. Bootstrap the first administrator over loopback
 
@@ -54,7 +54,7 @@ The helper preserves Polyfin's existing `serverName`, `quickConnectEnabled`, `le
 
 Link the first administrator to the existing built-in Kanidm `admin` service account, whose subject is `00000000-0000-0000-0000-000000000000`; do not add `provision.persons.admin` or create a replacement person. The browser flow is **My account → Identity provider → Link with Kanidm**, or the equivalent loopback admin API flow during bootstrap. Confirm that the callback returns to Polyfin and that the account is linked.
 
-Only after that link, enable **Identity provider only** for the first administrator. This is the point at which password sign-in becomes refused; do not claim this flag was set before linking. Test a fresh Kanidm login, not an existing Polyfin cookie. Verify the native admin and web-player flows, the `preferred_username` and standard `groups` claims, and that a password attempt is refused after provider-only mode. With `polyfin_users` limited to `admin`, a fresh provider login reuses the sole account rather than creating another one; automatic creation is for a deliberately expanded group, not a second manual Polyfin provisioning step.
+Only after that link, enable **Identity provider only** for the first administrator. This is the point at which password sign-in becomes refused; do not claim this flag was set before linking. Test a fresh Kanidm login, not an existing Polyfin cookie. Verify the native admin and web-player flows, the `preferred_username` and standard `groups` claims, and that a password attempt is refused after provider-only mode. With `polyfin_users` limited to its declared members, a fresh provider login reuses an existing linked account or creates a regular account for a member such as Jack; automatic creation is for a deliberately expanded group, not a second manual Polyfin provisioning step.
 
 ## Routing and network invariants
 
