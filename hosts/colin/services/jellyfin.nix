@@ -12,7 +12,8 @@ let
   RENDER_GID = constants.RENDER_GID;
   JELLYFIN_DOMAIN = "tv.${constants.BASE_DOMAIN}";
   KANIDM_DOMAIN = "kanidm.${constants.BASE_DOMAIN}";
-  SSO_GROUP_SPN = "admins@${KANIDM_DOMAIN}";
+  SSO_ADMIN_GROUP_SPN = "admins@${KANIDM_DOMAIN}";
+  SSO_USER_GROUP_SPN = "idm_all_persons@${KANIDM_DOMAIN}";
 
   # MaxRink SSO-Auth 6.4.0.0 targets Jellyfin 12.4 and is the release whose
   # artifact was validated in the isolated lab. Keep the downloaded artifact
@@ -50,8 +51,8 @@ let
   # absent: utils/jellyfin-sso-reconcile.py retains them when reconciling an
   # existing file. The secret is supplied by a mounted file, never XML content.
   # Kanidm 1.11 uses the standard groups claim here; do not add custom
-  # claimMaps. The admins-only client scope map and both role lists use the
-  # admins group's SPN.
+  # claimMaps. Every person can use Jellyfin through idm_all_persons; only the
+  # admins group receives administrator permissions.
   ssoXml = pkgs.writeText "jellyfin-sso.xml" ''
     <?xml version="1.0" encoding="utf-8"?>
     <PluginConfiguration xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
@@ -75,10 +76,10 @@ let
               <ApplyContentDownloadPermissionOnEveryLogin>false</ApplyContentDownloadPermissionOnEveryLogin>
               <EnableAllFolders>true</EnableAllFolders>
               <EnabledFolders />
-              <AdminRoles><string>${SSO_GROUP_SPN}</string></AdminRoles>
+              <AdminRoles><string>${SSO_ADMIN_GROUP_SPN}</string></AdminRoles>
               <PreserveAdminPermissions>false</PreserveAdminPermissions>
               <DisableUsernameAccountAdoption>false</DisableUsernameAccountAdoption>
-              <Roles><string>${SSO_GROUP_SPN}</string></Roles>
+              <Roles><string>${SSO_USER_GROUP_SPN}</string></Roles>
               <EnableFolderRoles>false</EnableFolderRoles>
               <EnableLiveTvRoles>false</EnableLiveTvRoles>
               <EnableLiveTv>false</EnableLiveTv>
