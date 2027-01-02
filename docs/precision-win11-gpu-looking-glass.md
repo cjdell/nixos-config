@@ -45,8 +45,8 @@ A clean Windows reboot verified that `Looking Glass (host)` starts automatically
 
 ## Current state and artifacts
 
-At the final verification the clone was running. A later check shows `virsh domstate win11-iot-precision` as `shut off`; the host GPU remains `D0`. Start the domain with `virsh start win11-iot-precision` when ready.
+The VM is running from the local sparse raw image `/var/lib/libvirt/images/win11-iot-precision.raw` (250 GiB virtual, approximately 61 GiB allocated). The libvirt disk is `type='file'`; the NBD zvol is no longer used by QEMU. Windows C: is 249 GiB, the Quadro reports `nvidia-smi` `Quadro M1200, 4096 MiB, 582.78`, and Looking Glass again delivered 1920x1080 frames. The resized clone zvol and snapshot `sas-24tb/win11-iot-precision@pre-local-250g` remain on GEN8-NAS as backups.
 
-Relevant artifacts: `.agent-logs/precision-win11.md`; `hosts/precision-nixos/win11.nix`; `/tmp/opencode/host-acpi-full-rom.bin`; `/var/lib/libvirt/roms/Precision.QuadroM1200.4096.BB0012.rom`; `/tmp/opencode/win11-iot-precision-host-rom.xml`; `/tmp/opencode/win11-iot-precision-pre-host-rom.xml`; `/tmp/opencode/acpi_rom_module/`.
+Relevant artifacts: `.agent-logs/precision-win11.md`; `hosts/precision-nixos/win11.nix`; `hosts/GEN8-NAS/win11-zvol.nix`; `/tmp/opencode/host-acpi-full-rom.bin`; `/var/lib/libvirt/roms/Precision.QuadroM1200.4096.BB0012.rom`; `/tmp/opencode/win11-iot-precision-local.xml`; `/tmp/opencode/win11-iot-precision-nbd-backup.xml`; `/var/lib/libvirt/images/win11-iot-precision.raw`; `/tmp/opencode/acpi_rom_module/`.
 
 The Linux client icon was also created at `/home/cjdell/.local/share/icons/hicolor/256x256/apps/looking-glass.png`, using the official `lg-logo.png` artwork composited over a dark background. The launcher is `/home/cjdell/.local/share/applications/looking-glass-client.desktop`.
