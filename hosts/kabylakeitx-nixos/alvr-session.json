@@ -2066,7 +2066,7 @@
     },
     "extra": {
       "steamvr_launcher": {
-        "open_close_steamvr_with_dashboard": true
+        "open_close_steamvr_with_dashboard": false
       },
       "capture": {
         "startup_video_recording": false,
