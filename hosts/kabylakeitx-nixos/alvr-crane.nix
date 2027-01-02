@@ -93,6 +93,7 @@ craneLib.buildPackage (
     patches = (pkgs.alvr.patches or [ ]) ++ [
       ./alvr-adb-path.patch
       ./alvr-adb-resumed.patch
+      ./alvr-dashboard-relaunch.patch
       ./alvr-cargo-target-dir.patch
       ./alvr-drm-shim-path.patch
       ./alvr-headless-nvidia.patch

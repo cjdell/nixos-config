@@ -1,0 +1,17 @@
+--- a/alvr/dashboard/src/steamvr_launcher/mod.rs
++++ b/alvr/dashboard/src/steamvr_launcher/mod.rs
+@@ -175,6 +175,14 @@ impl Launcher {
+         }
+ 
+         maybe_kill_steamvr();
++
++        // Process termination is asynchronous. Wait for the old vrserver to
++        // exit before launch_steamvr() checks whether SteamVR is running;
++        // otherwise a driver reload can skip the relaunch entirely.
++        let start_time = Instant::now();
++        while start_time.elapsed() < SHUTDOWN_TIMEOUT && is_steamvr_running() {
++            thread::sleep(Duration::from_millis(500));
++        }
+     }
+ 
+     pub fn restart_steamvr(&self) {
