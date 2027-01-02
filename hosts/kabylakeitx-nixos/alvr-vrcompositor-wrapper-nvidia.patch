@@ -1,0 +1,37 @@
+--- a/alvr/vrcompositor_wrapper/src/main.rs
++++ b/alvr/vrcompositor_wrapper/src/main.rs
+@@ -10,6 +10,22 @@ fn main() {
+         Err(err) => panic!("Failed to read vrcompositor symlink: {err}"),
+     };
+     std::env::set_var("VK_LAYER_PATH", layer_path);
++    // SteamVR must use the Quadro, not the Intel iGPU. These are scoped to the
++    // compositor wrapper rather than changing the desktop's GPU policy.
++    std::env::set_var(
++        "VK_ICD_FILENAMES",
++        "/run/opengl-driver/share/vulkan/icd.d/nvidia_icd.json",
++    );
++    std::env::set_var(
++        "VK_DRIVER_FILES",
++        "/run/opengl-driver/share/vulkan/icd.d/nvidia_icd.json",
++    );
++    std::env::set_var("__GLX_VENDOR_LIBRARY_NAME", "nvidia");
++    std::env::set_var("__NV_PRIME_RENDER_OFFLOAD", "1");
++    // The ALVR layer and Mesa's device-selection layer do not compose correctly
++    // with the current Vulkan loader/NVIDIA driver. ALVR already selects the
++    // physical device, so keep Mesa's layer out of the chain.
++    std::env::set_var("NODEVICE_SELECT", "1");
+     // Vulkan < 1.3.234
+     std::env::set_var("VK_INSTANCE_LAYERS", "VK_LAYER_ALVR_capture");
+     std::env::set_var("DISABLE_VK_LAYER_VALVE_steam_fossilize_1", "1");
+@@ -19,7 +31,7 @@ fn main() {
+     // Vulkan >= 1.3.234
+     std::env::set_var(
+         "VK_LOADER_LAYERS_ENABLE",
+-        "VK_LAYER_ALVR_capture,VK_LAYER_MESA_device_select",
++        "VK_LAYER_ALVR_capture",
+     );
+     std::env::set_var(
+         "VK_LOADER_LAYERS_DISABLE",
+         "VK_LAYER_MESA_device_select,VK_LAYER_VALVE_steam_fossilize_32,VK_LAYER_VALVE_steam_fossilize_64,VK_LAYER_VALVE_steam_overlay_32,VK_LAYER_VALVE_steam_overlay_64",
+     );
+     if std::env::var("WAYLAND_DISPLAY").is_ok() {

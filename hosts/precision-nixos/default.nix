@@ -13,4 +13,5 @@
   ./hardware-configuration.nix
   ../../common/nvidia-580-latest.nix
   ./alvr.nix
+  ./win11.nix
 ]

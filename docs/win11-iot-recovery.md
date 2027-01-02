@@ -52,6 +52,7 @@ After the command exits successfully, take a post-restore snapshot, boot once wi
 
 - `/ds-public/win11-iot/win11-iot.qcow2` — NAS recovery backup.
 - `/ds-public/win11-iot/win11-iot-zvol-rtx.xml` — saved RTX-enabled raw-NBD domain XML.
+- `/ds-public/win11-iot/win11-iot-zvol-rtx-quest-usb-audio.xml` — current domain with Quest-only USB passthrough and PipeWire-backed `ich9` audio.
 - `/ds-public/win11-iot/looking-glass-b7-host.exe` — stable B7 Windows host installer.
 - `/ds-public/win11-iot/README.md` — VM accounts, connection notes, and recovery instructions; do not copy credentials into agent documentation.
 - `/tmp/opencode/win11-iot-nas-backup.qcow2` — local sparse copy used for the restore; temporary storage, not a permanent backup.
@@ -59,7 +60,21 @@ After the command exits successfully, take a post-restore snapshot, boot once wi
 ## Verification checklist
 
 - `virsh domblklist win11-iot` shows the raw NBD `win11-iot` export.
-- The inactive domain contains four RTX `hostdev` entries, KVMFR, SPICE, and virtio input, with no USB hostdev entries.
+- The inactive domain contains four RTX `hostdev` entries, KVMFR, SPICE, and virtio input, with no HID USB hostdev entries. A Quest-only USB `hostdev` is required for ALVR wired mode.
 - Windows boots and acquires its LAN address; SSH and the NVIDIA driver are verified.
 - The Looking Glass host service is running, the client receives a display, input works, and Alt+Tab switches between labwc and Windows.
 - The minimal Wayland desktop remains labwc/Waybar/Fuzzel/Chromium/Thunar, with no Plasma, SDDM, or Xorg session.
+
+## RTX boot-stall diagnosis
+
+- A SeaBIOS debug boot stopped at `Running option rom at c000:0003` immediately after `PCI: Using 00:08.0 for primary VGA`; this is RTX option-ROM initialization, not a Windows disk failure.
+- q35/OVMF reached the UEFI shell on the RTX, proving that this firmware path can initialize the passed-through GPU. The recovered disk is MBR/NTFS with no EFI system partition, so OVMF cannot boot it directly.
+- SeaBIOS with `rombar=0` on `01:00.0`, while retaining the other three RTX functions, booted from the hard disk and displayed Windows on the RTX. This is the current working fallback; no disk conversion was needed.
+- `vfio-pci.disable_vga=1` must remain absent when using `x-vga=on`, because it prevents QEMU from requesting the VGA region. The host configuration no longer contains that parameter.
+- `@pre-partition-grow` was taken after a clean Windows shutdown. WinRE partition 3 was then removed with DiskPart's explicit protected-partition override, and partition 2 (`C:`) was extended to approximately 499 GiB. The disk remains the raw NBD zvol; no local image was used.
+
+## VM disk caching
+
+- The persistent `win11-iot` domain and `/ds-public/win11-iot/win11-iot-zvol-rtx-norom.xml` use `cache='writeback'` on the raw NBD disk to reduce guest-visible write latency.
+- This is intentionally not `unsafe`: writes may be acknowledged before they are durable on GEN8-NAS, so a host or NAS crash can still lose data. Keep ZFS `sync=always` and use clean shutdowns plus ZFS snapshots for recovery checkpoints.
+- The setting takes effect after a VM restart; defining the XML does not change the running QEMU process.

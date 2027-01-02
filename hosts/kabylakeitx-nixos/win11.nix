@@ -11,6 +11,7 @@
   boot.kernelModules = [ "vfio-pci" ];
   boot.kernelParams = [
     "vfio-pci.ids=10de:1f08,10de:10f9,10de:1ada,10de:1adb"
+    "vfio-pci.disable_idle_d3=1"
     "kvmfr.static_size_mb=64"
   ];
 
@@ -83,13 +84,24 @@
     enable = true;
     xwayland.enable = false;
     autostart = [
-      "${pkgs.waybar}/bin/waybar &"
       "${pkgs.looking-glass-client}/bin/looking-glass-client &"
     ];
     rc = {
       keyboard = {
         default = true;
         keybind = [
+          {
+            "@key" = "A-Tab";
+            action = {
+              "@name" = "None";
+            };
+          }
+          {
+            "@key" = "A-S-Tab";
+            action = {
+              "@name" = "None";
+            };
+          }
           {
             "@key" = "W-Space";
             action = {
@@ -150,6 +162,7 @@
     pkgs.thunar
     pkgs.waybar
     pkgs.fuzzel
+    pkgs.foot
   ];
 
   # The card is owned by VFIO for win11-iot; the host CDI generator cannot

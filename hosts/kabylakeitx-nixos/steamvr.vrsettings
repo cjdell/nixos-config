@@ -1,0 +1,10 @@
+{
+  "driver_alvr_server": {
+    "blocked_by_safe_mode": false
+  },
+  "steamvr": {
+    "disableAsync": true,
+    "overlayMipbias": 0,
+    "overlayRenderQuality_2": 3
+  }
+}

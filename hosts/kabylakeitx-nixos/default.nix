@@ -1,15 +1,13 @@
-# kabylakeitx-nixos — Kaby Lake ITX headless node (i7-7700 4c/8t, 32 GiB,
-# RTX 2060 6 GB Turing), 192.168.49.55. Converted 2026-11-03 from the legacy
-# inline module list in flake.nix + machines/kabylakeitx. Converted again
-# 2026-12-16 to HEADLESS: common/desktop.nix (SDDM + Plasma 6 + PipeWire +
-# Bluetooth + NetworkManager) and the two Sunshine modules are dropped, so
-# the box boots to multi-user.target and the whole 6 GiB card belongs to the
-# ./llm.nix lease (gpu-mode llm|dory|fah, ./gpu-mode.nix). Sunshine went with it:
-# its unit is a *user session* service that captures a logged-in graphical
-# display — with no display manager there is nothing to stream.
-# Networking was already systemd-networkd (./networking.nix builds the br0
-# bridge the router's .55 lease is pinned to), so losing desktop.nix's
-# NetworkManager changes nothing.
+# kabylakeitx-nixos — Kaby Lake ITX node (i7-7700 4c/8t, 32 GiB, RTX 2060
+# 6 GB Turing), 192.168.49.55. Converted 2026-11-03 from the legacy inline
+# module list in flake.nix + machines/kabylakeitx.
+#
+# 2027-01-02: native Linux SteamVR/ALVR replaces the headless Looking Glass
+# session for now. Plasma and the NVIDIA driver provide the desktop and NVENC;
+# ./alvr.nix ports the working Precision integration. ./win11.nix remains in
+# the tree but is not imported, so VFIO does not reclaim the RTX 2060. The LLM
+# and folding leases remain available through ./gpu-mode.nix; no model loads at
+# boot.
 #
 # mkHost (flake.nix) already supplies common/system.nix, users/cjdell,
 # home-manager + homeManagerPrefs and commonModules, and sets
@@ -29,13 +27,15 @@
 { sops-nix, ... }:
 
 [
+  ../../common/desktop.nix
+  ../../common/nvidia-580-latest.nix
+  ./alvr.nix
   ./cpu-cap.nix
   ./dory2.nix
   ./folding.nix
   ./hardware-configuration.nix
   ./llm.nix
   ./networking.nix
-  ./win11.nix
 
   # sops: the shared fleet key at /var/lib/sops-nix/key.txt decrypts
   # secrets/fah.yaml (the FAH account token, ./folding.nix). Installed on
