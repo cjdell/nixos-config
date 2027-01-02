@@ -1,0 +1,21 @@
+--- a/alvr/filesystem/src/lib.rs
++++ b/alvr/filesystem/src/lib.rs
+@@ -15,17 +15,7 @@
+ }
+ 
+ pub fn target_dir() -> PathBuf {
+-    // use `.parent().unwrap()` instead of `../` to maintain canonicalized form
+-    Path::new(env!("OUT_DIR"))
+-        .parent()
+-        .unwrap()
+-        .parent()
+-        .unwrap()
+-        .parent()
+-        .unwrap()
+-        .parent()
+-        .unwrap()
+-        .to_owned()
++    workspace_dir().join("target").join("x86_64-unknown-linux-gnu")
+ }
+ 
+ pub fn workspace_dir() -> PathBuf {
