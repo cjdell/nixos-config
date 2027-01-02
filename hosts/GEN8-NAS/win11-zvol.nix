@@ -10,7 +10,10 @@
     };
     exports."win11-iot-precision" = {
       path = "/dev/zvol/sas-24tb/win11-iot-precision";
-      allowAddresses = [ "192.168.49.68" ];
+      allowAddresses = [
+        "192.168.49.68"
+        "192.168.49.191"
+      ];
     };
   };
 
