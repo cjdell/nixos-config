@@ -5,8 +5,7 @@
 # are moved into the existing ZFS-backed Videos library; Downloads is persistent
 # storage rather than an expiring streaming cache.
 #
-# qBittorrent owns the single Proton network namespace. Stremio and Polyfin are
-# disabled; their data is retained for recovery.
+# qBittorrent owns the single Proton network namespace.
 {
   config,
   lib,
@@ -43,7 +42,7 @@ let
   SONARR_HOST_PORT = 18989;
   PROWLARR_PORT = 9696;
   PROWLARR_HOST_PORT = 19696;
-  # Keep the WebUI on its existing port; Stremio is no longer in this namespace.
+  # Keep the WebUI on its existing port.
   QBIT_WEBUI_PORT = 8005;
   QBIT_WEBUI_HOST_PORT = 8005;
 
@@ -169,7 +168,7 @@ in
       hostname = "bittorrent";
       image = QBIT_IMAGE;
       autoStart = true;
-      # qBittorrent owns the single Proton namespace after Stremio removal.
+      # qBittorrent owns the single Proton namespace.
       ports = [
         "127.0.0.1:${toString QBIT_WEBUI_HOST_PORT}:${toString QBIT_WEBUI_PORT}"
         "127.0.0.1:6882:6882/tcp"

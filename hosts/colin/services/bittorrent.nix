@@ -23,11 +23,6 @@ in
       hostname = "bittorrent";
       image = "linuxserver/qbittorrent:latest";
       autoStart = true;
-      # Stremio owns the shared VPN network namespace and publishes these
-      # ports; Podman discards port mappings on containers that join another
-      # namespace.
-      dependsOn = [ "stremio" ];
-      extraOptions = [ "--network=container:stremio" ];
       volumes = [
         "/srv/bittorrent/config:/config"
         "/electronerds/ds-private/Downloads:/downloads"
@@ -45,12 +40,10 @@ in
     };
   };
 
-  # Do not start qBittorrent before the shared VPN is reconciled. Restarting
-  # Stremio also restarts qBittorrent so it rejoins the new namespace.
+  # Do not start qBittorrent before the shared VPN is reconciled.
   systemd.services.podman-bittorrent = {
     after = [ "media-vpn.service" ];
     requires = [ "media-vpn.service" ];
-    partOf = [ "podman-stremio.service" ];
     restartTriggers = [
       ../utils/backend-auth-reconcile.py
       config.sops.secrets.qbittorrent_webui_password.path

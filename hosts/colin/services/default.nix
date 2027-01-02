@@ -20,8 +20,6 @@
     ./mosquitto.nix
     ./postgres.nix
     ./samba.nix
-    # ./stremio.nix # retired; data retained for recovery
-    # ./polyfin.nix # retired; data retained for recovery
     ./media-requests.nix
     ./status-dashboard.nix
     ./terminal.nix

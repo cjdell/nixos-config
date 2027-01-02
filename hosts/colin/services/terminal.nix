@@ -29,7 +29,7 @@ let
 
   # Required client paths: Grafton's static IPv4, LAN (IPv4 + its delegated
   # IPv6 /64), tailnet (IPv4 + IPv6), and the Yggdrasil overlay. This is
-  # deliberately broader than stremio.nix's private-range-only API gate.
+  # deliberately broader than the previous private-range-only API gate.
   TRUSTED_RANGES = [
     "51.148.168.145/32"
     "192.168.0.0/16"

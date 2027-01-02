@@ -19,11 +19,6 @@
         owner = "root";
         mode = "0600";
       };
-      polyfin_secret_key = {
-        sopsFile = ./secrets/polyfin.yaml;
-        owner = "root";
-        mode = "0600";
-      };
 
       # Kanidm's built-in `admin` service account and the separate idm_admin
       # password keep the provisioner/CLI account stable across restarts. Named
@@ -46,10 +41,6 @@
         owner = "kanidm";
       };
       home_assistant_oidc_client_secret = {
-        sopsFile = ./secrets/kanidm.yaml;
-        owner = "kanidm";
-      };
-      polyfin_oidc_client_secret = {
         sopsFile = ./secrets/kanidm.yaml;
         owner = "kanidm";
       };
@@ -122,10 +113,6 @@
     };
 
     templates = {
-      # Polyfin encrypts stored addon/profile tokens with this runtime-only
-      # value. Keep it out of the Nix store and do not add quotes to the env file.
-      "polyfin.env".content = "POLYFIN_SECRET_KEY=${config.sops.placeholder.polyfin_secret_key}";
-
       # These files are included inside the corresponding nginx location. They
       # overwrite client-supplied forwarding headers and inject only the
       # server-controlled backend Basic credential after nginx-sso succeeds.

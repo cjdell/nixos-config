@@ -49,7 +49,7 @@ let
       ${kanidmCli} group account-policy password-minimum-length "$group" 1 --name idm_admin >/dev/null
     done
 
-    for client in immich home-assistant polyfin jellyfin nginx-sso; do
+    for client in immich home-assistant jellyfin nginx-sso; do
       ${kanidmCli} system oauth2 set-refresh-token-expiry "$client" 86400 >/dev/null
     done
   '';
@@ -80,14 +80,6 @@ in
         # Jellyfin API access. Do not remove that account on every Kanidm restart;
         # the provisioner reconciles its membership explicitly.
         overwriteMembers = false;
-      };
-      # Polyfin creates accounts for members of this group. Keep the built-in
-      # admin and grant regular user access to Jack; administrator role claims
-      # remain separate in the admins group.
-      groups.polyfin_users = {
-        present = true;
-        members = [ "admin" "jack" ];
-        overwriteMembers = true;
       };
       extraJsonFile = pkgs.writeText "kanidm-extra.json" "{}";
 
@@ -124,22 +116,6 @@ in
         basicSecretFile = config.sops.secrets.home_assistant_oidc_client_secret.path;
         preferShortUsername = true;
         scopeMaps = {
-          admins = appScopes;
-          idm_all_persons = appScopes;
-        };
-      };
-
-      systems.oauth2.polyfin = {
-        present = true;
-        public = false;
-        displayName = "Polyfin";
-        originUrl = "https://polyfin.${constants.BASE_DOMAIN}/admin/api/provider/callback";
-        originLanding = "https://polyfin.${constants.BASE_DOMAIN}/";
-        basicSecretFile = config.sops.secrets.polyfin_oidc_client_secret.path;
-        preferShortUsername = true;
-        scopeMaps = {
-          # Every person can use Polyfin; the admins map keeps the built-in
-          # service account working as well. Role claims remain separate.
           admins = appScopes;
           idm_all_persons = appScopes;
         };

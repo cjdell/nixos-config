@@ -12,7 +12,6 @@ Podman DNS is disabled. Every repo-managed container on the `podman` network has
 | filebrowser | `10.88.0.18` | Retired module retained for recovery |
 | adguard | `10.88.0.19` | Active |
 | librespeed | `10.88.0.23` | Active |
-| stremio | `10.88.0.79` | Retired module retained for recovery |
 | seerr | `10.88.0.90` | Active |
 | radarr | `10.88.0.91` | Active |
 | sonarr | `10.88.0.92` | Active |
@@ -21,7 +20,7 @@ Podman DNS is disabled. Every repo-managed container on the `podman` network has
 
 Jellyfin, Home Assistant and UniFi use `--network=host`, so they have no Podman IP. Seerr reaches Jellyfin through the Podman gateway at `10.88.0.1:8096`; the nftables input rule permits that Podman source while dropping other non-loopback access to Jellyfin's HTTP listeners.
 
-Polyfin and the retired qBittorrent/Stremio arrangement use shared network namespaces rather than separate Podman IPs. Do not add a second media VPN or move the tunnel to the host. qBittorrent currently owns the only media `wg1` tunnel; host `wg0` and Tailscale remain unchanged.
+Retired container arrangements used shared network namespaces rather than separate Podman IPs. Do not add a second media VPN or move the tunnel to the host. qBittorrent currently owns the only media `wg1` tunnel; host `wg0` and Tailscale remain unchanged.
 
 ## Audit after a container change
 

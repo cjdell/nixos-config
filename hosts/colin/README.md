@@ -125,7 +125,7 @@ Secrets live in `hosts/colin/secrets/secrets.yaml` (sops), encrypted to the flee
 
 - Route53 DDNS units for `kanidm` and `nginx-sso` are included alongside the existing `server` record.
 
-- `https://nginx-sso.electronerds.com/` remains the browser login boundary for the launcher and apps without native OIDC (AdGuard, qBittorrent, ThirtyFile and UniFi). Its ACL allows every authenticated Kanidm identity. Immich, Home Assistant, Jellyfin and Polyfin use their own native OIDC flows instead of a second nginx-sso wrapper. The deliberate `hello` vhost and the home page's `/ip` diagnostic stay public.
+- `https://nginx-sso.electronerds.com/` remains the browser login boundary for the launcher and apps without native OIDC (AdGuard, qBittorrent, ThirtyFile and UniFi). Its ACL allows every authenticated Kanidm identity. Immich, Home Assistant and Jellyfin use their own native OIDC flows instead of a second nginx-sso wrapper. The deliberate `hello` vhost and the home page's `/ip` diagnostic stay public.
 
 - `https://kanidm.electronerds.com/ui/user-admin` is the focused password-reset page. Only the built-in `admin` is added to `idm_service_desk`; named persons can use the apps but cannot generate resets for other people. The Kanidm package patch and `KANIDM_ALLOW_WEAK_PASSWORDS=1` deliberately permit password-only accounts with weak passwords and without MFA.
 
@@ -139,7 +139,7 @@ Secrets live in `hosts/colin/secrets/secrets.yaml` (sops), encrypted to the flee
 
 ## Media apps + dedicated VPN (2026-12-31)
 
-- Seerr, Radarr, Sonarr, Prowlarr and qBittorrent are managed by `services/media-requests.nix`; Stremio and Polyfin are retired but their modules, data and secrets remain available for recovery.
+- Seerr, Radarr, Sonarr, Prowlarr and qBittorrent are managed by `services/media-requests.nix`.
 - qBittorrent owns the single media `wg1` tunnel in its Podman network namespace. Host `wg0` and Tailscale remain independent.
 - Container addressing is deterministic; see [NETWORKING.md](./NETWORKING.md) for the address table and audit commands.
 

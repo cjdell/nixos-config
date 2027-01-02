@@ -15,7 +15,7 @@
   # profile stays authoritative for keys, address and endpoint; on the host we
   # only suppress wg-quick's route/DNS installation with Table = off. The full
   # tunnel is still used where it belongs: wg1 inside qBittorrent's namespace
-  # (vpn.nix). Stremio and Polyfin are retired.
+  # (vpn.nix).
   systemd.services."wg-quick-wg0" = {
     script = lib.mkForce ''
       ${pkgs.kmod}/bin/modprobe wireguard

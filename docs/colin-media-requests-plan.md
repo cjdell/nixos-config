@@ -1,13 +1,13 @@
 # Colin media requests migration
 
-Target: replace Colin's Stremio/Polyfin stack with Jellyfin + Seerr, Radarr, Sonarr, Prowlarr and qBittorrent. Retain Colin's single-admin identity model and use public indexers initially. Retire both Stremio and Polyfin; retain their old modules and data for recovery.
+Target: replace Colin's former media stack with Jellyfin + Seerr, Radarr, Sonarr, Prowlarr and qBittorrent. Retain Colin's single-admin identity model and use public indexers initially.
 
 ## Progress
 
 - [x] Backup affected state and record the current baseline.
 - [x] Add the media request/download modules, stable networking and sops secrets.
 - [x] Automate Kanidm, Jellyfin, Seerr, *Arr and qBittorrent account glue.
-- [x] Retire Stremio/Polyfin and transfer the single VPN namespace to qBittorrent.
+- [x] Transfer the single VPN namespace to qBittorrent.
 - [x] Build and test the Colin configuration.
 - [x] Deploy, confirm the generation and verify the request reaches qBittorrent.
 
