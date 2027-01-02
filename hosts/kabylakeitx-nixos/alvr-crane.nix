@@ -97,7 +97,10 @@ craneLib.buildPackage (
       ./alvr-drm-shim-path.patch
       ./alvr-headless-nvidia.patch
       ./alvr-shared-ipc-path.patch
-      ./alvr-pose-fallback.patch
+      # SteamVR 2.16+ strips the compositor symbols. Recover the rendered pose
+      # with a blind stack scan and use acquire-time fallback matching instead
+      # of substituting the newest pose, which causes head-turn judder.
+      ./alvr-pose-stutter.patch
       ./alvr-vrcompositor-process-name.patch
       ./alvr-vrcompositor-wrapper-nvidia.patch
       ./alvr-vrserver-only.patch

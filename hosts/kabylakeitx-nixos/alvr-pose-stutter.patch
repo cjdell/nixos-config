@@ -1,0 +1,319 @@
+From 20a319ba0ccef16081763c4456856b3491c94a9e Mon Sep 17 00:00:00 2001
+From: Veticia Misumena <veticia.github.retriever837@passinbox.com>
+Date: Sat, 8 Aug 2026 00:18:04 +0200
+Subject: [PATCH] Fix stutter: blind stack scan + present-time fallback for
+ pose matching
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+SteamVR v2.16+ strips the vrcompositor binary, removing symbol names
+needed by find_pose_in_call_stack() to locate CRenderThread::UpdateAsync.
+Without the symbol, unw_get_proc_name fails 100% → pose is always zero →
+GetLatestPose fallback → wrong timestamp → stutter on head rotation.
+
+Three-layer pose recovery:
+
+1. Blind stack scan (pose.cpp): When symbol lookup fails, fall back to
+   scanning all stack frames' local variable regions for TrackedDevicePose_t
+   candidates. Uses check_pose() validation (rotation matrix ≈ identity,
+   tracking result == 200, both booleans == 1). Result is cached — scan
+   runs at most once, then the pointer is reused every frame.
+
+2. Present-time timestamp matching (fallback): If stack scan fails,
+   GetPoseByPresentTime finds the pose available at the frame's acquire
+   time. steady_clock (CLOCK_MONOTONIC) is system-wide, comparable across
+   vrcompositor and vrserver processes.
+
+3. GetLatestPose (last resort): No matching, just newest pose in buffer.
+
+CEncoder priority: GetBestPoseMatch (exact, when stack scan succeeds)
+→ GetPoseByPresentTime (approximate, when stack scan fails) → GetLatestPose.
+
+Alternatives tried and rejected:
+- Option D (timestamp at present time): ~5-11ms error from render time
+  gap. Reduced stutter but not perfect.
+- Option C (timestamp at acquire time): Better on average but worse on
+  outliers — acquire can happen before pose query, missing by a full frame.
+
+The blind stack scan recovers the exact pose the compositor used, enabling
+GetBestPoseMatch — same accuracy as pre-v2.16 SteamVR.
+
+Note: The backoff logic and GetLatestPose fallback overlap with PR #3342.
+If #3342 merges first, this PR should be rebased to keep only the blind
+stack scan and present-time matching additions.
+
+Tested on SteamVR v2.17.6 beta, Pico 4: 0 pose jumps in 19800+ frames,
+no stutter, user-confirmed perfect head tracking.
+---
+ .../cpp/alvr_server/PoseHistory.cpp           | 25 ++++++++++
+ .../cpp/alvr_server/PoseHistory.h             |  5 +-
+ .../cpp/platform/linux/CEncoder.cpp           | 21 +++++++-
+ .../cpp/platform/linux/protocol.h             |  1 +
+ alvr/vulkan_layer/util/pose.cpp               | 50 +++++++++++++++++++
+ alvr/vulkan_layer/wsi/headless/swapchain.cpp  |  1 +
+ alvr/vulkan_layer/wsi/swapchain_base.cpp      | 10 ++++
+ alvr/vulkan_layer/wsi/swapchain_base.hpp      |  2 +
+ 8 files changed, 113 insertions(+), 2 deletions(-)
+
+diff --git a/alvr/server_openvr/cpp/alvr_server/PoseHistory.cpp b/alvr/server_openvr/cpp/alvr_server/PoseHistory.cpp
+index 9fe294cdd4..42717ae2d2 100644
+--- a/alvr/server_openvr/cpp/alvr_server/PoseHistory.cpp
++++ b/alvr/server_openvr/cpp/alvr_server/PoseHistory.cpp
+@@ -10,6 +10,9 @@ void PoseHistory::OnPoseUpdated(uint64_t targetTimestampNs, FfiDeviceMotion moti
+     TrackingHistoryFrame history;
+     history.targetTimestampNs = targetTimestampNs;
+     history.motion = motion;
++    history.serverReceiveTimeNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
++        std::chrono::steady_clock::now().time_since_epoch()
++    ).count();
+ 
+     HmdMatrix_QuatToMat(
+         motion.pose.orientation.w,
+@@ -68,6 +71,14 @@ PoseHistory::GetBestPoseMatch(const vr::HmdMatrix34_t& pose) const {
+     return {};
+ }
+ 
++std::optional<PoseHistory::TrackingHistoryFrame> PoseHistory::GetLatestPose() const {
++    std::unique_lock<std::mutex> lock(m_mutex);
++    if (m_poseBuffer.empty()) {
++        return {};
++    }
++    return m_poseBuffer.back();
++}
++
+ std::optional<PoseHistory::TrackingHistoryFrame> PoseHistory::GetPoseAt(uint64_t timestampNs
+ ) const {
+     std::unique_lock<std::mutex> lock(m_mutex);
+@@ -80,6 +91,20 @@ std::optional<PoseHistory::TrackingHistoryFrame> PoseHistory::GetPoseAt(uint64_t
+     return {};
+ }
+ 
++std::optional<PoseHistory::TrackingHistoryFrame>
++PoseHistory::GetPoseByPresentTime(uint64_t presentTimeNs) const {
++    std::unique_lock<std::mutex> lock(m_mutex);
++    if (m_poseBuffer.empty()) {
++        return {};
++    }
++    for (auto it = m_poseBuffer.rbegin(); it != m_poseBuffer.rend(); ++it) {
++        if (it->serverReceiveTimeNs <= presentTimeNs) {
++            return *it;
++        }
++    }
++    return {};
++}
++
+ void PoseHistory::SetTransform(const vr::HmdMatrix34_t& transform) {
+     std::unique_lock<std::mutex> lock(m_mutex);
+     m_transform = transform;
+diff --git a/alvr/server_openvr/cpp/alvr_server/PoseHistory.h b/alvr/server_openvr/cpp/alvr_server/PoseHistory.h
+index e197b84744..e0a89f9a0b 100644
+--- a/alvr/server_openvr/cpp/alvr_server/PoseHistory.h
++++ b/alvr/server_openvr/cpp/alvr_server/PoseHistory.h
+@@ -3,6 +3,7 @@
+ #include "ALVR-common/packet_types.h"
+ #include "openvr_driver_wrap.h"
+ 
++#include <chrono>
+ #include <list>
+ #include <mutex>
+ #include <optional>
+@@ -13,13 +14,15 @@ class PoseHistory {
+         uint64_t targetTimestampNs;
+         FfiDeviceMotion motion;
+         vr::HmdMatrix34_t rotationMatrix;
++        uint64_t serverReceiveTimeNs;
+     };
+ 
+     void OnPoseUpdated(uint64_t targetTimestampNs, FfiDeviceMotion motion);
+ 
+     std::optional<TrackingHistoryFrame> GetBestPoseMatch(const vr::HmdMatrix34_t& pose) const;
+-    // Return the most recent pose known at the given timestamp
++    std::optional<TrackingHistoryFrame> GetLatestPose() const;
+     std::optional<TrackingHistoryFrame> GetPoseAt(uint64_t timestampNs) const;
++    std::optional<TrackingHistoryFrame> GetPoseByPresentTime(uint64_t presentTimeNs) const;
+ 
+     void SetTransform(const vr::HmdMatrix34_t& transform);
+ 
+diff --git a/alvr/server_openvr/cpp/platform/linux/CEncoder.cpp b/alvr/server_openvr/cpp/platform/linux/CEncoder.cpp
+index e3d47fdde8..b64e923eae 100644
+--- a/alvr/server_openvr/cpp/platform/linux/CEncoder.cpp
++++ b/alvr/server_openvr/cpp/platform/linux/CEncoder.cpp
+@@ -228,7 +228,26 @@ void CEncoder::Run() {
+ 
+             encode_pipeline->SetParams(GetDynamicEncoderParams());
+ 
+-            auto pose = m_poseHistory->GetBestPoseMatch((const vr::HmdMatrix34_t&)frame_info.pose);
++            const vr::HmdMatrix34_t& frame_pose = (const vr::HmdMatrix34_t&)frame_info.pose;
++            bool pose_is_zero = true;
++            for (int i = 0; i < 3 && pose_is_zero; ++i) {
++                for (int j = 0; j < 4; ++j) {
++                    if (frame_pose.m[i][j] != 0.0f) {
++                        pose_is_zero = false;
++                        break;
++                    }
++                }
++            }
++            std::optional<PoseHistory::TrackingHistoryFrame> pose;
++            if (!pose_is_zero) {
++                pose = m_poseHistory->GetBestPoseMatch(frame_pose);
++            }
++            if (!pose && frame_info.present_time_ns != 0) {
++                pose = m_poseHistory->GetPoseByPresentTime(frame_info.present_time_ns);
++            }
++            if (!pose) {
++                pose = m_poseHistory->GetLatestPose();
++            }
+             if (!pose) {
+                 continue;
+             }
+diff --git a/alvr/server_openvr/cpp/platform/linux/protocol.h b/alvr/server_openvr/cpp/platform/linux/protocol.h
+index 7c2b5b2782..724b016ada 100644
+--- a/alvr/server_openvr/cpp/platform/linux/protocol.h
++++ b/alvr/server_openvr/cpp/platform/linux/protocol.h
+@@ -13,6 +13,7 @@ struct present_packet {
+     uint32_t frame;
+     uint64_t semaphore_value;
+     float pose[3][4];
++    uint64_t present_time_ns;
+ };
+ 
+ struct init_packet {
+diff --git a/alvr/vulkan_layer/util/pose.cpp b/alvr/vulkan_layer/util/pose.cpp
+index 3d83d21bcc..892a98207f 100644
+--- a/alvr/vulkan_layer/util/pose.cpp
++++ b/alvr/vulkan_layer/util/pose.cpp
+@@ -72,10 +72,21 @@ const TrackedDevicePose_t & find_pose_in_call_stack()
+   if (res != nullptr)
+     return *res;
+   static TrackedDevicePose_t notfound;
++  constexpr unsigned failure_threshold = 300;
++  constexpr unsigned retry_interval = 1000;
++  static unsigned failures;
++  if (failures >= failure_threshold && failures % retry_interval != 0)
++  {
++    ++failures;
++    return notfound;
++  }
+   unw_context_t ctx;
+   unw_getcontext(&ctx);
+   unw_cursor_t cursor;
+   unw_init_local(&cursor, &ctx);
++
++  // Phase 1: Try to find CRenderThread::UpdateAsync by symbol name.
++  // This works on non-stripped binaries (SteamVR < 2.16).
+   while (unw_step(&cursor) > 0)
+   {
+     char name[1024];
+@@ -99,5 +110,44 @@ const TrackedDevicePose_t & find_pose_in_call_stack()
+       return notfound;
+     }
+   }
++
++  // Phase 2: Blind stack scan (SteamVR 2.16+ stripped binary).
++  // Walk frames without symbol name lookup and scan each frame's
++  // local variable region for a valid TrackedDevicePose_t.
++  // The result is cached in res, so this scan runs at most once.
++  unw_getcontext(&ctx);
++  unw_init_local(&cursor, &ctx);
++  unsigned frame_count = 0;
++  constexpr unsigned max_frames = 20;
++  while (unw_step(&cursor) > 0 && frame_count < max_frames)
++  {
++    ++frame_count;
++    unw_word_t sp, sp_end;
++    unw_get_reg(&cursor, UNW_REG_SP, &sp);
++    unw_cursor_t next_cursor = cursor;
++    if (unw_step(&next_cursor) > 0)
++    {
++      unw_get_reg(&next_cursor, UNW_REG_SP, &sp_end);
++    }
++    else
++    {
++      sp_end = sp + 4096;
++    }
++
++    if (sp_end <= sp)
++      continue;
++
++    for (uintptr_t addr = sp; addr + sizeof(TrackedDevicePose_t) <= sp_end; addr += 8)
++    {
++      TrackedDevicePose_t * p = (TrackedDevicePose_t *) addr;
++      if (check_pose(*p))
++      {
++        res = p;
++        return *p;
++      }
++    }
++  }
++
++  ++failures;
+   return notfound;
+ }
+diff --git a/alvr/vulkan_layer/wsi/headless/swapchain.cpp b/alvr/vulkan_layer/wsi/headless/swapchain.cpp
+index f5975442bc..d75a0ef39d 100644
+--- a/alvr/vulkan_layer/wsi/headless/swapchain.cpp
++++ b/alvr/vulkan_layer/wsi/headless/swapchain.cpp
+@@ -311,6 +311,7 @@ void swapchain::submit_image(uint32_t pending_index) {
+         packet.frame = m_display.m_vsync_count;
+         packet.semaphore_value = m_swapchain_images[pending_index].semaphore_value;
+         memcpy(&packet.pose, pose, sizeof(packet.pose));
++        packet.present_time_ns = m_swapchain_images[pending_index].present_time_ns;
+         ret = write(m_socket, &packet, sizeof(packet));
+         if (ret == -1) {
+             //FIXME: try to reconnect?
+diff --git a/alvr/vulkan_layer/wsi/swapchain_base.cpp b/alvr/vulkan_layer/wsi/swapchain_base.cpp
+index 66f8652483..a7bef1a39c 100644
+--- a/alvr/vulkan_layer/wsi/swapchain_base.cpp
++++ b/alvr/vulkan_layer/wsi/swapchain_base.cpp
+@@ -36,6 +36,7 @@
+ #include <cerrno>
+ #include <cstdio>
+ #include <cstdlib>
++#include <chrono>
+ 
+ #include <unistd.h>
+ #include <vulkan/vulkan.h>
+@@ -350,6 +351,9 @@ VkResult swapchain_base::acquire_next_image(uint64_t timeout, VkSemaphore semaph
+             m_swapchain_images[i].status = swapchain_image::ACQUIRED;
+             *image_index = i;
+             m_last_acquired_image = i;
++            m_swapchain_images[i].acquire_time_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
++                std::chrono::steady_clock::now().time_since_epoch()
++            ).count();
+             break;
+         }
+     }
+@@ -416,6 +420,11 @@ VkResult swapchain_base::queue_present(VkQueue queue, const VkPresentInfoKHR *pr
+ 
+     const auto & pose = find_pose_in_call_stack();
+ 
++    // Use the acquire timestamp as the present_time_ns — it's closer to when
++    // the compositor queried the pose (before rendering). The present timestamp
++    // would be ~5-11ms later (after rendering completes).
++    auto present_time_ns = m_swapchain_images[image_index].acquire_time_ns;
++
+     if (m_descendant != VK_NULL_HANDLE) {
+         auto *desc = reinterpret_cast<swapchain_base *>(m_descendant);
+         for (auto &img : desc->m_swapchain_images) {
+@@ -479,6 +488,7 @@ VkResult swapchain_base::queue_present(VkQueue queue, const VkPresentInfoKHR *pr
+ 
+     m_swapchain_images[image_index].status = swapchain_image::PENDING;
+     m_swapchain_images[image_index].pose = pose;
++    m_swapchain_images[image_index].present_time_ns = present_time_ns;
+ 
+     m_pending_buffer_pool.ring[m_pending_buffer_pool.tail] = image_index;
+     m_pending_buffer_pool.tail = (m_pending_buffer_pool.tail + 1) % m_pending_buffer_pool.size;
+diff --git a/alvr/vulkan_layer/wsi/swapchain_base.hpp b/alvr/vulkan_layer/wsi/swapchain_base.hpp
+index 040b35fb78..f8048c33fc 100644
+--- a/alvr/vulkan_layer/wsi/swapchain_base.hpp
++++ b/alvr/vulkan_layer/wsi/swapchain_base.hpp
+@@ -61,6 +61,8 @@ struct swapchain_image {
+     uint64_t semaphore_value = 0;
+ 
+     TrackedDevicePose_t pose;
++    uint64_t present_time_ns = 0;
++    uint64_t acquire_time_ns = 0;
+ };
+ 
+ /**
