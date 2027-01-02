@@ -62,7 +62,7 @@ roles:
   admin: "admins@kanidm.electronerds.com"
 features:
   automatic_user_linking: true
-  require_existing_user: true
+  require_existing_user: false
   include_groups_scope: true
   default_redirect: true
   force_https: true
