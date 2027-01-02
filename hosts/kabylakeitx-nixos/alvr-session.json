@@ -82,7 +82,15 @@
     "_encoder_debug": false,
     "_decoder_debug": false
   },
-  "client_connections": {},
+  "client_connections": {
+    "client.wired": {
+      "display_name": "Quest 1",
+      "current_ip": null,
+      "manual_ips": [],
+      "trusted": true,
+      "connection_state": "Disconnected"
+    }
+  },
   "session_settings": {
     "video": {
       "passthrough": {
