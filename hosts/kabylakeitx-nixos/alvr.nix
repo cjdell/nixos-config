@@ -41,14 +41,21 @@
       MimeType=x-scheme-handler/steam;x-scheme-handler/steamlink;
     '';
 
-    ".config/alvr/session.json" = {
-      source = ./alvr-session.json;
-      force = true;
-    };
-
     ".local/share/Steam/config/steamvr.vrsettings" = {
       source = ./steamvr.vrsettings;
       force = true;
     };
   };
+
+  # ALVR saves negotiated OpenVR settings back to session.json. Keep that file
+  # writable instead of linking it into the immutable Nix store; otherwise every
+  # SteamVR restart reloads the old settings and requests another restart.
+  home-manager.users.cjdell.home.activation.alvrSessionWritable = ''
+    if [ -L "$HOME/.config/alvr/session.json" ]; then
+      rm "$HOME/.config/alvr/session.json"
+    fi
+    if [ ! -e "$HOME/.config/alvr/session.json" ]; then
+      install -D -m 644 ${./alvr-session.json} "$HOME/.config/alvr/session.json"
+    fi
+  '';
 }
