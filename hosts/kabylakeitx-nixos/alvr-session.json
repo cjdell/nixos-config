@@ -1,10 +1,10 @@
 {
   "server_version": "20.14.1",
   "openvr_config": {
-    "eye_resolution_width": 1832,
-    "eye_resolution_height": 1920,
-    "target_eye_resolution_width": 1832,
-    "target_eye_resolution_height": 1920,
+    "eye_resolution_width": 1440,
+    "eye_resolution_height": 1600,
+    "target_eye_resolution_width": 1440,
+    "target_eye_resolution_height": 1600,
     "tracking_ref_only": false,
     "enable_vive_tracker_proxy": false,
     "minimum_idr_interval_ms": 100,
@@ -314,10 +314,10 @@
       "transcoding_view_resolution": {
         "Scale": 1,
         "Absolute": {
-          "width": 1832,
+          "width": 1440,
           "height": {
             "set": true,
-            "content": 1920
+            "content": 1600
           }
         },
         "variant": "Absolute"
@@ -325,10 +325,10 @@
       "emulated_headset_view_resolution": {
         "Scale": 1,
         "Absolute": {
-          "width": 1832,
+          "width": 1440,
           "height": {
             "set": true,
-            "content": 1920
+            "content": 1600
           }
         },
         "variant": "Absolute"
