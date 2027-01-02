@@ -25,9 +25,9 @@
         mode = "0600";
       };
 
-      # Kanidm's built-in `admin` service account is the only application
-      # identity. The separate idm_admin password keeps the provisioner/CLI
-      # account stable across restarts. All values live only in this encrypted
+      # Kanidm's built-in `admin` service account and the separate idm_admin
+      # password keep the provisioner/CLI account stable across restarts. Named
+      # persons are managed separately. All values live only in this encrypted
       # file; the Nix configuration contains paths/placeholders, not secrets.
       kanidm_admin_password = {
         sopsFile = ./secrets/kanidm.yaml;

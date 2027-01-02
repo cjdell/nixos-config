@@ -10,9 +10,18 @@ let
   KANIDM_DOMAIN = "kanidm.${constants.BASE_DOMAIN}";
   KANIDM_PORT = 8999;
   kanidm_pkg = kanidmOldPkgs.kanidm_1_11.withSecretProvisioning.overrideAttrs (old: {
-    patches = (old.patches or [ ]) ++ [ ../utils/kanidm-session-expiry.patch ];
+    patches = (old.patches or [ ]) ++ [
+      ../utils/kanidm-session-expiry.patch
+      ../utils/kanidm-weak-passwords.patch
+    ];
   });
   kanidmCli = "${kanidm_pkg}/bin/kanidm";
+  appScopes = [
+    "email"
+    "openid"
+    "profile"
+    "groups"
+  ];
   kanidmOauth2SessionPolicy = pkgs.writeShellScript "kanidm-oauth2-session-policy" ''
     set -euo pipefail
 
@@ -26,6 +35,20 @@ let
     export KANIDM_PASSWORD="$(< ${config.sops.secrets.kanidm_idm_admin_password.path})"
 
     ${kanidmCli} login >/dev/null
+
+    # Only the built-in admin may generate password resets for other people.
+    # Named persons remain ordinary users and cannot use this privilege group.
+    ${kanidmCli} group add-members idm_service_desk admin --name idm_admin >/dev/null
+
+    # Colin deliberately permits password-only accounts, including weak
+    # passwords. The package patch honours KANIDM_ALLOW_WEAK_PASSWORDS in the
+    # server process; these group policies also remove Kanidm's MFA default.
+    for group in idm_all_persons idm_all_accounts; do
+      ${kanidmCli} group account-policy auth-expiry "$group" 86400 --name idm_admin >/dev/null
+      ${kanidmCli} group account-policy credential-type-minimum "$group" any --name idm_admin >/dev/null
+      ${kanidmCli} group account-policy password-minimum-length "$group" 1 --name idm_admin >/dev/null
+    done
+
     for client in immich home-assistant polyfin jellyfin nginx-sso; do
       ${kanidmCli} system oauth2 set-refresh-token-expiry "$client" 86400 >/dev/null
     done
@@ -58,9 +81,8 @@ in
         # the provisioner reconciles its membership explicitly.
         overwriteMembers = false;
       };
-      # Polyfin has a separate authorization boundary. Only the immutable
-      # built-in admin is a member, so automatic Polyfin account creation can
-      # never admit another Kanidm identity.
+      # Retain the existing group for compatibility with the current database;
+      # app authorization now uses idm_all_persons rather than this group.
       groups.polyfin_users = {
         present = true;
         members = [ "admin" ];
@@ -68,11 +90,12 @@ in
       };
       extraJsonFile = pkgs.writeText "kanidm-extra.json" "{}";
 
-      # Native application clients. Colin intentionally has one Kanidm
-      # identity: the immutable built-in admin. Keep every client scoped to
-      # the existing admins group; do not create provision.persons.admin.
-      # Kanidm 1.11 does not support the reference's custom claimMaps, so
-      # applications use the standard groups claim instead.
+      # Native application clients. Every Kanidm person receives the standard
+      # app scopes through idm_all_persons; the admins map keeps the immutable
+      # built-in service account working. Do not create provision.persons.admin.
+      # New persons need no app-specific group membership. Kanidm 1.11 does not
+      # support the reference's custom claimMaps, so applications use the
+      # standard groups claim instead.
       systems.oauth2.immich = {
         present = true;
         public = false;
@@ -85,12 +108,10 @@ in
         originLanding = "https://photos.${constants.BASE_DOMAIN}/auth/login?autoLaunch=1";
         basicSecretFile = config.sops.secrets.immich_oidc_client_secret.path;
         preferShortUsername = true;
-        scopeMaps.admins = [
-          "email"
-          "openid"
-          "profile"
-          "groups"
-        ];
+        scopeMaps = {
+          admins = appScopes;
+          idm_all_persons = appScopes;
+        };
       };
 
       systems.oauth2."home-assistant" = {
@@ -101,12 +122,10 @@ in
         originLanding = "https://homeassistant.${constants.BASE_DOMAIN}";
         basicSecretFile = config.sops.secrets.home_assistant_oidc_client_secret.path;
         preferShortUsername = true;
-        scopeMaps.admins = [
-          "email"
-          "openid"
-          "profile"
-          "groups"
-        ];
+        scopeMaps = {
+          admins = appScopes;
+          idm_all_persons = appScopes;
+        };
       };
 
       systems.oauth2.polyfin = {
@@ -118,16 +137,10 @@ in
         basicSecretFile = config.sops.secrets.polyfin_oidc_client_secret.path;
         preferShortUsername = true;
         scopeMaps = {
-          # Retire the old broad authorization boundary. The dedicated group
-          # contains only the built-in admin, while the groups claim still
-          # carries admins@kanidm.electronerds.com for Polyfin's admin role.
-          "admins" = [ ];
-          "polyfin_users" = [
-            "email"
-            "openid"
-            "profile"
-            "groups"
-          ];
+          # Every person can use Polyfin; the admins map keeps the built-in
+          # service account working as well. Role claims remain separate.
+          admins = appScopes;
+          idm_all_persons = appScopes;
         };
       };
 
@@ -142,12 +155,10 @@ in
         originLanding = "https://tv.${constants.BASE_DOMAIN}/web/index.html#/login";
         basicSecretFile = config.sops.secrets.jellyfin_oidc_client_secret.path;
         preferShortUsername = true;
-        scopeMaps.admins = [
-          "email"
-          "openid"
-          "profile"
-          "groups"
-        ];
+        scopeMaps = {
+          admins = appScopes;
+          idm_all_persons = appScopes;
+        };
       };
 
       systems.oauth2."nginx-sso" = {
@@ -160,12 +171,10 @@ in
         preferShortUsername = true;
         # nginx-sso does not send a PKCE code challenge.
         allowInsecureClientDisablePkce = true;
-        scopeMaps.admins = [
-          "email"
-          "openid"
-          "profile"
-          "groups"
-        ];
+        scopeMaps = {
+          admins = appScopes;
+          idm_all_persons = appScopes;
+        };
       };
     };
 
@@ -189,6 +198,7 @@ in
     wantedBy = [ "multi-user.target" ];
     after = [ "kanidm.service" ];
     requires = [ "kanidm.service" ];
+    partOf = [ "kanidm.service" ];
     serviceConfig = {
       Type = "oneshot";
       ExecStart = kanidmOauth2SessionPolicy;
@@ -204,6 +214,11 @@ in
   # The NixOS Kanidm module does not expose db_path directly.
   systemd.services.kanidm.serviceConfig.BindPaths = [
     "/srv/kanidm:/var/lib/kanidm"
+  ];
+  # The package patch uses this explicit opt-in to permit password-only
+  # accounts with weak passwords and to skip badlist rejection at login.
+  systemd.services.kanidm.serviceConfig.Environment = [
+    "KANIDM_ALLOW_WEAK_PASSWORDS=1"
   ];
 
   system.activationScripts.kanidm = ''
@@ -222,6 +237,18 @@ in
   services.nginx.virtualHosts."${KANIDM_DOMAIN}" = {
     useACMEHost = constants.BASE_DOMAIN;
     forceSSL = true;
+
+    # Focused browser UI for listing people and creating one-time password
+    # reset links. It reuses Kanidm's bearer cookie and v1 API; Kanidm's
+    # access controls still decide who may generate another person's reset.
+    locations."= /ui/user-admin" = {
+      root = "${../kanidm-user-admin}";
+      extraConfig = ''
+        rewrite ^ /index.html break;
+        add_header Cache-Control "no-store";
+      '';
+    };
+
     locations."/" = {
       proxyPass = "https://127.0.0.1:${toString KANIDM_PORT}";
       extraConfig = ''

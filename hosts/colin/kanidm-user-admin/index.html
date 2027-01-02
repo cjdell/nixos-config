@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kanidm user password resets</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f4f4f9;
+      --panel: #ffffff;
+      --text: #292932;
+      --muted: #6f6f7d;
+      --border: #d9d9e2;
+      --accent: #3454d1;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111117;
+        --panel: #1b1b24;
+        --text: #ededf5;
+        --muted: #b0b0bf;
+        --border: #393946;
+        --accent: #9db2ff;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font: 16px/1.45 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    main { max-width: 1100px; margin: 0 auto; padding: 2rem 1rem 4rem; }
+    h1 { margin-bottom: .4rem; font-size: 1.65rem; }
+    h2 { font-size: 1.15rem; }
+    p { color: var(--muted); }
+    nav { margin: 1rem 0 1.5rem; }
+    nav a { margin-right: 1rem; }
+    a { color: var(--accent); }
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: .65rem;
+      padding: 1rem;
+      margin: 1rem 0;
+    }
+    #status { min-height: 1.5em; }
+    #status.error { color: #b42318; font-weight: 600; }
+    #filter {
+      width: 100%;
+      padding: .65rem .75rem;
+      border: 1px solid var(--border);
+      border-radius: .4rem;
+      background: var(--panel);
+      color: var(--text);
+      font: inherit;
+      margin-bottom: 1rem;
+    }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: .65rem .5rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--muted); font-size: .9rem; }
+    td.uuid { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .82rem; overflow-wrap: anywhere; }
+    button {
+      border: 1px solid var(--accent);
+      border-radius: .4rem;
+      background: var(--accent);
+      color: var(--panel);
+      padding: .45rem .7rem;
+      font: inherit;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    button.secondary { background: transparent; color: var(--accent); }
+    #reset-link { display: block; overflow-wrap: anywhere; margin: .75rem 0; }
+    #expiry { margin-bottom: 0; }
+    @media (max-width: 700px) {
+      table, tbody, tr, td { display: block; }
+      thead { display: none; }
+      tr { border-bottom: 1px solid var(--border); padding: .6rem 0; }
+      td { border: 0; padding: .2rem 0; }
+      td::before { content: attr(data-label); display: block; color: var(--muted); font-size: .8rem; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Kanidm user password resets</h1>
+  <p>Choose a person to generate a single-use password reset link. The person enters the new password on Kanidm’s `/ui/reset` page.</p>
+  <nav>
+    <a href="/ui/admin/persons">Kanidm admin user pages</a>
+    <a href="/ui/unlock">Reauthenticate for write access</a>
+    <a href="/ui/login">Kanidm login</a>
+  </nav>
+
+  <div class="panel">
+    <p id="status" role="status">Loading users…</p>
+    <label for="filter">Filter people</label>
+    <input id="filter" type="search" placeholder="Name, display name, or UUID" autocomplete="off">
+    <table>
+      <thead>
+        <tr><th>Name</th><th>Display name</th><th>UUID</th><th>Action</th></tr>
+      </thead>
+      <tbody id="users"></tbody>
+    </table>
+  </div>
+
+  <section id="result" class="panel" hidden>
+    <h2>Reset link</h2>
+    <p id="result-user"></p>
+    <a id="reset-link" target="_blank" rel="noopener noreferrer"></a>
+    <p id="expiry"></p>
+    <button id="copy" class="secondary" type="button">Copy link</button>
+  </section>
+
+  <p class="panel">Kanidm requires a read-write session to create a reset token. If the request is denied, use <a href="/ui/unlock">Reauthenticate</a>; Kanidm will return you to this page afterward. Reset links expire after one hour by default and cannot be used after the reset is committed.</p>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  const statusBox = document.getElementById('status');
+  const usersBody = document.getElementById('users');
+  const filterBox = document.getElementById('filter');
+  const result = document.getElementById('result');
+  const resetLink = document.getElementById('reset-link');
+  let people = [];
+
+  function setStatus(message, isError = false) {
+    statusBox.textContent = message;
+    statusBox.classList.toggle('error', isError);
+  }
+
+  function attribute(entry, name) {
+    // Kanidm's v1 Entry wire shape is { attrs: { name: [value, ...] } }.
+    const value = entry.attrs?.[name];
+    return Array.isArray(value) ? value[0] : value;
+  }
+
+  async function kanidmRequest(path) {
+    const response = await fetch(path, {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { 'Accept': 'application/json' }
+    });
+    if (!response.ok) {
+      const error = new Error(`Kanidm returned HTTP ${response.status}`);
+      error.status = response.status;
+      throw error;
+    }
+    return response;
+  }
+
+  function handleError(error, action) {
+    if (error.status === 401) {
+      // Match Kanidm's other UI pages: a missing or expired session goes
+      // through the normal login flow instead of leaving an error behind.
+      setStatus('Redirecting to Kanidm login…');
+      window.location.replace('/ui/login');
+      return;
+    }
+    if (error.status === 403) {
+      setStatus('Kanidm denied the request. Reauthenticate for write access; service-desk resets also cannot target high-privilege people.', true);
+    } else {
+      setStatus(`Could not ${action}: ${error.message}`, true);
+    }
+  }
+
+  function makeCell(row, label, value, className = '') {
+    const cell = document.createElement('td');
+    cell.dataset.label = label;
+    cell.textContent = value || '—';
+    if (className) cell.className = className;
+    row.appendChild(cell);
+    return cell;
+  }
+
+  function renderUsers() {
+    const query = filterBox.value.trim().toLowerCase();
+    const matches = people.filter(person =>
+      `${person.name} ${person.displayName} ${person.uuid}`.toLowerCase().includes(query)
+    );
+    usersBody.replaceChildren();
+
+    for (const person of matches) {
+      const row = document.createElement('tr');
+      makeCell(row, 'Name', person.name);
+      makeCell(row, 'Display name', person.displayName);
+      makeCell(row, 'UUID', person.uuid, 'uuid');
+      const action = document.createElement('td');
+      action.dataset.label = 'Action';
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = 'Generate reset link';
+      button.addEventListener('click', () => generateReset(person));
+      action.appendChild(button);
+      row.appendChild(action);
+      usersBody.appendChild(row);
+    }
+
+    if (matches.length === 0) {
+      setStatus(people.length === 0 ? 'No people were returned by Kanidm.' : 'No people match this filter.');
+    } else {
+      setStatus(`${matches.length} of ${people.length} people`);
+    }
+  }
+
+  async function loadUsers() {
+    setStatus('Loading users…');
+    try {
+      const response = await kanidmRequest('/v1/person');
+      const entries = await response.json();
+      if (!Array.isArray(entries)) throw new Error('unexpected response');
+      people = entries.map(entry => ({
+        name: attribute(entry, 'name') || '',
+        displayName: attribute(entry, 'displayname') || attribute(entry, 'name') || '',
+        uuid: attribute(entry, 'uuid') || attribute(entry, 'name') || ''
+      })).sort((a, b) => a.name.localeCompare(b.name));
+      renderUsers();
+    } catch (error) {
+      handleError(error, 'load users');
+    }
+  }
+
+  function formatExpiry(value) {
+    const date = typeof value === 'number' ? new Date(value * 1000) : new Date(value);
+    return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
+  }
+
+  async function generateReset(person) {
+    result.hidden = true;
+    setStatus(`Generating a reset link for ${person.name}…`);
+    try {
+      const response = await kanidmRequest(`/v1/person/${encodeURIComponent(person.uuid)}/_credential/_update_intent`);
+      const data = await response.json();
+      if (!data.token) throw new Error('Kanidm returned no reset token');
+      const url = new URL('/ui/reset', window.location.origin);
+      url.searchParams.set('token', data.token);
+      document.getElementById('result-user').textContent = `${person.displayName} (${person.name})`;
+      resetLink.href = url.href;
+      resetLink.textContent = url.href;
+      document.getElementById('expiry').textContent = `Expires: ${formatExpiry(data.expiry_time)}`;
+      result.hidden = false;
+      setStatus('Reset link generated. Share it only with the person who will complete the reset.');
+    } catch (error) {
+      handleError(error, 'generate the reset link');
+    }
+  }
+
+  document.getElementById('copy').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(resetLink.href);
+      setStatus('Reset link copied to the clipboard.');
+    } catch (_) {
+      setStatus('Could not access the clipboard; select the link text instead.', true);
+    }
+  });
+
+  filterBox.addEventListener('input', renderUsers);
+  loadUsers();
+})();
+</script>
+</body>
+</html>

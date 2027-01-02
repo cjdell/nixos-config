@@ -48,10 +48,9 @@ lib.generators.toYAML { } {
           regexp = ".*";
         }
       ];
-      # Only the immutable built-in Kanidm admin may pass the edge. This is
-      # deliberately not @_authenticated: other Kanidm accounts must not get
-      # app access merely by authenticating to the shared SSO service.
-      allow = [ constants.KANIDM_ADMIN_SUBJECT ];
+      # Every authenticated Kanidm identity may use the shared app edge.
+      # Kanidm's per-client scope maps and each app's own roles remain separate.
+      allow = [ "@_authenticated" ];
     }
   ];
 

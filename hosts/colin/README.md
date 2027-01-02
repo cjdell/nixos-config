@@ -119,13 +119,15 @@ sudo touch /run/rebuild-ok && sudo systemctl stop remote-rebuild-guard.timer
 
 Secrets live in `hosts/colin/secrets/secrets.yaml` (sops), encrypted to the fleet age key; Kanidm/SSO credentials have their own encrypted file at `hosts/colin/secrets/kanidm.yaml`, and the complete Proton wg-quick profile is in `hosts/colin/secrets/wireguard.yaml`. `/var/lib/sops-nix/key.txt` must exist on the host; sops renders `/run/secrets/*` and `/run/secrets/rendered/*` (Route53 env, `nginx-sso-config`, `create_ap.conf`) at activation, so nothing secret is in `/nix/store`. The sops *module* is imported by `./default.nix` (`sops-nix.nixosModules.sops` — it is not part of `mkHost`, since each host pulls it from the flake inputs), and the settings are in `./sops.nix`.
 
-## Kanidm + single-admin SSO (2026-12-25)
+## Kanidm + SSO
 
-- `https://kanidm.electronerds.com/` is a local Kanidm 1.11 instance. Its only application identity is the built-in `admin` service account; do not add a person named `admin`. The requested password and a separate stable `idm_admin` password are stored only in the encrypted sops file above.
+- `https://kanidm.electronerds.com/` is a local Kanidm 1.11 instance. The built-in `admin` service account remains the administrator identity; do not add a person named `admin`. Every other Kanidm person receives the standard app scopes through `idm_all_persons`, while the `admins` map preserves the built-in account's access. The requested password and a separate stable `idm_admin` password are stored only in the encrypted sops file above.
 
 - Route53 DDNS units for `kanidm` and `nginx-sso` are included alongside the existing `server` record.
 
-- `https://nginx-sso.electronerds.com/` remains the browser login boundary for the launcher and apps without native OIDC (AdGuard, qBittorrent, ThirtyFile and UniFi). Its ACL allows only the built-in admin's fixed OIDC subject, not every authenticated Kanidm account. Immich, Home Assistant, Jellyfin and Polyfin use their own native OIDC flows instead of a second nginx-sso wrapper. The deliberate `hello` vhost and the home page's `/ip` diagnostic stay public.
+- `https://nginx-sso.electronerds.com/` remains the browser login boundary for the launcher and apps without native OIDC (AdGuard, qBittorrent, ThirtyFile and UniFi). Its ACL allows every authenticated Kanidm identity. Immich, Home Assistant, Jellyfin and Polyfin use their own native OIDC flows instead of a second nginx-sso wrapper. The deliberate `hello` vhost and the home page's `/ip` diagnostic stay public.
+
+- `https://kanidm.electronerds.com/ui/user-admin` is the focused password-reset page. Only the built-in `admin` is added to `idm_service_desk`; named persons can use the apps but cannot generate resets for other people. The Kanidm package patch and `KANIDM_ALLOW_WEAK_PASSWORDS=1` deliberately permit password-only accounts with weak passwords and without MFA.
 
 - For AdGuard and qBittorrent, nginx-sso first authenticates with Kanidm and then injects a server-controlled Basic credential. The plaintext passwords and encoded Basic values are only in encrypted `hosts/colin/secrets/app-auth.yaml` and runtime-rendered files. qBittorrent's subnet and loopback authentication bypasses are disabled; its trusted-proxy list is limited to the exact local proxy addresses. No credential is written into the Nix store.
 
