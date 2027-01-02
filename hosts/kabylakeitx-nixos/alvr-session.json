@@ -69,7 +69,7 @@
     "nvenc_enable_weighted_prediction": false,
     "capture_frame_dir": "",
     "amd_bitrate_corruption_fix": false,
-    "use_separate_hand_trackers": true,
+    "use_separate_hand_trackers": false,
     "_controller_profile": 1,
     "_server_impl_debug": false,
     "_client_impl_debug": false,
@@ -441,7 +441,7 @@
           "hand_skeleton": {
             "enabled": true,
             "content": {
-              "steamvr_input_2_0": true,
+              "steamvr_input_2_0": false,
               "predict": false
             }
           },
