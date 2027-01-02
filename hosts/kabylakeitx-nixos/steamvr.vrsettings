@@ -2,6 +2,9 @@
   "driver_alvr_server": {
     "blocked_by_safe_mode": false
   },
+  "dashboard": {
+    "enableDashboard": true
+  },
   "steamvr": {
     "disableAsync": true,
     "overlayMipbias": 0,
