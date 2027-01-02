@@ -79,7 +79,10 @@ let
               <AdminRoles><string>${SSO_ADMIN_GROUP_SPN}</string></AdminRoles>
               <PreserveAdminPermissions>false</PreserveAdminPermissions>
               <DisableUsernameAccountAdoption>false</DisableUsernameAccountAdoption>
-              <Roles><string>${SSO_USER_GROUP_SPN}</string></Roles>
+              <Roles>
+                <string>${SSO_USER_GROUP_SPN}</string>
+                <string>${SSO_ADMIN_GROUP_SPN}</string>
+              </Roles>
               <EnableFolderRoles>false</EnableFolderRoles>
               <EnableLiveTvRoles>false</EnableLiveTvRoles>
               <EnableLiveTv>false</EnableLiveTv>
