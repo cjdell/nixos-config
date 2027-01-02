@@ -9,6 +9,7 @@ Per-topic backstory. `AGENTS.md` is the index of the load-bearing docs; this fil
 - win11-iot-alvr.md — win11-iot physical display, disk expansion, and ALVR-over-USB notes
 - win11-iot-recovery.md — win11-iot disk recovery, backup verification, VFIO, and Looking Glass lessons
 - precision-alvr.md — precision-nixos ALVR/NVENC setup and Quest test notes
+- precision-win11-gpu-looking-glass.md — precision-nixos Windows clone, Quadro PCIe passthrough, ROM/ACPI troubleshooting, and Looking Glass bring-up
 - zen3-nixos.md — zen3-nixos AI stack
 - zen3-gotchas.md — zen3-nixos known gotchas
 - zen3-random-crashes.md — zen3-nixos crash history
